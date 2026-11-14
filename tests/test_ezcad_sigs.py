@@ -29,6 +29,7 @@ typedef int (WINAPI *LMC1_REDLIGHTMARK)();
 typedef int (WINAPI *LMC1_MARK)(BOOL bFlyMark);
 typedef int (WINAPI *LMC1_STOPMARK)();
 typedef int (WINAPI *LMC1_READPORT)(WORD& data);
+typedef void (WINAPI *LMC1_SETROTATEMOVEPARAM)(double dMoveX, double dMoveY, double dCenterX, double dCenterY, double dRotateAng);
 """
 
 DIRECT_CDECL_ANSI = """
@@ -46,6 +47,7 @@ int lmc1_RedLightMark(void);
 int lmc1_Mark(BOOL fly);
 int lmc1_StopMark(void);
 int lmc1_ReadPort(unsigned short *data);
+void lmc1_SetRotateMoveParam(double dx, double dy, double cx, double cy, double ang);
 }
 """
 
@@ -73,12 +75,14 @@ def test_header_cdecl_ansi_is_detected(tmp_path, capsys):
 
 def test_header_without_stopmark_warns_but_passes(tmp_path, capsys):
     # Like the public MarkEzdDll.h copy: typedefs without a calling convention, no lmc1_StopMark.
-    old_style = TYPEDEF_STDCALL.replace("WINAPI ", "").replace("typedef int (*LMC1_STOPMARK)();\n", "")
+    old_style = (TYPEDEF_STDCALL.replace("WINAPI ", "").replace("typedef int (*LMC1_STOPMARK)();\n", "")
+                 .split("typedef void (*LMC1_SETROTATEMOVEPARAM)")[0])
     h = tmp_path / "MarkEzdDll.h"
     h.write_text(old_style)
     assert smoke.check_header(str(h)) == 0
     out = capsys.readouterr().out
     assert "WARNING   lmc1_StopMark" in out and "cdecl -> default settings are right" in out
+    assert "WARNING   lmc1_SetRotateMoveParam" in out
 
 
 def test_header_mismatches_are_reported(tmp_path, capsys):

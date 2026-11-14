@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Callable, Dict, List, Optional
 
 from ..common import states as S
-from ..common.preview import values_svg
+from ..common.preview import layout_svg, values_svg
 from ..common.validation import FieldSpec, validate_fields
 from .drivers.base import Driver, DriverError
 
@@ -88,6 +88,9 @@ class Attempt:
     error_code: Optional[int] = None
     error_message: Optional[str] = None
     acked: bool = False
+    # One entry per plate of the run: slot, key, values, result (marked | stopped | failed |
+    # not_fired), error_code, error_message, started_at, finished_at.
+    slots: List[Dict] = field(default_factory=list)
     done: threading.Event = field(default_factory=threading.Event, repr=False)
 
     @property
@@ -101,6 +104,7 @@ class Attempt:
             "attempt_id", "job_id", "template", "started_at", "finished_at", "result",
             "error_call", "error_code", "error_message", "acked")}
         d["values"] = dict(self.values)
+        d["slots"] = [dict(x) for x in self.slots]
         d["duration_ms"] = self.duration_ms
         d["finished"] = self.done.is_set()
         return d
@@ -110,9 +114,18 @@ class Attempt:
 class LoadedJob:
     job_id: str
     template: str
-    values: Dict[str, str]
+    # Plates of this run: {"key", "values", "dx", "dy"}; one slot for a single job.
+    slots: List[Dict]
     preview: Optional[bytes] = None
     preview_mime: Optional[str] = None
+
+    @property
+    def values(self) -> Dict[str, str]:
+        return self.slots[0]["values"]
+
+    @property
+    def multi(self) -> bool:
+        return len(self.slots) > 1 or any(sl["dx"] or sl["dy"] for sl in self.slots)
 
 
 class Controller:
@@ -245,7 +258,11 @@ class Controller:
         return {
             "state": self.state,
             "driver": self.driver.name,
-            "job": None if job is None else {"job_id": job.job_id, "template": job.template, "values": job.values},
+            "job": None if job is None else {
+                "job_id": job.job_id, "template": job.template, "values": job.values,
+                "slots": [{"key": sl["key"], "values": sl["values"], "dx": sl["dx"], "dy": sl["dy"]}
+                          for sl in job.slots]},
+            "layout_supported": getattr(self.driver, "layout_supported", False),
             "current_attempt": cur.attempt_id if cur is not None and not cur.done.is_set() else None,
             "unacked_attempt": unacked.attempt_id if unacked else None,
             "inputs": self.inputs,
@@ -323,34 +340,64 @@ class Controller:
 
     # -- jobs ---------------------------------------------------------------------
 
-    def load_job(self, job_id: str, template: str, values: Dict[str, str], fields: List[Dict]) -> Dict:
+    def load_job(self, job_id: str, template: str, values: Optional[Dict[str, str]] = None,
+                 fields: Optional[List[Dict]] = None, slots: Optional[List[Dict]] = None,
+                 plate: Optional[Dict] = None) -> Dict:
+        """Load a template and fill it: one plate (values) or several in one run (slots).
+
+        slots: [{"key": "<job id>", "values": {...}, "dx": mm, "dy": mm}, ...]; the layout is
+        moved by (dx, dy) for each plate (lmc1_SetRotateMoveParam).
+        """
         path = self._template_path(template)
-        specs = [FieldSpec.from_dict(f) for f in fields]
+        specs = [FieldSpec.from_dict(f) for f in (fields or [])]
+        if slots is None:
+            slots = [{"key": job_id, "values": values or {}, "dx": 0.0, "dy": 0.0}]
+        slots = [{"key": str(sl.get("key", i)), "values": dict(sl.get("values") or {}),
+                  "dx": float(sl.get("dx") or 0), "dy": float(sl.get("dy") or 0)} for i, sl in enumerate(slots)]
+        if not slots:
+            raise AgentError(422, "no plates to load")
+        single = len(slots) == 1
+
+        def errors_of(results):
+            bad = {sl["key"]: r.errors for sl, r in zip(slots, results) if not r.ok}
+            if not bad:
+                return None
+            return bad[slots[0]["key"]] if single else bad
+
         with self._lock:
             self._require(S.IDLE)
             unacked = self._has_unacked()
             if unacked is not None:
                 raise AgentError(409, "result of attempt %s is not yet logged by the back-end" % unacked.attempt_id)
-        pre = validate_fields(values, specs)
-        if not pre.ok:
-            raise AgentError(422, "field validation failed", pre.errors)
+        bad = errors_of([validate_fields(sl["values"], specs) for sl in slots])
+        if bad:
+            raise AgentError(422, "field validation failed", bad)
+        job = LoadedJob(job_id, template, slots)
 
         def work():
             self.driver.load_ezd(path)
+            if job.multi and not getattr(self.driver, "layout_supported", False):
+                return "no-layout"
             names = [o.name for o in self.driver.text_objects()]
-            check = validate_fields(values, specs, known_objects=names)
-            if not check.ok:
-                return check
-            for name, value in values.items():
+            bad_ = errors_of([validate_fields(sl["values"], specs, known_objects=names) for sl in slots])
+            if bad_:
+                return {"errors": bad_}
+            for name, value in slots[0]["values"].items():
                 self.driver.set_text(name, value)
-            return self.driver.preview_image()
+            return None if job.multi else self.driver.preview_image()
 
         out = self._dll(work)
-        if hasattr(out, "errors"):
-            raise AgentError(422, "field validation failed", out.errors)
-        preview, mime = out if out else (values_svg(values), "image/svg+xml")
+        if out == "no-layout":
+            raise AgentError(409, "this laser DLL cannot move the layout (no lmc1_SetRotateMoveParam): "
+                                  "mark the plates one at a time")
+        if isinstance(out, dict):
+            raise AgentError(422, "field validation failed", out["errors"])
+        if job.multi:
+            job.preview, job.preview_mime = layout_svg(slots, plate), "image/svg+xml"
+        else:
+            job.preview, job.preview_mime = out if out else (values_svg(slots[0]["values"]), "image/svg+xml")
         with self._lock:
-            self.job = LoadedJob(job_id, template, dict(values), preview, mime)
+            self.job = job
         self._set_state(S.LOADED)
         return self.status()
 
@@ -369,13 +416,29 @@ class Controller:
             self._preview_stop.clear()
             self._set_state(S.PREVIEW)  # before the loop starts, so a fault is not overwritten
 
+        job = self.job
+
         def loop():
-            while not self._preview_stop.is_set():
-                self.driver.red_light_once()
-                try:
-                    self.inputs = self.driver.read_inputs()
-                except DriverError:
-                    pass
+            try:
+                while not self._preview_stop.is_set():
+                    for sl in (job.slots if job is not None and job.multi else [None]):
+                        if self._preview_stop.is_set():
+                            break
+                        if sl is not None:  # outline each plate's place in turn
+                            for name, value in sl["values"].items():
+                                self.driver.set_text(name, value)
+                            self.driver.set_offset(sl["dx"], sl["dy"])
+                        self.driver.red_light_once()
+                    try:
+                        self.inputs = self.driver.read_inputs()
+                    except DriverError:
+                        pass
+            finally:
+                if job is not None and job.multi:
+                    try:
+                        self.driver.set_offset(0, 0)
+                    except DriverError:
+                        pass
 
         fut = self.worker.submit(loop)
         self._preview_future = fut
@@ -425,6 +488,9 @@ class Controller:
                 # Convenience check on top of the hardware interlock (section 8).
                 raise AgentError(409, "door is open")
         attempt = Attempt(attempt_id, job.job_id, job.template, dict(job.values), time.time())
+        attempt.slots = [{"slot": i, "key": sl["key"], "values": dict(sl["values"]), "dx": sl["dx"], "dy": sl["dy"],
+                          "result": None, "error_code": None, "error_message": None,
+                          "started_at": None, "finished_at": None} for i, sl in enumerate(job.slots)]
         with self._lock:
             if self.state != S.LOADED:
                 raise AgentError(409, "state changed to %s" % self.state)
@@ -435,32 +501,49 @@ class Controller:
         self._set_state(S.MARKING)
 
         def work():
+            fault = None
             try:
-                if self._stop_requested:  # Stop arrived before the laser started
+                for rec, sl in zip(attempt.slots, job.slots):
+                    if self._stop_requested or fault is not None:
+                        rec["result"] = "not_fired"  # Stop or a fault ended the run before this plate
+                        continue
+                    rec["started_at"] = time.time()
+                    try:
+                        if job.multi:
+                            for name, value in sl["values"].items():
+                                self.driver.set_text(name, value)
+                            self.driver.set_offset(sl["dx"], sl["dy"])
+                        self.driver.mark()
+                        rec["result"] = S.RESULT_STOPPED if self._stop_requested else S.RESULT_MARKED
+                    except DriverError as e:
+                        fault = (e.call, e.code, str(e))
+                    except Exception as e:  # noqa: BLE001
+                        fault = ("mark", -1, repr(e))
+                    if fault is not None and rec["result"] is None:
+                        rec["result"] = S.RESULT_FAILED
+                        rec["error_code"], rec["error_message"] = fault[1], fault[2]
+                    rec["finished_at"] = time.time()
+                if job.multi and fault is None:
+                    try:
+                        self.driver.set_offset(0, 0)
+                    except DriverError as e:
+                        fault = (e.call, e.code, str(e))
+            finally:
+                results = [r["result"] for r in attempt.slots]
+                if fault is not None:
+                    attempt.result = S.RESULT_FAILED
+                    attempt.error_call, attempt.error_code, attempt.error_message = fault
+                elif all(r == S.RESULT_MARKED for r in results):
+                    attempt.result = S.RESULT_MARKED
+                else:
                     attempt.result = S.RESULT_STOPPED
-                    attempt.finished_at = time.time()
+                attempt.finished_at = time.time()
+                if fault is not None:
+                    self._fault(*fault)
+                else:
                     with self._lock:
                         self.job = None
                     self._set_state(S.IDLE)
-                    return
-                self.driver.mark()
-            except DriverError as e:
-                attempt.result = S.RESULT_FAILED
-                attempt.error_call, attempt.error_code, attempt.error_message = e.call, e.code, str(e)
-                attempt.finished_at = time.time()
-                self._fault(e.call, e.code, str(e))
-            except Exception as e:  # noqa: BLE001
-                attempt.result = S.RESULT_FAILED
-                attempt.error_call, attempt.error_code, attempt.error_message = "mark", -1, repr(e)
-                attempt.finished_at = time.time()
-                self._fault("mark", -1, repr(e))
-            else:
-                attempt.result = S.RESULT_STOPPED if self._stop_requested else S.RESULT_MARKED
-                attempt.finished_at = time.time()
-                with self._lock:
-                    self.job = None
-                self._set_state(S.IDLE)
-            finally:
                 attempt.done.set()
                 self._emit({"type": "attempt", **attempt.to_dict()})
 

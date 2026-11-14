@@ -6,7 +6,7 @@ import datetime as dt
 import json
 import os
 import time
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -47,6 +47,38 @@ class UserPatch(BaseModel):
 
 class FromSourceBody(BaseModel):
     ref: str
+    template_id: Optional[int] = None
+
+
+class BatchBody(BaseModel):
+    refs: List[str]
+    template_id: int
+
+
+class BatchLoadBody(BaseModel):
+    include_marked: bool = False
+
+
+class LayoutBody(BaseModel):
+    plate_width_mm: Optional[float] = None
+    plate_height_mm: Optional[float] = None
+    gap_mm: Optional[float] = None
+    max_cols: Optional[int] = None
+    max_rows: Optional[int] = None
+
+
+class SourceItemBody(BaseModel):
+    order_no: str
+    position: str
+    part_type: str
+    values: Dict[str, str] = {}
+    open: bool = True
+
+
+class OrderBody(BaseModel):
+    order_no: str
+    part_type: str
+    positions: List[Dict[str, Any]]  # [{"position": "10", "values": {...}}]
 
 
 class ManualBody(BaseModel):
@@ -202,7 +234,75 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     @app.post("/api/jobs/from-source")
     def from_source(body: FromSourceBody, user: Dict = Depends(role("operator"))):
-        return portal.job_from_source(body.ref, user)
+        return portal.job_from_source(body.ref, user, body.template_id)
+
+    # -------------------------------------------------------------- batches: several plates per run
+
+    @app.post("/api/batches")
+    def batches_create(body: BatchBody, user: Dict = Depends(role("operator"))):
+        return portal.create_batches(body.refs, body.template_id, user)
+
+    @app.get("/api/batches/{batch_id}")
+    def batch_get(batch_id: int, _u: Dict = Depends(current_user)):
+        return portal.get_batch(batch_id)
+
+    @app.post("/api/batches/{batch_id}/load")
+    def batch_load(batch_id: int, body: BatchLoadBody = BatchLoadBody(), _u: Dict = Depends(station_operator)):
+        return portal.load_batch(batch_id, body.include_marked)
+
+    @app.get("/api/batches/{batch_id}/preview")
+    def batch_preview(batch_id: int, _u: Dict = Depends(current_user)):
+        data, mime = portal.preview_image("B%d" % batch_id)
+        return Response(content=data, media_type=mime)
+
+    @app.post("/api/batches/{batch_id}/mark")
+    def batch_mark(batch_id: int, body: MarkBody, user: Dict = Depends(station_operator)):
+        return portal.mark_batch(batch_id, user, body.remark_reason)
+
+    # -------------------------------------------------------------- local source (Orders screen)
+
+    @app.get("/api/source")
+    def source_info(_u: Dict = Depends(current_user)):
+        return portal.source_columns()
+
+    @app.get("/api/source/part-type-columns")
+    def part_type_columns(part_type: str, _u: Dict = Depends(current_user)):
+        return {"part_type": part_type, "columns": portal.part_type_columns(part_type)}
+
+    @app.get("/api/source/items")
+    def source_items(q: str = "", closed: bool = False, _u: Dict = Depends(current_user)):
+        return portal.source_items(q, closed)
+
+    @app.put("/api/source/items")
+    def source_item_save(body: SourceItemBody, user: Dict = Depends(role("operator"))):
+        return portal.source_save(body.order_no, body.position, body.part_type, body.values, user, body.open)
+
+    @app.post("/api/source/orders")
+    def source_order(body: OrderBody, user: Dict = Depends(role("operator"))):
+        out = []
+        for p in body.positions:
+            vals = {str(k): "" if v is None else str(v) for k, v in (p.get("values") or {}).items()}
+            out.append(portal.source_save(body.order_no, str(p.get("position", "")), body.part_type, vals, user))
+        return {"saved": out}
+
+    @app.post("/api/source/items/open")
+    def source_item_open(ref: str, open: bool, _u: Dict = Depends(role("operator"))):
+        portal.source_set_open(ref, open)
+        return {"ok": True}
+
+    @app.delete("/api/source/items")
+    def source_item_delete(ref: str, _u: Dict = Depends(role("admin"))):
+        portal.source_delete(ref)
+        return {"ok": True}
+
+    @app.post("/api/source/import")
+    async def source_import(file: UploadFile = File(...), user: Dict = Depends(role("operator"))):
+        return portal.source_import(await file.read(), user)
+
+    @app.get("/api/source/export")
+    def source_export(_u: Dict = Depends(current_user)):
+        return Response(content="\ufeff" + portal.source_export(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": "attachment; filename=orders.csv"})
 
     @app.post("/api/jobs/manual")
     def manual(body: ManualBody, user: Dict = Depends(role("operator"))):
@@ -289,6 +389,10 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
                     d[k] = int(d[k])
             fields.append(d)
         return portal.update_fields(template_id, fields)
+
+    @app.put("/api/templates/{template_id}/layout")
+    def template_layout(template_id: int, body: LayoutBody, _u: Dict = Depends(role("admin"))):
+        return portal.update_layout(template_id, _dump(body))
 
     @app.post("/api/templates/{template_id}/activate")
     def template_activate(template_id: int, _u: Dict = Depends(role("admin"))):

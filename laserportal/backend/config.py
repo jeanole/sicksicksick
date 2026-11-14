@@ -17,9 +17,11 @@ class PortalConfig:
     # Spec section 8: only the browser on the laser PC itself may fire the laser.
     # It must open the portal as http(s)://127.0.0.1:<port>, not via the LAN address.
     station_hosts: List[str] = field(default_factory=lambda: ["127.0.0.1", "::1"])
-    # Source database (open question 1 in section 2):
-    #   "none" | "sqlite:<path>" (stand-in) | "sql:<connection string>" with source_driver + source_queries
-    source: str = "none"
+    # Source of the values to mark (open question 1 in section 2):
+    #   "local" (orders kept in the portal, entered or imported on the Orders screen; default)
+    #   "sql:<connection string>" with source_driver + source_queries (company database, read-only)
+    #   "sqlite:<path>" (read-only SQLite file) | "none" (manual entry only)
+    source: str = "local"
     source_table: str = "marking_queue"
     source_driver: str = ""                   # DB-API module, e.g. "pyodbc"
     source_queries: Dict[str, str] = field(default_factory=dict)   # search, get, order
@@ -29,6 +31,10 @@ class PortalConfig:
     ssl_certfile: Optional[str] = None        # internal certificate, if office logins are used
     ssl_keyfile: Optional[str] = None
     session_hours: float = 12.0
+    # Marking field of the lens in mm: limits how many plates fit in one run. TODO: confirm
+    # the XLbox lens on site (SIC Laser PC: lens/field settings).
+    field_width_mm: float = 100.0
+    field_height_mm: float = 100.0
     backup_dir: str = ""                      # network share for the nightly copy
 
     @classmethod

@@ -28,7 +28,8 @@ def build(cfg: PortalConfig, agent: AgentClient = None):
     auth = Auth(db, cfg.session_hours)
     agent = agent or AgentClient(cfg.agent_url, cfg.agent_api_key)
     portal = Portal(db, agent, make_source(cfg.source, cfg.source_table, cfg.source_driver, cfg.source_queries,
-                                             cfg.source_connect_kwargs), cfg.template_dir)
+                                             cfg.source_connect_kwargs, db=db), cfg.template_dir,
+                    cfg.field_width_mm, cfg.field_height_mm)
     return db, auth, portal
 
 

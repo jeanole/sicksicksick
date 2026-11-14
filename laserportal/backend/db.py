@@ -102,11 +102,50 @@ CREATE TABLE IF NOT EXISTS mark_log (
 CREATE UNIQUE INDEX IF NOT EXISTS mark_log_once ON mark_log(attempt_id, entry);
 CREATE INDEX IF NOT EXISTS mark_log_job ON mark_log(job_id);
 
+-- Several plates marked in one run (Queue: select entries + a template). Each plate is
+-- still its own job (job.batch_id, job.slot) with its own mark_log entries.
+CREATE TABLE IF NOT EXISTS batch (
+    id          INTEGER PRIMARY KEY,
+    group_id    INTEGER,
+    template_id INTEGER NOT NULL REFERENCES template(id),
+    cols        INTEGER NOT NULL,
+    rows        INTEGER NOT NULL,
+    pitch_x     REAL NOT NULL,
+    pitch_y     REAL NOT NULL,
+    created_by  TEXT,
+    created_at  REAL NOT NULL
+);
+
+-- Local source of values to mark (source = "local"): stands in for the company database
+-- until open question 1 is settled. values = JSON object column -> value; the template
+-- mapping (template_field.source_column) refers to those keys.
+CREATE TABLE IF NOT EXISTS source_item (
+    ref        TEXT PRIMARY KEY,
+    order_no   TEXT NOT NULL,
+    position   TEXT NOT NULL,
+    part_type  TEXT NOT NULL,
+    item_values TEXT NOT NULL DEFAULT '{}',
+    open       INTEGER NOT NULL DEFAULT 1,
+    created_at REAL NOT NULL,
+    created_by TEXT,
+    updated_at REAL NOT NULL,
+    UNIQUE (order_no, position)
+);
+CREATE INDEX IF NOT EXISTS source_item_order ON source_item(order_no, position);
+
 CREATE TRIGGER IF NOT EXISTS mark_log_no_update BEFORE UPDATE ON mark_log
 BEGIN SELECT RAISE(ABORT, 'mark_log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS mark_log_no_delete BEFORE DELETE ON mark_log
 BEGIN SELECT RAISE(ABORT, 'mark_log is append-only'); END;
 """
+
+
+# Columns added after the first release; created on start-up when missing.
+MIGRATIONS = {
+    "template": [("plate_width_mm", "REAL"), ("plate_height_mm", "REAL"), ("gap_mm", "REAL"),
+                 ("max_cols", "INTEGER"), ("max_rows", "INTEGER")],
+    "job": [("batch_id", "INTEGER REFERENCES batch(id)"), ("slot", "INTEGER")],
+}
 
 
 class Database:
@@ -117,6 +156,11 @@ class Database:
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            for table, cols in MIGRATIONS.items():
+                have = {r[1] for r in conn.execute("PRAGMA table_info(%s)" % table)}
+                for name, decl in cols:
+                    if name not in have:
+                        conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
 
     @contextlib.contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:

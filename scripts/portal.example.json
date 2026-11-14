@@ -4,7 +4,7 @@
   "agent_url": "http://127.0.0.1:8701",
   "agent_api_key": "CHANGE-ME-long-random-string",
   "station_hosts": ["127.0.0.1", "::1"],
-  "source": "none",
+  "source": "local",
   "port": 8700,
   "backup_dir": "\\\\fileserver\\backup\\laserportal"
 }

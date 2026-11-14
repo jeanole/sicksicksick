@@ -199,3 +199,76 @@ def test_driver_without_stop_reports_it(ctl):
     assert e.value.status_code == 501 and "emergency stop" in e.value.message
     ctl.driver.stop_mark = real_stop
     assert ctl.get_attempt("a1", wait=3)["result"] == S.RESULT_MARKED
+
+
+SLOTS = [{"key": "J1", "values": {"SERIAL": "A1"}, "dx": 0, "dy": 0},
+         {"key": "J2", "values": {"SERIAL": "A2"}, "dx": 45, "dy": 0},
+         {"key": "J3", "values": {"SERIAL": "A3"}, "dx": 0, "dy": -25}]
+
+
+def test_several_plates_in_one_run(ctl):
+    ctl.connect()
+    ctl.load_job("B1", "plate.ezd", fields=FIELDS, slots=SLOTS, plate={"w": 40, "h": 20})
+    st = ctl.status()
+    assert [s["key"] for s in st["job"]["slots"]] == ["J1", "J2", "J3"]
+    data, mime = ctl.preview()
+    assert mime == "image/svg+xml" and b"A3" in data
+    ctl.mark("b1")
+    att = ctl.get_attempt("b1", wait=5)
+    assert att["result"] == S.RESULT_MARKED
+    assert [s["result"] for s in att["slots"]] == ["marked"] * 3
+    assert [m["SERIAL"] for m in ctl.driver.marks] == ["A1", "A2", "A3"]
+    assert ctl.driver.mark_offsets == [(0, 0), (45, 0), (0, -25)]
+    assert ctl.driver.offset == (0, 0)  # put back after the run
+    wait_state(ctl, S.IDLE)
+
+
+def test_stop_ends_the_run_between_plates(ctl):
+    ctl.driver.mark_seconds = 0.4
+    ctl.connect()
+    ctl.load_job("B1", "plate.ezd", fields=FIELDS, slots=SLOTS)
+    ctl.mark("b1")
+    time.sleep(0.6)  # inside the second plate
+    ctl.stop()
+    att = ctl.get_attempt("b1", wait=5)
+    assert [s["result"] for s in att["slots"]] == ["marked", "stopped", "not_fired"]
+    assert att["result"] == S.RESULT_STOPPED
+    assert [m["SERIAL"] for m in ctl.driver.marks] == ["A1"]
+
+
+def test_fault_in_run_fails_that_plate_and_skips_the_rest(ctl):
+    ctl.connect()
+    ctl.load_job("B1", "plate.ezd", fields=FIELDS, slots=SLOTS)
+    orig = ctl.driver.mark
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) == 2:
+            from laserportal.agent.drivers.base import DriverError
+            raise DriverError("mark", 9, "simulated")
+        return orig()
+
+    ctl.driver.mark = flaky
+    ctl.mark("b1")
+    att = ctl.get_attempt("b1", wait=5)
+    assert [s["result"] for s in att["slots"]] == ["marked", "failed", "not_fired"]
+    assert att["slots"][1]["error_code"] == 9 and att["result"] == S.RESULT_FAILED
+    wait_state(ctl, S.ERROR)
+
+
+def test_layout_needs_driver_support(ctl):
+    ctl.connect()
+    ctl.driver.layout_supported = False
+    with pytest.raises(AgentError) as e:
+        ctl.load_job("B1", "plate.ezd", fields=FIELDS, slots=SLOTS)
+    assert e.value.status_code == 409 and "one at a time" in e.value.message
+    assert ctl.state == S.IDLE
+
+
+def test_validation_names_the_plate(ctl):
+    ctl.connect()
+    bad = [dict(SLOTS[0]), dict(SLOTS[1], values={"SERIAL": "far too long for it"})]
+    with pytest.raises(AgentError) as e:
+        ctl.load_job("B1", "plate.ezd", fields=FIELDS, slots=bad)
+    assert list(e.value.detail) == ["J2"] and "SERIAL" in e.value.detail["J2"]

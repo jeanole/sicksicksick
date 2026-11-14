@@ -54,10 +54,12 @@ C_SIGS = {
     "lmc1_Mark": ("int", ["BOOL"]),
     "lmc1_StopMark": ("int", []),
     "lmc1_ReadPort": ("int", ["WORD*"]),
+    # Moves the whole layout before marking (2018 manual p. 3): several plates in one run.
+    "lmc1_SetRotateMoveParam": ("void", ["double", "double", "double", "double", "double"]),
 }
 # Not in every SDK version. Older MarkEzdDll.h copies have no lmc1_StopMark: there a running
 # mark is stopped through messages to the owner window passed to lmc1_Initial.
-OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName"}  # both missing from the 2009 SDK
+OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam"}  # all missing from the 2009 SDK
 
 # ============================================================================ header check
 
@@ -122,6 +124,7 @@ def parse_header(text: str):
         found[re.sub(r"[^a-z0-9]", "", name.lower())] = (name, _norm_type(ret), conv, args)
     out = {}
     for key, (name, ret, conv, args) in found.items():
+        ret = ret or "void"  # _norm_type("void") is "" (as for an empty argument list)
         arg_types = [_norm_type(a) for a in args.split(",")] if args.strip() not in ("", "void") else []
         out[key] = {"name": name, "ret": ret, "conv": conv, "args": [a for a in arg_types if a]}
     return out
@@ -142,6 +145,9 @@ def check_header(path: str) -> int:
                 print("WARNING   %s  -- not in this header: this SDK version cannot stop a mark from a second "
                       "thread. The 2018 SDK manual documents it (p. 6): ask SIC Marking for that SDK version; "
                       "spec section 5 needs Stop." % fname)
+            elif fname == "lmc1_SetRotateMoveParam":
+                print("WARNING   %s  -- not in this header: several plates cannot be marked in one run; "
+                      "the portal marks them one at a time." % fname)
             elif fname in OPTIONAL:
                 print("WARNING   %s  -- not in this header (older SDK); the agent then treats every named "
                       "object as a text object." % fname)
@@ -223,7 +229,8 @@ class Dll:
         os.chdir(ezcad_dir)
         self.dll = (ctypes.CDLL if convention == "cdecl" else ctypes.WinDLL)(path)
         string = ctypes.c_char_p if ansi else ctypes.c_wchar_p
-        types = {"int": ctypes.c_int, "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort)}
+        types = {"int": ctypes.c_int, "void": None, "double": ctypes.c_double,
+                 "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort)}
         for name, (ret, args) in C_SIGS.items():
             try:
                 fn = getattr(self.dll, name)
@@ -351,6 +358,19 @@ def smoke(args) -> None:
                 log("RESULT: lmc1_Mark returned %s, %.0f ms after lmc1_StopMark (limit 500 ms; also watch the laser)"
                     % (result["code"], (result["end"] - t_stop) * 1000))
 
+        # Several plates in one run: is lmc1_SetRotateMoveParam an absolute offset?
+        if hasattr(d.dll, "lmc1_SetRotateMoveParam") and ask(
+                "Layout test: mark the job twice on a scrap sheet, moved %.0f mm then %.0f mm right?"
+                % (args.pitch, 2 * args.pitch)):
+            for k in (1, 2):
+                d.dll.lmc1_SetRotateMoveParam(float(k * args.pitch), 0.0, 0.0, 0.0, 0.0)
+                log("lmc1_SetRotateMoveParam(%.1f, 0, 0, 0, 0)" % (k * args.pitch))
+                d.call("lmc1_Mark", False)
+            d.dll.lmc1_SetRotateMoveParam(0.0, 0.0, 0.0, 0.0, 0.0)
+            log("RESULT: measure the marks: %.0f mm and %.0f mm right of the original position means the offset "
+                "is absolute (as the agent expects); %.0f mm and %.0f mm means it adds up -> report it"
+                % (args.pitch, 2 * args.pitch, args.pitch, 3 * args.pitch))
+
         # Which input is the door?
         if ask("Read inputs now with the door CLOSED?"):
             closed = d.read_port()
@@ -380,6 +400,7 @@ def main() -> None:
                     help="calling convention of the DLL (step A says; the public header copy has cdecl)")
     ap.add_argument("--ansi", action="store_true", help="the DLL takes char* strings, not wchar_t* (step A says)")
     ap.add_argument("--unattended", action="store_true", help="initialise, read inputs, close; no marking")
+    ap.add_argument("--pitch", type=float, default=30.0, help="offset in mm for the layout test (default 30)")
     args = ap.parse_args()
     if args.check_header:
         sys.exit(1 if check_header(args.check_header) else 0)

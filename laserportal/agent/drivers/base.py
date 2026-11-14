@@ -32,6 +32,16 @@ class TextObject:
 
 class Driver(abc.ABC):
     name = "base"
+    #: Whether set_offset() can move the whole layout (needed to mark several plates in one run).
+    layout_supported = False
+
+    def set_offset(self, dx: float, dy: float) -> None:
+        """Shift the whole loaded layout by (dx, dy) mm for the next red light or mark.
+
+        Absolute, not cumulative: set_offset(0, 0) puts the layout back where the .ezd has it.
+        """
+        if dx or dy:
+            raise DriverError("set_offset", -3, "this driver cannot move the layout")
 
     @abc.abstractmethod
     def initialise(self) -> None: ...

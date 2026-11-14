@@ -60,6 +60,12 @@ class LoggingDriver(Driver):
     def stop_supported(self):
         return getattr(self._inner, "stop_supported", True)
 
+    @property
+    def layout_supported(self):
+        return getattr(self._inner, "layout_supported", False)
+
+    def set_offset(self, dx, dy): return self._wrap("set_offset", dx, dy)
+
     def _wrap(self, name: str, *args):
         t0 = time.perf_counter()
         shown = ", ".join(repr(a) for a in args)

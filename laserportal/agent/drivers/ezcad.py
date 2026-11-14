@@ -63,9 +63,11 @@ C_SIGS = {
     "lmc1_Mark": ("int", ["BOOL"]),
     "lmc1_StopMark": ("int", []),
     "lmc1_ReadPort": ("int", ["WORD*"]),
+    # Moves the whole layout before marking (2018 manual p. 3): several plates in one run.
+    "lmc1_SetRotateMoveParam": ("void", ["double", "double", "double", "double", "double"]),
 }
 # Not in every SDK version (see tools/smoke_test.py).
-OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName"}  # both missing from the 2009 SDK
+OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam"}  # all missing from the 2009 SDK
 
 
 class EzCadDriver(Driver):
@@ -89,6 +91,7 @@ class EzCadDriver(Driver):
         self._dll = None
         self._lock = threading.Lock()  # guards nothing but stop vs. close races
         self.stop_supported = True
+        self.layout_supported = True
 
     # -- plumbing -----------------------------------------------------------------
 
@@ -102,12 +105,15 @@ class EzCadDriver(Driver):
         # The DLL resolves its own files relative to the working directory on some versions.
         os.chdir(self.ezcad_dir)
         dll = (ctypes.CDLL if self.cdecl else ctypes.WinDLL)(self.dll_path)
-        types = {"int": ctypes.c_int, "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": ctypes.c_char_p if self.ansi else ctypes.c_wchar_p,
+        types = {"int": ctypes.c_int, "void": None, "double": ctypes.c_double,
+                 "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": ctypes.c_char_p if self.ansi else ctypes.c_wchar_p,
                  "WORD*": ctypes.POINTER(ctypes.c_ushort)}
         for fname, (ret, args) in C_SIGS.items():
             if fname in OPTIONAL and not hasattr(dll, fname):
                 if fname == "lmc1_StopMark":
                     self.stop_supported = False
+                if fname == "lmc1_SetRotateMoveParam":
+                    self.layout_supported = False
                 continue
             fn = getattr(dll, fname)
             fn.argtypes = [types[a] for a in args]
@@ -175,6 +181,14 @@ class EzCadDriver(Driver):
         # lmc1_GetPrevBitmap returns an MFC CBitmap* in the public header copy, which is
         # not safe to use from Python. The agent renders a preview of the values instead.
         return None
+
+    def set_offset(self, dx: float, dy: float) -> None:
+        self._load()
+        if not self.layout_supported:
+            return Driver.set_offset(self, dx, dy)
+        # Treated as an absolute transform parameter, applied at the next mark; the smoke
+        # test's layout step confirms it is not cumulative on the real DLL.
+        self._dll.lmc1_SetRotateMoveParam(float(dx), float(dy), 0.0, 0.0, 0.0)
 
     def red_light_once(self) -> None:
         code = self._load().lmc1_RedLightMark()

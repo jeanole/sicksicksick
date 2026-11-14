@@ -17,6 +17,7 @@ from .base import Driver, DriverError, TextObject
 
 class MockDriver(Driver):
     name = "mock"
+    layout_supported = True
 
     def __init__(self, mark_seconds: float = 2.0, red_light_seconds: float = 0.3, **_ignored):
         self.mark_seconds = float(mark_seconds)
@@ -30,6 +31,8 @@ class MockDriver(Driver):
         self.crash_on: Optional[str] = None  # method name that kills the process outright
         self.seh_on: Optional[str] = None    # method name that raises what ctypes raises on an access violation
         self.marks: List[Dict[str, str]] = []
+        self.mark_offsets: List[Tuple[float, float]] = []  # offset of each entry in marks
+        self.offset: Tuple[float, float] = (0.0, 0.0)
         self._objects: List[TextObject] = []
         self._texts: Dict[str, str] = {}
         self._stop = threading.Event()
@@ -107,6 +110,11 @@ class MockDriver(Driver):
             raise DriverError("mark", 2, "board lost during mark")
         if not stopped:
             self.marks.append(dict(self._texts))
+            self.mark_offsets.append(self.offset)
+
+    def set_offset(self, dx: float, dy: float) -> None:
+        self._check("set_offset")
+        self.offset = (float(dx), float(dy))
 
     def stop_mark(self) -> None:
         # Deliberately no _check(): stop must always be accepted.

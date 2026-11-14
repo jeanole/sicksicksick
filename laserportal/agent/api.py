@@ -23,11 +23,20 @@ class FieldModel(BaseModel):
     charset: Optional[str] = None
 
 
+class SlotModel(BaseModel):
+    key: str
+    values: Dict[str, str]
+    dx: float = 0.0
+    dy: float = 0.0
+
+
 class JobModel(BaseModel):
     job_id: str
     template: str
-    values: Dict[str, str]
+    values: Optional[Dict[str, str]] = None   # one plate
+    slots: Optional[List[SlotModel]] = None   # several plates in one run
     fields: List[FieldModel]
+    plate: Optional[Dict[str, float]] = None  # {"w": mm, "h": mm}, for the layout preview
 
 
 class MarkModel(BaseModel):
@@ -78,8 +87,10 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
 
     @app.post("/job", dependencies=auth)
     def load_job(job: JobModel):
-        fields = [f.model_dump() if hasattr(f, "model_dump") else f.dict() for f in job.fields]
-        return c.load_job(job.job_id, job.template, job.values, fields)
+        dump = (lambda m: m.model_dump() if hasattr(m, "model_dump") else m.dict())
+        fields = [dump(f) for f in job.fields]
+        slots = [dump(sl) for sl in job.slots] if job.slots else None
+        return c.load_job(job.job_id, job.template, job.values, fields, slots=slots, plate=job.plate)
 
     @app.delete("/job", dependencies=auth)
     def unload_job():

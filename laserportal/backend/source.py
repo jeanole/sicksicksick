@@ -1,14 +1,22 @@
-"""Link to the source database that holds the values to mark (spec section 7).
+"""Link to the source of the values to mark (spec section 7).
 
-Which database this is remains open question 1 in section 2. The adapter interface is
-fixed; `SqliteSource` is a stand-in for development and for the pilot until the real
-product is known. The link is read-only: no adapter writes back.
+Which company database this is remains open question 1 in section 2. The adapter
+interface is fixed, so the source is exchanged by configuration only:
+- "local"            LocalSource: orders kept in the portal's own database (default)
+- "sql:<dsn>"        SqlSource: any database with a Python DB-API driver, read-only
+- "sqlite:<path>"    SqliteSource: a read-only SQLite file (development)
+- "none"             no source; manual entry only
+External sources are read-only: the portal never writes back to them.
 """
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 import re
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
@@ -28,6 +36,14 @@ class SourceRecord:
 
 class SourceAdapter:
     name = "none"
+    writable = False  # True only for the portal's own local source
+
+    def columns(self) -> List[str]:
+        """Value columns a template field can map to, as far as the adapter knows."""
+        return []
+
+    def on_marked(self, ref: str) -> None:
+        """Called after a successful mark. External sources stay read-only."""
 
     def search(self, text: str = "", limit: int = 100) -> List[SourceRecord]:
         return []
@@ -188,10 +204,167 @@ class SqlSource(SourceAdapter):
         return self._query("order", {"order_no": order_no})
 
 
+class LocalSource(SourceAdapter):
+    """Orders and positions kept in the portal's own database (table source_item).
+
+    Stands in for the company database until open question 1 is settled; switching later is
+    a configuration change (source = "sql:..."), nothing else in the portal depends on it.
+    Items are entered on the Orders screen or imported from CSV. A marked item leaves the
+    queue (close_on_mark); it can still be re-marked from its job.
+    """
+
+    name = "local"
+    writable = True
+    ALIASES = {"order_no": ("order_no", "order", "auftrag", "auftragsnr", "auftrag_nr"),
+               "position": ("position", "pos", "posnr", "pos_nr"),
+               "part_type": ("part_type", "parttype", "teiletyp", "typ")}
+
+    def __init__(self, db, close_on_mark: bool = True):
+        self.db = db
+        self.close_on_mark = close_on_mark
+
+    @staticmethod
+    def make_ref(order_no: str, position: str) -> str:
+        return "%s/%s" % (order_no, position)
+
+    @staticmethod
+    def _record(row) -> SourceRecord:
+        values = json.loads(row["item_values"])
+        values.update({"ref": row["ref"], "order_no": row["order_no"], "position": row["position"],
+                       "part_type": row["part_type"]})
+        return SourceRecord(row["ref"], row["order_no"], row["position"], row["part_type"], values)
+
+    _ORDER = " ORDER BY order_no, CAST(position AS INTEGER), position"
+
+    def search(self, text: str = "", limit: int = 100, include_closed: bool = False) -> List[SourceRecord]:
+        like = "%" + text + "%"
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM source_item WHERE (order_no LIKE ? OR part_type LIKE ? OR ref LIKE ? "
+                "OR item_values LIKE ?)" + ("" if include_closed else " AND open = 1") + self._ORDER + " LIMIT ?",
+                (like, like, like, like, int(limit))).fetchall()
+        return [self._record(r) for r in rows]
+
+    def get(self, ref: str) -> Optional[SourceRecord]:
+        with self.db.connect() as conn:
+            r = conn.execute("SELECT * FROM source_item WHERE ref = ?", (ref,)).fetchone()
+        return self._record(r) if r else None
+
+    def is_open(self, ref: str) -> Optional[bool]:
+        with self.db.connect() as conn:
+            r = conn.execute("SELECT open FROM source_item WHERE ref = ?", (ref,)).fetchone()
+        return None if r is None else bool(r["open"])
+
+    def order_records(self, order_no: str) -> List[SourceRecord]:
+        with self.db.connect() as conn:
+            rows = conn.execute("SELECT * FROM source_item WHERE order_no = ?" + self._ORDER, (order_no,)).fetchall()
+        return [self._record(r) for r in rows]
+
+    def columns(self) -> List[str]:
+        cols = set()
+        with self.db.connect() as conn:
+            for r in conn.execute("SELECT item_values FROM source_item"):
+                cols.update(json.loads(r["item_values"]))
+        return sorted(cols)
+
+    def on_marked(self, ref: str) -> None:
+        if self.close_on_mark:
+            self.set_open(ref, False)
+
+    # -- writing (Orders screen, CSV import) ------------------------------------------
+
+    @staticmethod
+    def _clean(order_no, position, part_type, values) -> tuple:
+        order_no, position, part_type = (str(x or "").strip() for x in (order_no, position, part_type))
+        missing = [n for n, v in (("order_no", order_no), ("position", position), ("part_type", part_type)) if not v]
+        if missing:
+            raise ValueError("missing %s" % ", ".join(missing))
+        if "/" in position:
+            raise ValueError("position must not contain '/'")
+        clean = {}
+        for k, v in (values or {}).items():
+            k = str(k).strip()
+            if not k or k in ("ref", "order_no", "position", "part_type"):
+                continue
+            clean[k] = "" if v is None else str(v).strip()
+        return order_no, position, part_type, clean
+
+    def upsert(self, order_no, position, part_type, values: Dict, user: str, open_: bool = True) -> tuple:
+        """Create or replace one item. Returns (record, created)."""
+        order_no, position, part_type, values = self._clean(order_no, position, part_type, values)
+        ref = self.make_ref(order_no, position)
+        now = time.time()
+        with self.db.connect() as conn:
+            exists = conn.execute("SELECT 1 FROM source_item WHERE ref = ?", (ref,)).fetchone()
+            if exists:
+                conn.execute("UPDATE source_item SET part_type = ?, item_values = ?, open = ?, updated_at = ? "
+                             "WHERE ref = ?", (part_type, json.dumps(values, ensure_ascii=False), int(open_), now, ref))
+            else:
+                conn.execute("INSERT INTO source_item (ref, order_no, position, part_type, item_values, open,"
+                             " created_at, created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             (ref, order_no, position, part_type, json.dumps(values, ensure_ascii=False),
+                              int(open_), now, user, now))
+        return self.get(ref), not exists
+
+    def set_open(self, ref: str, open_: bool) -> None:
+        with self.db.connect() as conn:
+            conn.execute("UPDATE source_item SET open = ?, updated_at = ? WHERE ref = ?",
+                         (int(open_), time.time(), ref))
+
+    def delete(self, ref: str) -> bool:
+        with self.db.connect() as conn:
+            return conn.execute("DELETE FROM source_item WHERE ref = ?", (ref,)).rowcount > 0
+
+    @classmethod
+    def parse_csv(cls, data: bytes) -> List[Dict]:
+        """CSV with a header row; ';' or ',' separated; UTF-8 or Windows-1252 (Excel)."""
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = data.decode("cp1252")
+        first = text.splitlines()[0] if text.strip() else ""
+        delim = ";" if first.count(";") >= first.count(",") else ","
+        reader = csv.DictReader(io.StringIO(text), delimiter=delim)
+        if not reader.fieldnames:
+            raise ValueError("empty file")
+        mapping = {}
+        for field_name in reader.fieldnames:
+            key = (field_name or "").strip()
+            low = key.lower().replace(" ", "_").replace("-", "_").replace(".", "")
+            for target, names in cls.ALIASES.items():
+                if low in names:
+                    key = target
+            mapping[field_name] = key
+        missing = [t for t in cls.ALIASES if t not in mapping.values()]
+        if missing:
+            raise ValueError("CSV needs the column(s) %s" % ", ".join(missing))
+        rows = []
+        for raw in reader:
+            row = {mapping[k]: (v or "").strip() for k, v in raw.items() if k is not None}
+            if any(row.values()):
+                rows.append(row)
+        return rows
+
+    def export_csv(self, include_closed: bool = True) -> str:
+        items = self.search("", limit=1000000, include_closed=include_closed)
+        cols = sorted({k for r in items for k in r.values} - {"ref", "order_no", "position", "part_type"})
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=";")
+        w.writerow(["order_no", "position", "part_type", "open"] + cols)
+        for r in items:
+            w.writerow([r.order_no, r.position, r.part_type, int(bool(self.is_open(r.ref)))]
+                       + [r.values.get(c, "") for c in cols])
+        return buf.getvalue()
+
+
 def make_source(spec: str, table: str, driver: str = "", queries: Optional[Dict[str, str]] = None,
-                connect_kwargs: Optional[Dict] = None) -> SourceAdapter:
+                connect_kwargs: Optional[Dict] = None, db=None) -> SourceAdapter:
     if not spec or spec == "none":
         return SourceAdapter()
+    if spec == "local":
+        if db is None:
+            raise ValueError("the local source needs the portal database")
+        return LocalSource(db)
     if spec.startswith("sqlite:"):
         return SqliteSource(spec[len("sqlite:"):], table)
     if spec.startswith("sql:"):

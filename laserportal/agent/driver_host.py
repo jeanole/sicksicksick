@@ -29,8 +29,8 @@ HUNG = -10
 DIED = -11
 NOT_RUNNING = -12
 
-_CALLS = ("initialise", "close", "load_ezd", "text_objects", "set_text", "preview_image",
-          "red_light_once", "mark", "read_inputs")
+def _caps(driver) -> Dict:
+    return {"stop": getattr(driver, "stop_supported", True), "layout": getattr(driver, "layout_supported", False)}
 
 
 def _is_seh_crash(e: BaseException) -> bool:
@@ -43,14 +43,14 @@ def _reply(driver, fn):
     try:
         out = fn()
     except DriverError as e:
-        return ("err", e.call, e.code, str(e), getattr(driver, "stop_supported", True))
+        return ("err", e.call, e.code, str(e), _caps(driver))
     except OSError as e:
         if _is_seh_crash(e):
             return ("crash", str(e))
-        return ("err", "driver", -1, repr(e), getattr(driver, "stop_supported", True))
+        return ("err", "driver", -1, repr(e), _caps(driver))
     except Exception as e:  # noqa: BLE001 - everything must reach the agent
-        return ("err", "driver", -1, repr(e), getattr(driver, "stop_supported", True))
-    return ("ok", out, getattr(driver, "stop_supported", True))
+        return ("err", "driver", -1, repr(e), _caps(driver))
+    return ("ok", out, _caps(driver))
 
 
 def child_main(cmd_conn, stop_conn, driver_name: str, kwargs: Dict) -> None:
@@ -68,7 +68,7 @@ def child_main(cmd_conn, stop_conn, driver_name: str, kwargs: Dict) -> None:
             if msg == "stop":
                 reply = _reply(driver, driver.stop_mark)
                 if reply[0] == "crash":
-                    reply = ("err", "stop_mark", DIED, reply[1], getattr(driver, "stop_supported", True))
+                    reply = ("err", "stop_mark", DIED, reply[1], _caps(driver))
                 stop_conn.send(reply)
 
     threading.Thread(target=stop_loop, name="stop", daemon=True).start()
@@ -87,7 +87,7 @@ def child_main(cmd_conn, stop_conn, driver_name: str, kwargs: Dict) -> None:
         elif kind == "setattr":  # test hook: drive the mock driver from tests
             _, name, value = msg
             setattr(driver, name, value)
-            cmd_conn.send(("ok", None, getattr(driver, "stop_supported", True)))
+            cmd_conn.send(("ok", None, _caps(driver)))
 
 
 class ProcessDriver(Driver):
@@ -100,6 +100,7 @@ class ProcessDriver(Driver):
         self.mark_timeout = mark_timeout
         self.stop_timeout = stop_timeout
         self.stop_supported = True
+        self.layout_supported = False  # known after the first call into the child
         self.starts = 0  # child processes started so far; more than 1 means a restart
         self._ctx = multiprocessing.get_context("spawn")  # same behaviour on Windows and in tests
         self._proc = None
@@ -162,7 +163,8 @@ class ProcessDriver(Driver):
             # Never call into a DLL that just crashed: end the process that holds it.
             self.kill()
             raise DriverError(call, DIED, "DLL crashed (%s); driver process killed" % reply[1])
-        self.stop_supported = reply[-1]
+        self.stop_supported = reply[-1]["stop"]
+        self.layout_supported = reply[-1]["layout"]
         if reply[0] == "err":
             _, ecall, code, message, _s = reply
             raise DriverError(ecall, code, message.split(": ", 1)[-1] if ": " in message else message)
@@ -206,6 +208,9 @@ class ProcessDriver(Driver):
 
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
         return self._call("preview_image", width, height)
+
+    def set_offset(self, dx: float, dy: float) -> None:
+        self._call("set_offset", float(dx), float(dy))
 
     def red_light_once(self) -> None:
         self._call("red_light_once")
