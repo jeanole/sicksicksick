@@ -1,0 +1,82 @@
+"""Operating-system helpers: is SIC Laser PC running, and the rotating DLL call log."""
+
+from __future__ import annotations
+
+import csv
+import io
+import logging
+import logging.handlers
+import os
+import subprocess
+import sys
+import time
+from typing import Callable, List, Optional
+
+from .drivers.base import Driver
+
+
+def make_board_owner_check(process_names: List[str]) -> Callable[[], Optional[str]]:
+    """Return a function giving the name of a running program that owns the board, or None."""
+    wanted = {p.lower() for p in process_names}
+
+    def check() -> Optional[str]:
+        if sys.platform != "win32" or not wanted:
+            return None
+        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        for row in csv.reader(io.StringIO(out)):
+            if row and row[0].lower() in wanted:
+                return row[0]
+        return None
+
+    return check
+
+
+def setup_call_log(log_dir: str) -> logging.Logger:
+    """Rotating text log of every DLL call with its return code (spec section 9)."""
+    os.makedirs(log_dir, exist_ok=True)
+    logger = logging.getLogger("laserportal.dllcalls")
+    logger.setLevel(logging.INFO)
+    if not logger.handlers:
+        h = logging.handlers.RotatingFileHandler(os.path.join(log_dir, "dll_calls.log"),
+                                                 maxBytes=5_000_000, backupCount=10, encoding="utf-8")
+        h.setFormatter(logging.Formatter("%(asctime)s %(threadName)s %(message)s"))
+        logger.addHandler(h)
+    return logger
+
+
+class LoggingDriver(Driver):
+    """Wraps a driver and logs every call, its duration and its outcome."""
+
+    def __init__(self, inner: Driver, logger: logging.Logger):
+        self._inner = inner
+        self._log = logger
+        self.name = inner.name
+
+    def __getattr__(self, item):  # attributes such as test hooks pass through
+        return getattr(self._inner, item)
+
+    def _wrap(self, name: str, *args):
+        t0 = time.perf_counter()
+        shown = ", ".join(repr(a) for a in args)
+        try:
+            out = getattr(self._inner, name)(*args)
+        except Exception as e:
+            self._log.info("%s(%s) -> ERROR %s [%.0f ms]", name, shown, e, (time.perf_counter() - t0) * 1000)
+            raise
+        summary = "%d bytes" % len(out[0]) if name == "preview_image" and out else repr(out)
+        if name == "text_objects":
+            summary = "%d objects" % len(out)
+        self._log.info("%s(%s) -> %s [%.0f ms]", name, shown, summary, (time.perf_counter() - t0) * 1000)
+        return out
+
+    def initialise(self): return self._wrap("initialise")
+    def close(self): return self._wrap("close")
+    def load_ezd(self, path): return self._wrap("load_ezd", path)
+    def text_objects(self): return self._wrap("text_objects")
+    def set_text(self, name, value): return self._wrap("set_text", name, value)
+    def preview_image(self, width=600, height=400): return self._wrap("preview_image", width, height)
+    def red_light_once(self): return self._wrap("red_light_once")
+    def mark(self): return self._wrap("mark")
+    def stop_mark(self): return self._wrap("stop_mark")
+    def read_inputs(self): return self._wrap("read_inputs")

@@ -1,0 +1,523 @@
+"""Agent core: state machine, the single DLL worker thread, mark attempts and events.
+
+Spec section 5:
+- All DLL calls go through one worker thread; the one exception is stop, which is
+  called from a second thread while lmc1_Mark blocks.
+- One active job at a time.
+- Marking goes to Idle when it finishes or is stopped, and to Error on a fault. Reset
+  from Error goes to Offline. Disconnect is accepted in every state except Marking.
+- On a DLL error the agent goes to Error, keeps the code, and never retries on its own.
+- Every attempt's result is reported to the back-end; the next job is accepted only
+  after the back-end confirms the log entry (ack).
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import logging
+import os
+import queue
+import threading
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Callable, Dict, List, Optional
+
+from ..common import states as S
+from ..common.validation import FieldSpec, validate_fields
+from .drivers.base import Driver, DriverError
+
+log = logging.getLogger("laserportal.agent")
+
+# A DLL call that takes longer than this is treated as a hang (risk table, section 11).
+DEFAULT_CALL_TIMEOUT = 30.0
+
+
+class AgentError(Exception):
+    """A request that the agent refuses. status_code maps to HTTP."""
+
+    def __init__(self, status_code: int, message: str, detail=None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+        self.detail = detail
+
+
+class Worker:
+    """One thread that runs every DLL call, in order."""
+
+    def __init__(self, name: str = "dll-worker"):
+        self._queue: "queue.Queue" = queue.Queue()
+        self._thread = threading.Thread(target=self._run, name=name, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while True:
+            fn, fut = self._queue.get()
+            if fn is None:
+                return
+            if not fut.set_running_or_notify_cancel():
+                continue
+            try:
+                fut.set_result(fn())
+            except BaseException as e:  # noqa: B902 - hand everything to the caller
+                fut.set_exception(e)
+
+    def submit(self, fn: Callable) -> concurrent.futures.Future:
+        fut: concurrent.futures.Future = concurrent.futures.Future()
+        self._queue.put((fn, fut))
+        return fut
+
+    def run(self, fn: Callable, timeout: Optional[float] = DEFAULT_CALL_TIMEOUT):
+        return self.submit(fn).result(timeout=timeout)
+
+    def shutdown(self) -> None:
+        self._queue.put((None, None))
+
+
+@dataclass
+class Attempt:
+    attempt_id: str
+    job_id: str
+    template: str
+    values: Dict[str, str]
+    started_at: float
+    finished_at: Optional[float] = None
+    result: Optional[str] = None  # marked | failed | stopped
+    error_call: Optional[str] = None
+    error_code: Optional[int] = None
+    error_message: Optional[str] = None
+    acked: bool = False
+    done: threading.Event = field(default_factory=threading.Event, repr=False)
+
+    @property
+    def duration_ms(self) -> Optional[int]:
+        if self.finished_at is None:
+            return None
+        return int(round((self.finished_at - self.started_at) * 1000))
+
+    def to_dict(self) -> Dict:
+        d = {k: getattr(self, k) for k in (
+            "attempt_id", "job_id", "template", "started_at", "finished_at", "result",
+            "error_call", "error_code", "error_message", "acked")}
+        d["values"] = dict(self.values)
+        d["duration_ms"] = self.duration_ms
+        d["finished"] = self.done.is_set()
+        return d
+
+
+@dataclass
+class LoadedJob:
+    job_id: str
+    template: str
+    values: Dict[str, str]
+    preview: Optional[bytes] = None
+    preview_mime: Optional[str] = None
+
+
+class Controller:
+    def __init__(
+        self,
+        driver: Driver,
+        template_dir: str,
+        door_input_bit: Optional[int] = None,
+        door_open_level: int = 1,
+        board_owner_check: Optional[Callable[[], Optional[str]]] = None,
+        call_timeout: float = DEFAULT_CALL_TIMEOUT,
+        input_poll_seconds: float = 1.0,
+        keep_attempts: int = 200,
+    ):
+        self.driver = driver
+        self.template_dir = os.path.abspath(template_dir)
+        self.door_input_bit = door_input_bit
+        self.door_open_level = door_open_level
+        self.board_owner_check = board_owner_check
+        self.call_timeout = call_timeout
+        self.keep_attempts = keep_attempts
+
+        self.worker = Worker()
+        self._lock = threading.RLock()
+        self.state = S.OFFLINE
+        self.job: Optional[LoadedJob] = None
+        self.last_error: Optional[Dict] = None
+        self.inputs: Optional[int] = None
+        self.attempts: Dict[str, Attempt] = {}
+        self._current_attempt: Optional[Attempt] = None
+        self._stop_requested = False
+        self._preview_stop = threading.Event()
+        self._preview_future: Optional[concurrent.futures.Future] = None
+        self._subscribers: List["queue.Queue"] = []
+
+        self._poll_stop = threading.Event()
+        self._poll_seconds = input_poll_seconds
+        if input_poll_seconds > 0:
+            threading.Thread(target=self._poll_inputs, name="input-poll", daemon=True).start()
+
+    # -- events -------------------------------------------------------------------
+
+    def subscribe(self) -> "queue.Queue":
+        q: "queue.Queue" = queue.Queue(maxsize=100)
+        with self._lock:
+            self._subscribers.append(q)
+        q.put({"type": "state", **self.status()})
+        return q
+
+    def unsubscribe(self, q: "queue.Queue") -> None:
+        with self._lock:
+            if q in self._subscribers:
+                self._subscribers.remove(q)
+
+    def _emit(self, event: Dict) -> None:
+        with self._lock:
+            subs = list(self._subscribers)
+        for q in subs:
+            try:
+                q.put_nowait(event)
+            except queue.Full:
+                pass  # a stalled listener must never block the laser
+
+    def _set_state(self, new_state: str) -> None:
+        with self._lock:
+            old, self.state = self.state, new_state
+        if old != new_state:
+            log.info("state %s -> %s", old, new_state)
+        self._emit({"type": "state", **self.status()})
+
+    # -- helpers ------------------------------------------------------------------
+
+    def _require(self, *allowed: str) -> None:
+        if self.state not in allowed:
+            raise AgentError(409, "not allowed in state %s (needs %s)" % (self.state, " or ".join(allowed)))
+
+    def _dll(self, fn: Callable):
+        """Run fn on the worker. A DriverError or a hang puts the agent in Error."""
+        try:
+            return self.worker.run(fn, timeout=self.call_timeout)
+        except DriverError as e:
+            self._fault(e.call, e.code, str(e))
+            raise AgentError(502, "laser driver error", self.last_error)
+        except concurrent.futures.TimeoutError:
+            self._fault("worker", -1, "DLL call did not return within %.0f s" % self.call_timeout)
+            raise AgentError(504, "laser driver not responding", self.last_error)
+
+    def _fault(self, call: str, code: int, message: str) -> None:
+        self.last_error = {"call": call, "code": code, "message": message, "at": time.time()}
+        log.error("fault in %s: code %s, %s", call, code, message)
+        with self._lock:
+            self.job = None
+        self._set_state(S.ERROR)
+
+    def door_open(self) -> Optional[bool]:
+        if self.door_input_bit is None or self.inputs is None:
+            return None
+        return ((self.inputs >> self.door_input_bit) & 1) == self.door_open_level
+
+    def _template_path(self, template: str) -> str:
+        path = os.path.abspath(os.path.join(self.template_dir, template))
+        if os.path.dirname(path) != self.template_dir or not os.path.isfile(path):
+            raise AgentError(404, "template %r not found in the template folder" % template)
+        return path
+
+    def _poll_inputs(self) -> None:
+        while not self._poll_stop.wait(self._poll_seconds):
+            if self.state not in (S.IDLE, S.LOADED):
+                continue
+            try:
+                value = self.worker.run(self.driver.read_inputs, timeout=self.call_timeout)
+            except Exception:  # noqa: BLE001 - polling is best effort
+                continue
+            if value != self.inputs:
+                self.inputs = value
+                self._emit({"type": "state", **self.status()})
+
+    def _has_unacked(self) -> Optional[Attempt]:
+        for a in self.attempts.values():
+            if a.done.is_set() and not a.acked:
+                return a
+        return None
+
+    # -- status -------------------------------------------------------------------
+
+    def status(self) -> Dict:
+        job = self.job
+        unacked = self._has_unacked()
+        cur = self._current_attempt
+        return {
+            "state": self.state,
+            "driver": self.driver.name,
+            "job": None if job is None else {"job_id": job.job_id, "template": job.template, "values": job.values},
+            "current_attempt": cur.attempt_id if cur is not None and not cur.done.is_set() else None,
+            "unacked_attempt": unacked.attempt_id if unacked else None,
+            "inputs": self.inputs,
+            "door_open": self.door_open(),
+            "last_error": self.last_error,
+        }
+
+    # -- board ownership ----------------------------------------------------------
+
+    def connect(self) -> Dict:
+        with self._lock:
+            self._require(S.OFFLINE)
+            if self.board_owner_check is not None:
+                owner = self.board_owner_check()
+                if owner:
+                    raise AgentError(409, "%s is running; close it before connecting the agent" % owner)
+        self._dll(self.driver.initialise)
+        self._set_state(S.IDLE)
+        self.inputs = self._dll(self.driver.read_inputs)
+        return self.status()
+
+    def disconnect(self) -> Dict:
+        with self._lock:
+            if self.state == S.MARKING:
+                raise AgentError(409, "cannot release the board while marking")
+            if self.state == S.OFFLINE:
+                return self.status()
+        if self.state == S.PREVIEW:
+            self._end_preview()
+        try:
+            self.worker.run(self.driver.close, timeout=self.call_timeout)
+        except Exception as e:  # noqa: BLE001 - releasing must not fail halfway
+            log.warning("close failed: %s", e)
+        with self._lock:
+            self.job = None
+            self.inputs = None
+        self._set_state(S.OFFLINE)
+        return self.status()
+
+    def reset(self) -> Dict:
+        with self._lock:
+            self._require(S.ERROR)
+        try:
+            self.worker.run(self.driver.close, timeout=self.call_timeout)
+        except Exception as e:  # noqa: BLE001
+            log.warning("close during reset failed: %s", e)
+        with self._lock:
+            self.job = None
+            self.inputs = None
+        self._set_state(S.OFFLINE)
+        return self.status()
+
+    # -- templates ----------------------------------------------------------------
+
+    def list_template_files(self) -> List[str]:
+        if not os.path.isdir(self.template_dir):
+            return []
+        return sorted(f for f in os.listdir(self.template_dir) if f.lower().endswith(".ezd"))
+
+    def inspect_template(self, template: str) -> Dict:
+        """Load an .ezd file and list its named text objects. Only in Idle."""
+        path = self._template_path(template)
+        with self._lock:
+            self._require(S.IDLE)
+
+        def work():
+            self.driver.load_ezd(path)
+            return self.driver.text_objects()
+
+        objects = self._dll(work)
+        return {"template": template, "objects": [asdict(o) for o in objects]}
+
+    # -- jobs ---------------------------------------------------------------------
+
+    def load_job(self, job_id: str, template: str, values: Dict[str, str], fields: List[Dict]) -> Dict:
+        path = self._template_path(template)
+        specs = [FieldSpec.from_dict(f) for f in fields]
+        with self._lock:
+            self._require(S.IDLE)
+            unacked = self._has_unacked()
+            if unacked is not None:
+                raise AgentError(409, "result of attempt %s is not yet logged by the back-end" % unacked.attempt_id)
+        pre = validate_fields(values, specs)
+        if not pre.ok:
+            raise AgentError(422, "field validation failed", pre.errors)
+
+        def work():
+            self.driver.load_ezd(path)
+            names = [o.name for o in self.driver.text_objects()]
+            check = validate_fields(values, specs, known_objects=names)
+            if not check.ok:
+                return check
+            for name, value in values.items():
+                self.driver.set_text(name, value)
+            return self.driver.preview_image()
+
+        out = self._dll(work)
+        if hasattr(out, "errors"):
+            raise AgentError(422, "field validation failed", out.errors)
+        preview, mime = out if out else (None, None)
+        with self._lock:
+            self.job = LoadedJob(job_id, template, dict(values), preview, mime)
+        self._set_state(S.LOADED)
+        return self.status()
+
+    def unload_job(self) -> Dict:
+        with self._lock:
+            self._require(S.LOADED, S.IDLE)
+            self.job = None
+        self._set_state(S.IDLE)
+        return self.status()
+
+    # -- red light ----------------------------------------------------------------
+
+    def preview_start(self) -> Dict:
+        with self._lock:
+            self._require(S.LOADED)
+            self._preview_stop.clear()
+            self._set_state(S.PREVIEW)  # before the loop starts, so a fault is not overwritten
+
+        def loop():
+            while not self._preview_stop.is_set():
+                self.driver.red_light_once()
+                try:
+                    self.inputs = self.driver.read_inputs()
+                except DriverError:
+                    pass
+
+        fut = self.worker.submit(loop)
+        self._preview_future = fut
+
+        def done(f: concurrent.futures.Future):
+            e = f.exception()
+            if isinstance(e, DriverError):
+                self._fault(e.call, e.code, str(e))
+            elif e is not None:
+                self._fault("red_light", -1, repr(e))
+
+        fut.add_done_callback(done)
+        return self.status()
+
+    def _end_preview(self) -> None:
+        self._preview_stop.set()
+        self.driver.stop_mark()  # aborts the pass that is running
+        fut = self._preview_future
+        if fut is not None:
+            try:
+                fut.result(timeout=self.call_timeout)
+            except concurrent.futures.TimeoutError:
+                self._fault("red_light", -1, "red-light pass did not stop")
+            except Exception:  # noqa: BLE001 - already handled by the done callback
+                pass
+
+    def preview_stop(self) -> Dict:
+        with self._lock:
+            self._require(S.PREVIEW)
+        self._end_preview()
+        if self.state == S.PREVIEW:
+            self._set_state(S.LOADED)
+        return self.status()
+
+    # -- marking ------------------------------------------------------------------
+
+    def mark(self, attempt_id: str) -> Dict:
+        with self._lock:
+            self._require(S.LOADED)
+            if attempt_id in self.attempts:
+                raise AgentError(409, "attempt id %s already used" % attempt_id)
+            job = self.job
+            assert job is not None
+        if self.door_input_bit is not None:
+            self.inputs = self._dll(self.driver.read_inputs)
+            if self.door_open():
+                # Convenience check on top of the hardware interlock (section 8).
+                raise AgentError(409, "door is open")
+        attempt = Attempt(attempt_id, job.job_id, job.template, dict(job.values), time.time())
+        with self._lock:
+            if self.state != S.LOADED:
+                raise AgentError(409, "state changed to %s" % self.state)
+            self.attempts[attempt_id] = attempt
+            self._current_attempt = attempt
+            self._stop_requested = False
+            self._trim_attempts()
+        self._set_state(S.MARKING)
+
+        def work():
+            try:
+                if self._stop_requested:  # Stop arrived before the laser started
+                    attempt.result = S.RESULT_STOPPED
+                    attempt.finished_at = time.time()
+                    with self._lock:
+                        self.job = None
+                    self._set_state(S.IDLE)
+                    return
+                self.driver.mark()
+            except DriverError as e:
+                attempt.result = S.RESULT_FAILED
+                attempt.error_call, attempt.error_code, attempt.error_message = e.call, e.code, str(e)
+                attempt.finished_at = time.time()
+                self._fault(e.call, e.code, str(e))
+            except Exception as e:  # noqa: BLE001
+                attempt.result = S.RESULT_FAILED
+                attempt.error_call, attempt.error_code, attempt.error_message = "mark", -1, repr(e)
+                attempt.finished_at = time.time()
+                self._fault("mark", -1, repr(e))
+            else:
+                attempt.result = S.RESULT_STOPPED if self._stop_requested else S.RESULT_MARKED
+                attempt.finished_at = time.time()
+                with self._lock:
+                    self.job = None
+                self._set_state(S.IDLE)
+            finally:
+                attempt.done.set()
+                self._emit({"type": "attempt", **attempt.to_dict()})
+
+        self.worker.submit(work)
+        return {"attempt_id": attempt_id, **self.status()}
+
+    def stop(self) -> Dict:
+        """Abort marking or red light at once. Always accepted."""
+        state = self.state
+        if state == S.MARKING:
+            self._stop_requested = True
+            attempt = self._current_attempt
+            # Second thread, by design. Repeat while the attempt runs, so a stop sent in
+            # the instant before lmc1_Mark starts is not lost.
+            deadline = time.time() + 3.0
+            while True:
+                self.driver.stop_mark()
+                if attempt is None or attempt.done.wait(0.1) or time.time() > deadline:
+                    break
+        elif state == S.PREVIEW:
+            self.preview_stop()
+        return self.status()
+
+    def _trim_attempts(self) -> None:
+        if len(self.attempts) <= self.keep_attempts:
+            return
+        for key in list(self.attempts)[: len(self.attempts) - self.keep_attempts]:
+            a = self.attempts[key]
+            if a.done.is_set() and a.acked:
+                del self.attempts[key]
+
+    def get_attempt(self, attempt_id: str, wait: float = 0.0) -> Dict:
+        attempt = self.attempts.get(attempt_id)
+        if attempt is None:
+            raise AgentError(404, "unknown attempt %s" % attempt_id)
+        if wait > 0:
+            attempt.done.wait(min(wait, 60.0))
+        return attempt.to_dict()
+
+    def ack_attempt(self, attempt_id: str) -> Dict:
+        attempt = self.attempts.get(attempt_id)
+        if attempt is None:
+            raise AgentError(404, "unknown attempt %s" % attempt_id)
+        if not attempt.done.is_set():
+            raise AgentError(409, "attempt %s is still running" % attempt_id)
+        attempt.acked = True
+        self._emit({"type": "state", **self.status()})
+        return attempt.to_dict()
+
+    def preview(self):
+        job = self.job
+        if job is None or job.preview is None:
+            raise AgentError(404, "no preview")
+        return job.preview, job.preview_mime
+
+    def shutdown(self) -> None:
+        self._poll_stop.set()
+        if self.state == S.MARKING:
+            self.stop()
+        try:
+            self.disconnect()
+        except AgentError:
+            pass
+        self.worker.shutdown()

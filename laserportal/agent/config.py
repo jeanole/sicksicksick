@@ -1,0 +1,64 @@
+"""Agent configuration, from environment variables (prefix LP_AGENT_) or a JSON file.
+
+Example JSON (pass with --config):
+    {"driver": "ezcad", "ezcad_dir": "C:/Program Files (x86)/SIC Laser PC",
+     "template_dir": "D:/laserportal/templates", "api_key": "...", "door_input_bit": 3}
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field, fields
+from typing import List, Optional
+
+
+@dataclass
+class AgentConfig:
+    driver: str = "mock"                     # mock | ezcad
+    ezcad_dir: str = ""                      # SIC Laser PC installation folder
+    dll_name: str = "MarkEzd.dll"
+    owner_window: str = "desktop"            # desktop | none: owner HWND passed to lmc1_Initial
+    template_dir: str = "data/templates"     # shared with the back-end
+    host: str = "127.0.0.1"                  # spec section 5: 127.0.0.1 only
+    port: int = 8701
+    api_key: str = ""                        # required; the back-end sends it as X-API-Key
+    # Input bit that shows the door, found by the smoke test (section 4). None = unknown.
+    door_input_bit: Optional[int] = None
+    door_open_level: int = 1
+    # Image names of SIC Laser PC. TODO: confirm the real .exe name on site.
+    board_owner_processes: List[str] = field(default_factory=lambda: ["SIC Laser PC.exe", "EzCad2.exe", "EzCad.exe"])
+    auto_connect: bool = True
+    call_timeout: float = 30.0
+    log_dir: str = "data/logs"
+    mock_mark_seconds: float = 2.0
+
+    @classmethod
+    def load(cls, path: Optional[str] = None) -> "AgentConfig":
+        cfg = cls()
+        if path:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for k, v in data.items():
+                if not hasattr(cfg, k):
+                    raise ValueError("unknown agent setting %r" % k)
+                setattr(cfg, k, v)
+        for f_ in fields(cls):
+            env = os.environ.get("LP_AGENT_" + f_.name.upper())
+            if env is None:
+                continue
+            current = getattr(cfg, f_.name)
+            if isinstance(current, bool):
+                value = env.lower() in ("1", "true", "yes")
+            elif isinstance(current, int) or f_.name == "door_input_bit":
+                value = int(env) if env != "" else None
+            elif isinstance(current, float):
+                value = float(env)
+            elif isinstance(current, list):
+                value = [x.strip() for x in env.split(",") if x.strip()]
+            else:
+                value = env
+            setattr(cfg, f_.name, value)
+        if not cfg.api_key:
+            raise ValueError("LP_AGENT_API_KEY (api_key) must be set")
+        return cfg

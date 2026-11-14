@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "laserportal"
+dynamic = ["version"]
+description = "Laser marking portal for the SIC Marking XLbox: agent (EzCad SDK) and web portal"
+readme = "README.md"
+# 3.8 is the floor so the agent can still run on a Windows 7 laser PC (spec section 9).
+requires-python = ">=3.8"
+dependencies = [
+    "fastapi>=0.100",
+    "uvicorn>=0.22",
+]
+
+[project.optional-dependencies]
+# The agent runs in 32-bit Python on the laser PC and needs nothing beyond the base set.
+agent = []
+# The portal back-end runs as a separate 64-bit process.
+backend = [
+    "httpx>=0.24",
+    "python-multipart>=0.0.6",
+]
+dev = [
+    "httpx>=0.24",
+    "python-multipart>=0.0.6",
+    "pytest>=7",
+]
+
+[tool.setuptools.dynamic]
+version = {attr = "laserportal.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["laserportal*"]
+
+[tool.setuptools.package-data]
+"laserportal.backend" = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

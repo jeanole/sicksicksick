@@ -1,0 +1,245 @@
+import json
+import sqlite3
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from laserportal.agent.api import create_app as create_agent_app
+from laserportal.agent.controller import Controller
+from laserportal.agent.drivers.mock import MockDriver
+from laserportal.backend.agent_client import AgentClient
+from laserportal.backend.app import create_app
+from laserportal.backend.auth import Auth
+from laserportal.backend.db import Database
+from laserportal.backend.service import Portal
+from laserportal.backend.source import SqliteSource
+
+KEY = "k"
+PLATE = json.dumps({"objects": [{"name": "SERIAL"}, {"name": "TAG"}]}).encode()
+
+
+@pytest.fixture
+def env(tmp_path):
+    tdir = tmp_path / "templates"
+    tdir.mkdir()
+    src = tmp_path / "source.sqlite"
+    c = sqlite3.connect(str(src))
+    c.execute("CREATE TABLE marking_queue (ref TEXT, order_no TEXT, position TEXT, part_type TEXT,"
+              " serial TEXT, tag TEXT, open INTEGER)")
+    c.executemany("INSERT INTO marking_queue VALUES (?,?,?,?,?,?,1)", [
+        ("V26-1/10", "V26-1", "10", "PLATE", "SN0001", "FT-101"),
+        ("V26-1/20", "V26-1", "20", "PLATE", "SN0002", "FT-102"),
+    ])
+    c.commit()
+    c.close()
+
+    driver = MockDriver(mark_seconds=0.2, red_light_seconds=0.05)
+    ctl = Controller(driver, str(tdir), door_input_bit=0, input_poll_seconds=0, call_timeout=5)
+    agent_http = TestClient(create_agent_app(ctl, KEY))
+    db = Database(str(tmp_path / "portal.sqlite"))
+    auth = Auth(db, 12)
+    portal = Portal(db, AgentClient(api_key=KEY, http=agent_http), SqliteSource(str(src)), str(tdir))
+    auth.create_user("admin", "admin-pass", "admin")
+    auth.create_user("op", "operator-pass", "operator")
+    auth.create_user("view", "viewer-pass", "viewer")
+
+    station = TestClient(create_app(portal, auth, ["testclient"]))
+    office = TestClient(create_app(portal, auth, []))
+    ctl.connect()
+    yield {"ctl": ctl, "portal": portal, "db": db, "station": station, "office": office, "driver": driver}
+    portal.stop_background()
+    ctl.shutdown()
+
+
+def login(client, user, pw):
+    r = client.post("/api/login", json={"username": user, "password": pw})
+    assert r.status_code == 200, r.text
+    return client
+
+
+def setup_template(env):
+    a = login(env["station"], "admin", "admin-pass")
+    r = a.post("/api/templates", data={"name": "plate"}, files={"file": ("plate.ezd", PLATE)})
+    assert r.status_code == 200, r.text
+    t = r.json()
+    assert [f["object_name"] for f in t["fields"]] == ["SERIAL", "TAG"]
+    r = a.post("/api/templates/%d/activate" % t["id"])
+    assert r.status_code == 422 and "SERIAL" in r.json()["detail"]
+    r = a.put("/api/templates/%d/fields" % t["id"], json=[
+        {"object_name": "SERIAL", "source_column": "serial", "max_length": 12},
+        {"object_name": "TAG", "source_column": "tag", "max_length": 12},
+    ])
+    assert r.status_code == 200, r.text
+    assert a.post("/api/templates/%d/activate" % t["id"]).status_code == 200
+    assert a.put("/api/part-types/PLATE", json={"template_name": "plate"}).status_code == 200
+    a.post("/api/logout")
+    return t
+
+
+def wait_status(client, job_id, status, timeout=5):
+    end = time.time() + timeout
+    while time.time() < end:
+        j = client.get("/api/jobs/%d" % job_id).json()
+        if j["status"] == status:
+            return j
+        time.sleep(0.05)
+    raise AssertionError("job status %s, expected %s" % (j["status"], status))
+
+
+def test_mark_flow_and_log(env):
+    setup_template(env)
+    s = login(env["station"], "op", "operator-pass")
+    q = s.get("/api/queue").json()
+    assert q["source_ok"] and len(q["records"]) == 2
+    job = s.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()
+    assert job["values"] == {"SERIAL": "SN0001", "TAG": "FT-101"}
+    assert job["next_ref"] == "V26-1/20"
+    jid = job["id"]
+    assert s.post("/api/jobs/%d/load" % jid).json()["state"] == "Loaded"
+    assert s.get("/api/jobs/%d/preview" % jid).status_code == 200
+    assert s.post("/api/preview/start").json()["state"] == "Preview"
+    assert s.post("/api/preview/stop").json()["state"] == "Loaded"
+    r = s.post("/api/jobs/%d/mark" % jid, json={})
+    assert r.status_code == 200, r.text
+    j = wait_status(s, jid, "Marked")
+    assert env["driver"].marks[-1] == {"SERIAL": "SN0001", "TAG": "FT-101"}
+    a = j["attempts"][0]
+    assert a["result"] == "marked" and a["operator"] == "op" and a["values_marked"]["SERIAL"] == "SN0001"
+
+    # Re-mark needs a reason, and both attempts stay in the log.
+    s.post("/api/jobs/%d/load" % jid)
+    r = s.post("/api/jobs/%d/mark" % jid, json={})
+    assert r.status_code == 409 and r.json()["detail"] == {"already_marked": True}
+    assert s.post("/api/jobs/%d/mark" % jid, json={"remark_reason": "smudged"}).status_code == 200
+    end = time.time() + 5
+    while len(s.get("/api/history").json()) < 2 or s.get("/api/history").json()[0]["result"] is None:
+        assert time.time() < end
+        time.sleep(0.05)
+    hist = s.get("/api/history").json()
+    assert [h["remark_reason"] for h in hist] == ["smudged", None]
+    csv_text = s.get("/api/history", params={"format": "csv"}).text
+    assert "smudged" in csv_text and "SN0001" in csv_text
+
+    with env["db"].connect() as conn:
+        entries = [r[0] for r in conn.execute("SELECT entry FROM mark_log ORDER BY id")]
+    assert entries == ["started", "result", "started", "result"]
+
+
+def test_mark_log_is_append_only(env):
+    setup_template(env)
+    s = login(env["station"], "op", "operator-pass")
+    jid = s.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()["id"]
+    s.post("/api/jobs/%d/load" % jid)
+    s.post("/api/jobs/%d/mark" % jid, json={})
+    wait_status(s, jid, "Marked")
+    with pytest.raises(sqlite3.IntegrityError):
+        with env["db"].connect() as conn:
+            conn.execute("UPDATE mark_log SET operator = 'x'")
+    with pytest.raises(sqlite3.IntegrityError):
+        with env["db"].connect() as conn:
+            conn.execute("DELETE FROM mark_log")
+
+
+def test_only_station_can_fire(env):
+    setup_template(env)
+    o = login(env["office"], "op", "operator-pass")
+    jid = o.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()["id"]  # preparing is fine
+    assert o.post("/api/jobs/%d/load" % jid).status_code == 403
+    assert o.post("/api/jobs/%d/mark" % jid, json={}).status_code == 403
+    assert o.post("/api/preview/start").status_code == 403
+    assert o.post("/api/stop").status_code == 200  # stop is always allowed
+    v = login(env["station"], "view", "viewer-pass")
+    assert v.post("/api/jobs/%d/mark" % jid, json={}).status_code == 403
+    assert v.get("/api/history").status_code == 200
+
+
+def test_door_open_refusal_is_logged_but_job_stays_open(env):
+    setup_template(env)
+    s = login(env["station"], "op", "operator-pass")
+    jid = s.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()["id"]
+    s.post("/api/jobs/%d/load" % jid)
+    env["driver"].inputs = 1  # door bit 0 open
+    r = s.post("/api/jobs/%d/mark" % jid, json={})
+    assert r.status_code == 409 and "door" in r.json()["error"]
+    j = s.get("/api/jobs/%d" % jid).json()
+    assert j["status"] == "Open"
+    assert j["attempts"][0]["result"] == "failed" and j["attempts"][0]["note"].startswith("not fired")
+
+
+def test_crash_leaves_job_unknown_until_resolved(env):
+    t = setup_template(env)
+    s = login(env["station"], "op", "operator-pass")
+    jid = s.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()["id"]
+    # Simulate: Started entry written, then the agent restarted and lost the attempt.
+    with env["db"].connect() as conn:
+        conn.execute("INSERT INTO mark_log (job_id, attempt_id, entry, timestamp, operator, template_id,"
+                     " template_version, values_marked, app_version) VALUES (?, 'lost1', 'started', ?, 'op', ?,"
+                     " 1, '{}', 'test')", (jid, time.time(), t["id"]))
+    env["portal"].recover()
+    assert s.get("/api/jobs/%d" % jid).json()["status"] == "Unknown"
+    s.post("/api/jobs/%d/load" % jid)
+    assert s.post("/api/jobs/%d/mark" % jid, json={}).status_code == 409
+    r = s.post("/api/jobs/%d/resolve" % jid, json={"result": "marked", "note": "mark is complete"})
+    assert r.status_code == 200 and r.json()["status"] == "Marked"
+    a = r.json()["attempts"][0]
+    assert a["result"] == "marked" and "inspection by op" in a["note"]
+    assert env["portal"].dangling_attempts() == []
+
+
+def test_failed_mark_sets_error_and_failed(env):
+    setup_template(env)
+    s = login(env["station"], "op", "operator-pass")
+    jid = s.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()["id"]
+    s.post("/api/jobs/%d/load" % jid)
+    env["driver"].fail_next_mark = 9
+    s.post("/api/jobs/%d/mark" % jid, json={})
+    j = wait_status(s, jid, "Failed")
+    assert j["attempts"][0]["agent_error_code"] == 9
+    assert s.get("/api/station").json()["agent"]["state"] == "Error"
+    a = login(env["office"], "admin", "admin-pass")
+    assert a.post("/api/station/reset").json()["state"] == "Offline"
+
+
+def test_manual_entry_validation(env):
+    t = setup_template(env)
+    s = login(env["station"], "op", "operator-pass")
+    r = s.post("/api/jobs/manual", json={"template_id": t["id"], "values": {"SERIAL": "X" * 20, "TAG": "T"}})
+    assert r.status_code == 422 and "SERIAL" in r.json()["detail"]
+    r = s.post("/api/jobs/manual", json={"template_id": t["id"], "values": {"SERIAL": "M1", "TAG": "T"}})
+    assert r.status_code == 200 and r.json()["manual"] == 1
+
+
+def test_variable_object_blocks_activation(env):
+    a = login(env["station"], "admin", "admin-pass")
+    data = json.dumps({"objects": [{"name": "DATE", "variable": True}]}).encode()
+    t = a.post("/api/templates", data={"name": "dated"}, files={"file": ("d.ezd", data)}).json()
+    a.put("/api/templates/%d/fields" % t["id"], json=[{"object_name": "DATE", "source_column": "x"}])
+    r = a.post("/api/templates/%d/activate" % t["id"])
+    assert r.status_code == 422 and "SIC Laser PC" in r.json()["detail"]["DATE"]
+
+
+def test_template_changed_outside_portal(env):
+    t = setup_template(env)
+    with open(env["portal"].template_dir + "/" + t["ezd_file"], "ab") as f:
+        f.write(b" ")
+    s = login(env["station"], "op", "operator-pass")
+    jid = s.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()["id"]
+    r = s.post("/api/jobs/%d/load" % jid)
+    assert r.status_code == 409 and "outside" in r.json()["error"]
+
+
+def test_new_version_keeps_mapping_and_old_log(env):
+    t1 = setup_template(env)
+    a = login(env["station"], "admin", "admin-pass")
+    t2 = a.post("/api/templates", data={"name": "plate"}, files={"file": ("plate.ezd", PLATE + b" ")}).json()
+    assert t2["version"] == 2 and t2["ezd_file"] == "plate_v2.ezd"
+    assert {f["object_name"]: f["source_column"] for f in t2["fields"]} == {"SERIAL": "serial", "TAG": "tag"}
+    assert a.post("/api/templates/%d/activate" % t2["id"]).status_code == 200
+    ts = {t["id"]: t["active"] for t in a.get("/api/templates").json()["templates"]}
+    assert ts == {t1["id"]: 0, t2["id"]: 1}
+
+
+def test_requires_login(env):
+    assert env["station"].get("/api/queue").status_code == 401
+    assert env["station"].post("/api/login", json={"username": "op", "password": "nope"}).status_code == 401

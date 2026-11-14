@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laser Marking Portal</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <nav id="nav" hidden>
+    <a href="#/queue" data-t="nav.queue">Queue</a>
+    <a href="#/history" data-t="nav.history">History</a>
+    <a href="#/templates" data-t="nav.templates" data-role="admin">Templates</a>
+    <a href="#/station" data-t="nav.station" data-role="admin">Station</a>
+  </nav>
+  <div id="agentbar" hidden><span id="agentstate">…</span><span id="door"></span><span id="where"></span></div>
+  <div id="userbox" hidden>
+    <span id="username"></span>
+    <button id="lang" class="small"></button>
+    <button id="logout" class="small" data-t="logout">Sign out</button>
+  </div>
+</header>
+<main id="main"></main>
+<div id="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

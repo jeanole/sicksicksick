@@ -1,0 +1,70 @@
+"""Driver interface.
+
+Everything here is called from the agent's single worker thread, with one exception:
+stop_mark() is called from a request thread while mark() blocks on the worker
+(spec section 5, responsibilities). Implementations must allow exactly that.
+"""
+
+from __future__ import annotations
+
+import abc
+from dataclasses import dataclass
+from typing import List, Optional, Tuple
+
+
+class DriverError(Exception):
+    """A DLL call returned an error code, or the board is gone."""
+
+    def __init__(self, call: str, code: int, message: str = ""):
+        self.call = call
+        self.code = code
+        super().__init__("%s returned %d%s" % (call, code, (": " + message) if message else ""))
+
+
+@dataclass
+class TextObject:
+    name: str
+    # True if SIC Laser PC fills this object itself (serial number, date, time).
+    # None when the driver cannot tell. Spec section 7: such objects block activation.
+    variable: Optional[bool] = None
+    text: Optional[str] = None
+
+
+class Driver(abc.ABC):
+    name = "base"
+
+    @abc.abstractmethod
+    def initialise(self) -> None: ...
+
+    @abc.abstractmethod
+    def close(self) -> None: ...
+
+    @abc.abstractmethod
+    def load_ezd(self, path: str) -> None: ...
+
+    @abc.abstractmethod
+    def text_objects(self) -> List[TextObject]:
+        """Named text objects of the currently loaded file."""
+
+    @abc.abstractmethod
+    def set_text(self, name: str, value: str) -> None: ...
+
+    @abc.abstractmethod
+    def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
+        """Rendered preview of the loaded job as (bytes, mime type), or None."""
+
+    @abc.abstractmethod
+    def red_light_once(self) -> None:
+        """One pass of the red-light outline. The agent loops it while in Preview."""
+
+    @abc.abstractmethod
+    def mark(self) -> None:
+        """Mark the loaded job; blocks until the mark ends or is stopped."""
+
+    @abc.abstractmethod
+    def stop_mark(self) -> None:
+        """Abort a running mark or red-light pass. Called from a second thread."""
+
+    @abc.abstractmethod
+    def read_inputs(self) -> int:
+        """Bit field of the controller's input ports."""

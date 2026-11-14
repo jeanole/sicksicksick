@@ -1,0 +1,135 @@
+"""Agent HTTP API (spec section 5). Only the portal back-end calls it, with an API key."""
+
+from __future__ import annotations
+
+import hmac
+import json
+import queue
+from typing import Dict, List, Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel
+
+from .. import __version__
+from .controller import AgentError, Controller
+
+
+class FieldModel(BaseModel):
+    name: str
+    max_length: Optional[int] = None
+    required: bool = True
+    kind: str = "text"
+    charset: Optional[str] = None
+
+
+class JobModel(BaseModel):
+    job_id: str
+    template: str
+    values: Dict[str, str]
+    fields: List[FieldModel]
+
+
+class MarkModel(BaseModel):
+    attempt_id: str
+
+
+def create_app(controller: Controller, api_key: str) -> FastAPI:
+    app = FastAPI(title="Laser agent", version=__version__)
+    app.state.controller = controller
+
+    def require_key(x_api_key: str = Header("")) -> None:
+        if not api_key or not hmac.compare_digest(x_api_key, api_key):
+            raise HTTPException(401, "invalid API key")
+
+    @app.exception_handler(AgentError)
+    def agent_error(_request: Request, exc: AgentError):
+        return JSONResponse(status_code=exc.status_code, content={"error": exc.message, "detail": exc.detail})
+
+    c = controller
+    auth = [Depends(require_key)]
+
+    @app.get("/status", dependencies=auth)
+    def status():
+        return {"version": __version__, **c.status()}
+
+    @app.post("/connect", dependencies=auth)
+    def connect():
+        return c.connect()
+
+    @app.post("/disconnect", dependencies=auth)
+    def disconnect():
+        return c.disconnect()
+
+    @app.post("/reset", dependencies=auth)
+    def reset():
+        return c.reset()
+
+    @app.get("/templates", dependencies=auth)
+    def templates(objects: bool = False):
+        files = c.list_template_files()
+        if not objects:
+            return {"templates": [{"template": f} for f in files]}
+        return {"templates": [c.inspect_template(f) for f in files]}
+
+    @app.get("/templates/{template}", dependencies=auth)
+    def template(template: str):
+        return c.inspect_template(template)
+
+    @app.post("/job", dependencies=auth)
+    def load_job(job: JobModel):
+        fields = [f.model_dump() if hasattr(f, "model_dump") else f.dict() for f in job.fields]
+        return c.load_job(job.job_id, job.template, job.values, fields)
+
+    @app.delete("/job", dependencies=auth)
+    def unload_job():
+        return c.unload_job()
+
+    @app.get("/job/preview", dependencies=auth)
+    def job_preview():
+        data, mime = c.preview()
+        return Response(content=data, media_type=mime)
+
+    @app.post("/preview/start", dependencies=auth)
+    def preview_start():
+        return c.preview_start()
+
+    @app.post("/preview/stop", dependencies=auth)
+    def preview_stop():
+        return c.preview_stop()
+
+    @app.post("/mark", dependencies=auth)
+    def mark(body: MarkModel):
+        return c.mark(body.attempt_id)
+
+    @app.post("/stop", dependencies=auth)
+    def stop():
+        return c.stop()
+
+    @app.get("/attempts/{attempt_id}", dependencies=auth)
+    def attempt(attempt_id: str, wait: float = 0.0):
+        return c.get_attempt(attempt_id, wait)
+
+    @app.post("/attempts/{attempt_id}/ack", dependencies=auth)
+    def ack(attempt_id: str):
+        return c.ack_attempt(attempt_id)
+
+    @app.get("/events", dependencies=auth)
+    def events():
+        q = c.subscribe()
+
+        def stream():
+            try:
+                while True:
+                    try:
+                        event = q.get(timeout=15)
+                    except queue.Empty:
+                        yield ": keep-alive\n\n"
+                        continue
+                    yield "data: %s\n\n" % json.dumps(event)
+            finally:
+                c.unsubscribe(q)
+
+        return StreamingResponse(stream(), media_type="text/event-stream")
+
+    return app

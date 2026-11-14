@@ -1,0 +1,345 @@
+"""Portal HTTP API and the browser front-end (spec sections 6 and 8)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import time
+from typing import Dict, List, Optional
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .. import __version__
+from .agent_client import AgentUnavailable
+from .auth import Auth, has_role
+from .service import Portal, PortalError
+
+COOKIE = "lp_session"
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+
+
+class LoginBody(BaseModel):
+    username: str
+    password: str
+
+
+class MeBody(BaseModel):
+    language: str
+
+
+class UserBody(BaseModel):
+    username: str
+    password: str
+    role: str
+    language: str = "de"
+
+
+class UserPatch(BaseModel):
+    role: Optional[str] = None
+    active: Optional[bool] = None
+    password: Optional[str] = None
+    language: Optional[str] = None
+
+
+class FromSourceBody(BaseModel):
+    ref: str
+
+
+class ManualBody(BaseModel):
+    template_id: int
+    values: Dict[str, str]
+    order_no: str = ""
+
+
+class MarkBody(BaseModel):
+    remark_reason: Optional[str] = None
+
+
+class ResolveBody(BaseModel):
+    result: str
+    note: str = ""
+
+
+class FieldPatch(BaseModel):
+    object_name: str
+    source_column: Optional[str] = None
+    max_length: Optional[int] = None
+    required: Optional[bool] = None
+    example: Optional[str] = None
+    kind: Optional[str] = None
+    charset: Optional[str] = None
+    variable: Optional[bool] = None
+
+
+class PartTypeBody(BaseModel):
+    template_name: str
+
+
+def _dump(m: BaseModel) -> Dict:
+    return m.model_dump(exclude_unset=True) if hasattr(m, "model_dump") else m.dict(exclude_unset=True)
+
+
+def _day(s: Optional[str], end: bool = False) -> Optional[float]:
+    if not s:
+        return None
+    d = dt.datetime.strptime(s, "%Y-%m-%d")
+    if end:
+        d += dt.timedelta(days=1)
+    return time.mktime(d.timetuple())
+
+
+def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cookie: bool = False) -> FastAPI:
+    app = FastAPI(title="Laser marking portal", version=__version__)
+    app.state.portal = portal
+
+    @app.exception_handler(PortalError)
+    def portal_error(_r: Request, exc: PortalError):
+        return JSONResponse(status_code=exc.status_code, content={"error": exc.message, "detail": exc.detail})
+
+    # -------------------------------------------------------------- auth helpers
+
+    def is_station(request: Request) -> bool:
+        return request.client is not None and request.client.host in station_hosts
+
+    def current_user(request: Request) -> Dict:
+        user = auth.user_for(request.cookies.get(COOKIE))
+        if user is None:
+            raise HTTPException(401, "sign in first")
+        return user
+
+    def role(name: str):
+        def dep(user: Dict = Depends(current_user)) -> Dict:
+            if not has_role(user, name):
+                raise HTTPException(403, "needs role %s" % name)
+            return user
+
+        return dep
+
+    def station_operator(request: Request, user: Dict = Depends(role("operator"))) -> Dict:
+        # Section 8: the laser can only be started from the station at the machine.
+        if not is_station(request):
+            raise HTTPException(403, "only the station at the machine can do this")
+        return user
+
+    # -------------------------------------------------------------- session
+
+    @app.post("/api/login")
+    def login(body: LoginBody, response: Response):
+        token = auth.login(body.username, body.password)
+        if token is None:
+            raise HTTPException(401, "wrong user name or password")
+        response.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=secure_cookie)
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout(request: Request, response: Response):
+        token = request.cookies.get(COOKIE)
+        if token:
+            auth.logout(token)
+        response.delete_cookie(COOKIE)
+        return {"ok": True}
+
+    @app.get("/api/me")
+    def me(request: Request, user: Dict = Depends(current_user)):
+        return {**user, "is_station": is_station(request), "version": __version__}
+
+    @app.patch("/api/me")
+    def me_patch(body: MeBody, user: Dict = Depends(current_user)):
+        if body.language not in ("de", "en"):
+            raise HTTPException(422, "language must be de or en")
+        with portal.db.connect() as conn:
+            conn.execute("UPDATE users SET language = ? WHERE id = ?", (body.language, user["id"]))
+        return {"ok": True}
+
+    # -------------------------------------------------------------- users (admin)
+
+    @app.get("/api/users")
+    def users(_u: Dict = Depends(role("admin"))):
+        with portal.db.connect() as conn:
+            return [dict(r) for r in conn.execute("SELECT id, username, role, language, active FROM users")]
+
+    @app.post("/api/users")
+    def user_create(body: UserBody, _u: Dict = Depends(role("admin"))):
+        try:
+            return {"id": auth.create_user(body.username, body.password, body.role, body.language)}
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+
+    @app.patch("/api/users/{user_id}")
+    def user_patch(user_id: int, body: UserPatch, _u: Dict = Depends(role("admin"))):
+        from .auth import ROLES, hash_password
+
+        sets = {}
+        if body.role is not None:
+            if body.role not in ROLES:
+                raise HTTPException(422, "unknown role")
+            sets["role"] = body.role
+        if body.active is not None:
+            sets["active"] = int(body.active)
+        if body.language is not None:
+            sets["language"] = body.language
+        if body.password:
+            if len(body.password) < 8:
+                raise HTTPException(422, "password must have at least 8 characters")
+            sets["password_hash"] = hash_password(body.password)
+        if sets:
+            with portal.db.connect() as conn:
+                conn.execute("UPDATE users SET %s WHERE id = ?" % ", ".join(k + " = ?" for k in sets),
+                             list(sets.values()) + [user_id])
+                if body.active is False or body.password:
+                    conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        return {"ok": True}
+
+    # -------------------------------------------------------------- queue and jobs
+
+    @app.get("/api/queue")
+    def queue(q: str = "", _u: Dict = Depends(current_user)):
+        return portal.queue(q)
+
+    @app.post("/api/jobs/from-source")
+    def from_source(body: FromSourceBody, user: Dict = Depends(role("operator"))):
+        return portal.job_from_source(body.ref, user)
+
+    @app.post("/api/jobs/manual")
+    def manual(body: ManualBody, user: Dict = Depends(role("operator"))):
+        return portal.manual_job(body.template_id, body.values, body.order_no, user)
+
+    @app.get("/api/jobs")
+    def jobs(status: str = "Open", _u: Dict = Depends(current_user)):
+        with portal.db.connect() as conn:
+            rows = conn.execute("SELECT id, order_no, position, source_ref, status, manual, created_at FROM job "
+                                "WHERE status = ? ORDER BY id DESC LIMIT 200", (status,))
+            return [dict(r) for r in rows]
+
+    @app.get("/api/jobs/{job_id}")
+    def job(job_id: int, _u: Dict = Depends(current_user)):
+        return portal.get_job(job_id)
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel(job_id: int, _u: Dict = Depends(role("operator"))):
+        return portal.cancel_job(job_id)
+
+    @app.post("/api/jobs/{job_id}/load")
+    def load(job_id: int, _u: Dict = Depends(station_operator)):
+        return portal.load_job(job_id)
+
+    @app.get("/api/jobs/{job_id}/preview")
+    def preview(job_id: int, _u: Dict = Depends(current_user)):
+        data, mime = portal.preview_image(job_id)
+        return Response(content=data, media_type=mime)
+
+    @app.post("/api/jobs/{job_id}/mark")
+    def mark(job_id: int, body: MarkBody, user: Dict = Depends(station_operator)):
+        return portal.mark(job_id, user, body.remark_reason)
+
+    @app.post("/api/jobs/{job_id}/resolve")
+    def resolve(job_id: int, body: ResolveBody, user: Dict = Depends(role("operator"))):
+        return portal.resolve_unknown(job_id, body.result, user, body.note)
+
+    @app.post("/api/preview/start")
+    def preview_start(_u: Dict = Depends(station_operator)):
+        return portal.preview_start()
+
+    @app.post("/api/preview/stop")
+    def preview_stop(_u: Dict = Depends(current_user)):
+        return portal.preview_stop()
+
+    @app.post("/api/stop")
+    def stop(_u: Dict = Depends(current_user)):
+        # Stopping is always allowed, for anyone signed in, from anywhere.
+        return portal.stop()
+
+    # -------------------------------------------------------------- history
+
+    @app.get("/api/history")
+    def history(date_from: Optional[str] = None, date_to: Optional[str] = None, order: Optional[str] = None,
+                operator: Optional[str] = None, result: Optional[str] = None, format: str = "json",
+                _u: Dict = Depends(current_user)):
+        rows = portal.history(_day(date_from), _day(date_to, end=True), order, operator, result)
+        if format == "csv":
+            return Response(content="﻿" + portal.history_csv(rows), media_type="text/csv; charset=utf-8",
+                            headers={"Content-Disposition": "attachment; filename=mark_log.csv"})
+        return rows
+
+    # -------------------------------------------------------------- templates (admin)
+
+    @app.get("/api/templates")
+    def templates(_u: Dict = Depends(current_user)):
+        return portal.list_templates()
+
+    @app.post("/api/templates")
+    async def template_upload(name: str = Form(...), file: UploadFile = File(...),
+                              user: Dict = Depends(role("admin"))):
+        if not file.filename.lower().endswith(".ezd"):
+            raise HTTPException(422, "expected an .ezd file")
+        data = await file.read()
+        return portal.upload_template(name, data, user)
+
+    @app.put("/api/templates/{template_id}/fields")
+    def template_fields(template_id: int, body: List[FieldPatch], _u: Dict = Depends(role("admin"))):
+        fields = []
+        for f in body:
+            d = _dump(f)
+            for k in ("required", "variable"):
+                if k in d and d[k] is not None:
+                    d[k] = int(d[k])
+            fields.append(d)
+        return portal.update_fields(template_id, fields)
+
+    @app.post("/api/templates/{template_id}/activate")
+    def template_activate(template_id: int, _u: Dict = Depends(role("admin"))):
+        return portal.activate_template(template_id)
+
+    @app.put("/api/part-types/{part_type}")
+    def part_type(part_type: str, body: PartTypeBody, _u: Dict = Depends(role("admin"))):
+        portal.assign_part_type(part_type, body.template_name)
+        return {"ok": True}
+
+    # -------------------------------------------------------------- station
+
+    @app.get("/api/station")
+    def station(request: Request, _u: Dict = Depends(current_user)):
+        return {**portal.station(), "is_station": is_station(request)}
+
+    @app.post("/api/station/connect")
+    def connect(_u: Dict = Depends(role("admin"))):
+        return portal.connect()
+
+    @app.post("/api/station/disconnect")
+    def disconnect(_u: Dict = Depends(role("admin"))):
+        return portal.disconnect()
+
+    @app.post("/api/station/reset")
+    def reset(_u: Dict = Depends(role("admin"))):
+        return portal.reset()
+
+    @app.get("/api/events")
+    def events(_u: Dict = Depends(current_user)):
+        """Relays the agent's live state stream to the browser."""
+
+        def stream():
+            while True:
+                try:
+                    for line in portal.agent.events():
+                        if line:
+                            yield line + "\n\n"
+                except AgentUnavailable:
+                    pass
+                yield "data: %s\n\n" % json.dumps({"type": "agent_offline"})
+                time.sleep(3)
+
+        return StreamingResponse(stream(), media_type="text/event-stream")
+
+    # -------------------------------------------------------------- front-end
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/")
+    def index():
+        return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+    return app

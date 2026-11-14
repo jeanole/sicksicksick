@@ -1,0 +1,65 @@
+"""Start the agent:  python -m laserportal.agent [--config agent.json]
+
+On the laser PC this runs in 32-bit Python, started at logon of the station's Windows
+account (scripts/install_agent_task.ps1), not as a Windows service: EzCad DLLs can open
+message boxes, which hang a service (spec section 9).
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+
+import uvicorn
+
+from .api import create_app
+from .config import AgentConfig
+from .controller import AgentError, Controller
+from .drivers import make_driver
+from .system import LoggingDriver, make_board_owner_check, setup_call_log
+
+
+def build(cfg: AgentConfig) -> Controller:
+    driver = make_driver(cfg.driver, ezcad_dir=cfg.ezcad_dir, dll_name=cfg.dll_name,
+                         owner_window=cfg.owner_window, mark_seconds=cfg.mock_mark_seconds)
+    driver = LoggingDriver(driver, setup_call_log(cfg.log_dir))
+    os.makedirs(cfg.template_dir, exist_ok=True)
+    return Controller(
+        driver,
+        cfg.template_dir,
+        door_input_bit=cfg.door_input_bit,
+        door_open_level=cfg.door_open_level,
+        board_owner_check=make_board_owner_check(cfg.board_owner_processes),
+        call_timeout=cfg.call_timeout,
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Laser marking agent")
+    parser.add_argument("--config", help="JSON settings file")
+    args = parser.parse_args()
+    cfg = AgentConfig.load(args.config)
+    os.makedirs(cfg.log_dir, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        handlers=[logging.StreamHandler(), logging.FileHandler(os.path.join(cfg.log_dir, "agent.log"), encoding="utf-8")],
+    )
+    if cfg.host not in ("127.0.0.1", "::1", "localhost"):
+        logging.warning("agent bound to %s; the spec expects 127.0.0.1 only", cfg.host)
+    controller = build(cfg)
+    if cfg.auto_connect:
+        try:
+            controller.connect()
+        except AgentError as e:
+            logging.warning("auto-connect failed: %s %s", e.message, e.detail or "")
+    app = create_app(controller, cfg.api_key)
+    try:
+        uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="info")
+    finally:
+        controller.shutdown()
+
+
+if __name__ == "__main__":
+    main()

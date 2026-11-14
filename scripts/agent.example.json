@@ -1,0 +1,9 @@
+{
+  "driver": "ezcad",
+  "ezcad_dir": "C:/Program Files (x86)/SIC Laser PC",
+  "template_dir": "D:/laserportal/data/templates",
+  "log_dir": "D:/laserportal/data/logs",
+  "api_key": "CHANGE-ME-long-random-string",
+  "door_input_bit": null,
+  "board_owner_processes": ["SIC Laser PC.exe", "EzCad2.exe"]
+}
