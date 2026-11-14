@@ -27,7 +27,8 @@ class MockDriver(Driver):
         self.fail_next_mark: Optional[int] = None
         self.disconnected = False
         self.hang_on: Optional[str] = None   # method name that never returns (simulated DLL hang)
-        self.crash_on: Optional[str] = None  # method name that kills the process (simulated access violation)
+        self.crash_on: Optional[str] = None  # method name that kills the process outright
+        self.seh_on: Optional[str] = None    # method name that raises what ctypes raises on an access violation
         self.marks: List[Dict[str, str]] = []
         self._objects: List[TextObject] = []
         self._texts: Dict[str, str] = {}
@@ -38,6 +39,8 @@ class MockDriver(Driver):
             import os
 
             os._exit(3)
+        if self.seh_on == call:
+            raise OSError("exception: access violation writing 0x00000000")
         if self.hang_on == call:
             import time
 

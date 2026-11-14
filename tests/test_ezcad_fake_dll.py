@@ -195,9 +195,11 @@ def test_full_cycle_hang_and_crash_through_child(env):
         c.reset()
         c.connect()
 
-        with pytest.raises(AgentError) as e:  # access violation inside the DLL
+        with pytest.raises(AgentError) as e:  # access violation inside the DLL; ctypes catches it
             c.inspect_template("crash.ezd")
         assert e.value.detail["code"] == DIED and c.state == S.ERROR
+        assert "access violation" in e.value.detail["message"]
+        assert not c.driver.alive()  # the process with the corrupt DLL is gone
         c.reset()
         c.connect()
         assert c.state == S.IDLE and c.driver.starts == 3

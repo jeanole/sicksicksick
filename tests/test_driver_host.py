@@ -127,3 +127,30 @@ def test_disconnect_ends_child(ctl):
     assert not ctl.driver.alive()
     ctl.connect()
     assert ctl.driver.alive() and ctl.state == S.IDLE
+
+
+def test_caught_dll_crash_kills_child(ctl):
+    """On Windows ctypes catches an access violation and raises OSError("exception: ...").
+    The process survives with a possibly corrupt DLL, so the agent must end it."""
+    ctl.connect()
+    first = ctl.driver.pid
+    ctl.driver.set_child_attr("seh_on", "load_ezd")
+    with pytest.raises(AgentError) as e:
+        load(ctl)
+    assert e.value.detail["code"] == DIED and "access violation" in e.value.detail["message"]
+    assert ctl.state == S.ERROR and not ctl.driver.alive()
+    ctl.reset()
+    ctl.connect()
+    assert ctl.driver.pid != first and ctl.state == S.IDLE
+
+
+def test_ordinary_oserror_is_not_a_crash(ctl):
+    from laserportal.agent.driver_host import _reply
+
+    class D:
+        stop_supported = True
+
+    def boom():
+        raise OSError("disk full")
+
+    assert _reply(D(), boom)[0] == "err"

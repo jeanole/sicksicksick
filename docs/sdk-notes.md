@@ -39,5 +39,11 @@ Facts taken from the manual:
 - **`lmc1_IsMarking`** returns C++ `bool` (2018, p. 6) – not used.
 - **Calling convention:** not stated. The manual's example (p. 41) loads functions through
   function-pointer typedefs; the public header declares those without a convention, i.e. cdecl.
-  → `calling_convention: "cdecl"`; the header check confirms on site.
+  → `calling_convention: "cdecl"`. Tested in CI against the stand-in DLL on 32-bit Windows
+  (Python 3.8 and 3.12): a **wrong setting still gives correct results in both directions**,
+  because CPython calls through libffi, which restores the stack after every call. So the
+  setting matters little in practice; keep it matching the header anyway.
+- **Crashes:** an access violation inside the DLL does not end the process: ctypes turns it into
+  `OSError("exception: access violation ...")`. The agent treats that as a crash and kills the
+  driver process, so the next call never reaches a DLL with corrupt memory.
 - Error codes 0–19 (both manuals, p. 1–2) match `ERROR_NAMES` in `laserportal/agent/drivers/ezcad.py`.

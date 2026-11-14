@@ -33,11 +33,21 @@ _CALLS = ("initialise", "close", "load_ezd", "text_objects", "set_text", "previe
           "red_light_once", "mark", "read_inputs")
 
 
+def _is_seh_crash(e: BaseException) -> bool:
+    """ctypes turns a crash inside the DLL (access violation, stack overflow, ...) into
+    OSError("exception: ..."). The process survives, but the DLL's memory may be corrupt."""
+    return isinstance(e, OSError) and str(e).startswith("exception:")
+
+
 def _reply(driver, fn):
     try:
         out = fn()
     except DriverError as e:
         return ("err", e.call, e.code, str(e), getattr(driver, "stop_supported", True))
+    except OSError as e:
+        if _is_seh_crash(e):
+            return ("crash", str(e))
+        return ("err", "driver", -1, repr(e), getattr(driver, "stop_supported", True))
     except Exception as e:  # noqa: BLE001 - everything must reach the agent
         return ("err", "driver", -1, repr(e), getattr(driver, "stop_supported", True))
     return ("ok", out, getattr(driver, "stop_supported", True))
@@ -56,7 +66,10 @@ def child_main(cmd_conn, stop_conn, driver_name: str, kwargs: Dict) -> None:
             except (EOFError, OSError):
                 return
             if msg == "stop":
-                stop_conn.send(_reply(driver, driver.stop_mark))
+                reply = _reply(driver, driver.stop_mark)
+                if reply[0] == "crash":
+                    reply = ("err", "stop_mark", DIED, reply[1], getattr(driver, "stop_supported", True))
+                stop_conn.send(reply)
 
     threading.Thread(target=stop_loop, name="stop", daemon=True).start()
 
@@ -145,6 +158,10 @@ class ProcessDriver(Driver):
             code = proc.exitcode
             self.kill()
             raise DriverError(call, DIED, "driver process ended (exit code %s)" % code)
+        if reply[0] == "crash":
+            # Never call into a DLL that just crashed: end the process that holds it.
+            self.kill()
+            raise DriverError(call, DIED, "DLL crashed (%s); driver process killed" % reply[1])
         self.stop_supported = reply[-1]
         if reply[0] == "err":
             _, ecall, code, message, _s = reply
