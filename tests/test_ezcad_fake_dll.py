@@ -249,3 +249,22 @@ def test_several_plates_through_child_process(env):
         assert marks(env) == ["fly=0|SERIAL=S1|TAG=T1", "fly=0|at=55.0,0.0|SERIAL=S2|TAG=T2"]
     finally:
         c.shutdown()
+
+
+def test_alignment_rotation_reaches_the_dll_in_radians(env):
+    d = driver()
+    d.initialise()
+    d.load_ezd(str(env["tdir"] / "plate.ezd"))
+    d.set_offset(1.0, 2.0, 90.0, 5.0, 5.0)  # degrees in the portal, radians in the SDK
+    d.mark()
+    d.set_offset(0, 0)
+    d.close()
+    assert marks(env) == ["fly=0|at=1.0,2.0|rot=1.5708@5.0,5.0|SERIAL=SN000|TAG=FE-000"]
+
+
+def test_layout_centre_from_object_sizes(env):
+    d = driver()
+    d.initialise()
+    d.load_ezd(str(env["tdir"] / "plate.ezd"))  # SERIAL (object 0) and TAG (object 1) are text
+    assert d.layout_center() == (22.5, 5.0)     # union of 10..30 and 15..35 mm, 0..10 mm
+    d.close()

@@ -47,6 +47,9 @@ Windows 7 → install 32-bit Python 3.8; Windows 10/11 → current 32-bit Python
 | Door input bit / open level | bit ___ level ___ / not found |
 | Layout test: second mark ___ mm right of the first (expected = pitch: offset is absolute) | ___ mm |
 | Marking field of the lens (SIC Laser PC settings) | ___ × ___ mm |
+| Alignment, red light on: → 1 mm moves the outline 1 mm right; ↑ moves it up (not down) | yes / no |
+| Alignment: ⟳ 5° turns the outline about the plate's own centre (it does not swing away) | yes / no |
+| Mark after aligning lands where the red light showed it | yes / no |
 | SIC Laser PC opens and works afterwards | yes / no |
 
 ## Step C – unattended start

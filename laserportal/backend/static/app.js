@@ -12,6 +12,8 @@ const T = {
     newOrder: "Neuer Auftrag", positions: "Positionen", firstPos: "erste Pos.", step: "Schritt", addColumn: "Spalte hinzufügen",
     showClosed: "erledigte zeigen", close: "Erledigt", reopen: "Wieder öffnen", del: "Löschen", importCsv: "CSV importieren", exportCsv: "CSV exportieren",
     imported: "Importiert",
+    align: "Ausrichten", alignHint: "Rotlicht zeigt die Lage. Pfeile/Tasten verschieben, ⟲ ⟳ drehen.",
+    stepMm: "Schritt mm", stepDeg: "Schritt °", alignReset: "Zurücksetzen", alignSave: "Für Vorlage speichern", alignSaved: "Ausrichtung für die Vorlage gespeichert.",
     exportTpl: "Exportieren", importHint: ".ezd hochladen oder ein exportiertes Vorlagenpaket (.zip) laden.",
     placeholderHint: "Tipp: In SIC Laser PC den Text eines benannten Objekts als Platzhalter schreiben, z. B. {tag} oder DN{dn} PN{pn} – beim Hochladen wird daraus die Zuordnung.",
     takePartTypes: "Teiletypen aus dem Paket übernehmen", notInPackage: "nicht im Paket", notInEzd: "nicht in der .ezd", readOnlySource: "Die Aufträge kommen aus der Firmendatenbank und sind hier nur lesbar.", columnName: "Spaltenname",
@@ -45,6 +47,8 @@ const T = {
     newOrder: "New order", positions: "Positions", firstPos: "first pos.", step: "step", addColumn: "Add column",
     showClosed: "show done", close: "Done", reopen: "Reopen", del: "Delete", importCsv: "Import CSV", exportCsv: "Export CSV",
     imported: "Imported",
+    align: "Align", alignHint: "The red light shows the position. Arrows/keys move, ⟲ ⟳ rotate.",
+    stepMm: "Step mm", stepDeg: "Step °", alignReset: "Reset", alignSave: "Save for template", alignSaved: "Alignment saved for the template.",
     exportTpl: "Export", importHint: "Upload an .ezd, or load an exported template package (.zip).",
     placeholderHint: "Tip: in SIC Laser PC, write a named object's text as a placeholder, e.g. {tag} or DN{dn} PN{pn} – uploading turns it into the mapping.",
     takePartTypes: "Take over the package's part types", notInPackage: "not in the package", notInEzd: "not in the .ezd", readOnlySource: "Orders come from the company database and are read-only here.", columnName: "Column name",
@@ -245,6 +249,60 @@ async function openRef(ref, templateId) {
   location.hash = "#/job/" + job.id;
 }
 
+/* ------------------------------------------------------------ alignment (red light + nudges) */
+
+let alignStep = Number(localStorage.getItem("alignStep") || 1);
+let angleStep = Number(localStorage.getItem("angleStep") || 1);
+const fmtSigned = (v, d) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(d);
+
+function alignHtml() {
+  const a = (agent && agent.job && agent.job.align) || { dx: 0, dy: 0, angle: 0 };
+  const opt = (vals, cur) => vals.map((v) => `<option ${v === cur ? "selected" : ""}>${v}</option>`).join("");
+  return `<div class="card" id="alignCard"><h2>${t("align")}</h2><p class="muted">${t("alignHint")}</p>
+    <div class="row">
+      <div style="display:grid;grid-template-columns:repeat(3,64px);gap:6px">
+        <button class="nud" data-r="-1" title="⟲">⟲</button><button class="nud" data-y="1">↑</button><button class="nud" data-r="1" title="⟳">⟳</button>
+        <button class="nud" data-x="-1">←</button><button id="alZero" class="small">0</button><button class="nud" data-x="1">→</button>
+        <span></span><button class="nud" data-y="-1">↓</button><span></span></div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-left:12px">
+        <div style="font:600 20px ui-monospace,Consolas,monospace">X ${fmtSigned(a.dx, 2)} mm &nbsp; Y ${fmtSigned(a.dy, 2)} mm &nbsp; ∠ ${fmtSigned(a.angle, 2)}°</div>
+        <div class="row"><label>${t("stepMm")} <select id="alStep">${opt([0.1, 0.5, 1, 5], alignStep)}</select></label>
+          <label>${t("stepDeg")} <select id="alAng">${opt([0.1, 0.5, 1, 5], angleStep)}</select></label></div>
+        <div class="row"><button id="alSave" class="small">${t("alignSave")}</button></div>
+      </div></div></div>`;
+}
+
+function bindAlign(templateId) {
+  if (!$("#alignCard")) return;
+  current.align = {
+    nudge: run(async (dx, dy, dr) => {
+      const a = (agent && agent.job && agent.job.align) || { dx: 0, dy: 0, angle: 0 };
+      if (agent && agent.state === "Loaded") await api("POST", "/api/preview/start");  // live view
+      const r6 = (v) => Math.round(v * 1e6) / 1e6;
+      await api("POST", "/api/align", { dx: r6(a.dx + dx * alignStep), dy: r6(a.dy + dy * alignStep), angle: r6(a.angle + dr * angleStep) });
+    }),
+  };
+  document.querySelectorAll("#alignCard .nud").forEach((b) => (b.onclick = () =>
+    current.align.nudge(Number(b.dataset.x || 0), Number(b.dataset.y || 0), Number(b.dataset.r || 0))));
+  $("#alZero").onclick = run(() => api("POST", "/api/align", { dx: 0, dy: 0, angle: 0 }));
+  $("#alStep").onchange = (e) => { alignStep = Number(e.target.value); localStorage.setItem("alignStep", alignStep); };
+  $("#alAng").onchange = (e) => { angleStep = Number(e.target.value); localStorage.setItem("angleStep", angleStep); };
+  $("#alSave").onclick = run(async () => {
+    const a = agent.job.align;
+    await api("PUT", `/api/templates/${templateId}/align`, { dx: a.dx, dy: a.dy, angle: a.angle, cx: a.cx, cy: a.cy });
+    toast(t("alignSaved"));
+  });
+}
+
+// Arrow keys nudge, [ and ] rotate, while an alignment panel is on screen.
+document.addEventListener("keydown", (e) => {
+  if (!current.align || !$("#alignCard") || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+  const k = { ArrowLeft: [-1, 0, 0], ArrowRight: [1, 0, 0], ArrowUp: [0, 1, 0], ArrowDown: [0, -1, 0], "[": [0, 0, -1], "]": [0, 0, 1] }[e.key];
+  if (!k) return;
+  e.preventDefault();
+  current.align.nudge(...k);
+});
+
 /* ------------------------------------------------------------ batch: several plates in one run */
 
 async function viewBatch(id) {
@@ -281,10 +339,11 @@ async function viewBatch(id) {
         <button id="bLoad" ${!station || busy || invalid || allDone && !$("#inclM")?.checked ? "disabled" : ""}>${t("load")}</button>
         <label class="row" style="gap:6px"><input type="checkbox" id="inclM">${t("includeMarked")}</label>
         <button id="bRed" ${!station || !loadedHere || !["Loaded", "Preview"].includes(st) ? "disabled" : ""}>${st === "Preview" ? t("redStop") : t("redStart")}</button>
-        <button id="bMark" class="mark" ${!station || !loadedHere || st !== "Loaded" ? "disabled" : ""}>${anyMarked ? t("remark") : t("mark")} (${loadedKeys.length || "–"})</button>
+        <button id="bMark" class="mark" ${!station || !loadedHere || !["Loaded", "Preview"].includes(st) ? "disabled" : ""}>${anyMarked ? t("remark") : t("mark")} (${loadedKeys.length || "–"})</button>
         <button id="bStop" class="stop">${t("stop")}</button>
         ${b.next_batch_id ? `<span style="flex:1"></span><a class="btn" style="display:inline-flex;align-items:center" href="#/batch/${b.next_batch_id}">${t("nextRun")} →</a>` : ""}
-      </div></div>`;
+      </div></div>
+      ${station && loadedHere && ["Loaded", "Preview"].includes(st) && agent.layout_supported ? alignHtml() : ""}`;
     $("#bStop").onclick = run(() => api("POST", "/api/stop"));
     $("#inclM").onchange = () => ($("#bLoad").disabled = !station || busy || invalid || (allDone && !$("#inclM").checked));
     $("#bLoad").onclick = run(() => api("POST", `/api/batches/${b.id}/load`, { include_marked: $("#inclM").checked }));
@@ -292,8 +351,10 @@ async function viewBatch(id) {
     $("#bMark").onclick = run(async () => {
       let reason = null;
       if (anyMarked) { reason = prompt(t("reason")); if (!reason) return; }
+      if (agent && agent.state === "Preview") await api("POST", "/api/preview/stop");  // red light off, then mark
       await api("POST", `/api/batches/${b.id}/mark`, { remark_reason: reason });
     });
+    bindAlign(b.template.id);
   };
 
   current.onAgent = draw;
@@ -459,11 +520,12 @@ async function viewJob(id) {
       <div class="card"><div class="row">
         <button id="bLoad" ${!station || busy || valErrors.length || ["Unknown", "Cancelled"].includes(job.status) ? "disabled" : ""}>${t("load")}</button>
         <button id="bRed" ${!station || !loadedHere || !["Loaded", "Preview"].includes(st) ? "disabled" : ""}>${st === "Preview" ? t("redStop") : t("redStart")}</button>
-        <button id="bMark" class="mark" ${!station || !loadedHere || st !== "Loaded" || job.status === "Unknown" ? "disabled" : ""}>${job.already_marked ? t("remark") : t("mark")}</button>
+        <button id="bMark" class="mark" ${!station || !loadedHere || !["Loaded", "Preview"].includes(st) || job.status === "Unknown" ? "disabled" : ""}>${job.already_marked ? t("remark") : t("mark")}</button>
         <button id="bStop" class="stop">${t("stop")}</button>
         <span style="flex:1"></span>
         ${isOperator() && ["Open", "Failed"].includes(job.status) ? `<button id="bCancel" class="small">${t("cancelJob")}</button>` : ""}
       </div></div>
+      ${station && loadedHere && ["Loaded", "Preview"].includes(st) && agent.layout_supported ? alignHtml() : ""}
       <div class="card"><h2>${t("attempts")}</h2>${attemptsTable(job.attempts)}</div>`;
 
     $("#bStop").onclick = run(() => api("POST", "/api/stop"));
@@ -475,9 +537,11 @@ async function viewJob(id) {
         reason = prompt(t("reason"));
         if (!reason) return;
       }
+      if (agent && agent.state === "Preview") await api("POST", "/api/preview/stop");  // red light off, then mark
       await api("POST", `/api/jobs/${job.id}/mark`, { remark_reason: reason });
     });
     if ($("#bCancel")) $("#bCancel").onclick = run(async () => { job = await api("POST", `/api/jobs/${job.id}/cancel`); draw(); });
+    bindAlign(job.template.id);
     if ($("#resM")) {
       $("#resM").onclick = run(async () => { job = await api("POST", `/api/jobs/${job.id}/resolve`, { result: "marked" }); draw(); });
       $("#resF").onclick = run(async () => { job = await api("POST", `/api/jobs/${job.id}/resolve`, { result: "failed" }); draw(); });

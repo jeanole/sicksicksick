@@ -29,6 +29,10 @@ from .drivers.base import Driver, DriverError
 
 log = logging.getLogger("laserportal.agent")
 
+NO_ALIGN = {"dx": 0.0, "dy": 0.0, "angle": 0.0, "cx": 0.0, "cy": 0.0}
+ALIGN_LIMIT_MM = 50.0   # sanity limits for the alignment nudges
+ALIGN_LIMIT_DEG = 45.0
+
 # A DLL call that takes longer than this is treated as a hang (risk table, section 11).
 DEFAULT_CALL_TIMEOUT = 30.0
 
@@ -91,6 +95,7 @@ class Attempt:
     # One entry per plate of the run: slot, key, values, result (marked | stopped | failed |
     # not_fired), error_code, error_message, started_at, finished_at.
     slots: List[Dict] = field(default_factory=list)
+    align: Dict[str, float] = field(default_factory=dict)
     done: threading.Event = field(default_factory=threading.Event, repr=False)
 
     @property
@@ -105,6 +110,7 @@ class Attempt:
             "error_call", "error_code", "error_message", "acked")}
         d["values"] = dict(self.values)
         d["slots"] = [dict(x) for x in self.slots]
+        d["align"] = dict(self.align)
         d["duration_ms"] = self.duration_ms
         d["finished"] = self.done.is_set()
         return d
@@ -118,6 +124,9 @@ class LoadedJob:
     slots: List[Dict]
     preview: Optional[bytes] = None
     preview_mime: Optional[str] = None
+    # Alignment on top of each plate's place: shift dx/dy (mm), rotation angle (degrees) about
+    # (cx, cy). Set at load (the template's saved value) and adjusted live with the red light.
+    align: Dict[str, float] = field(default_factory=lambda: dict(NO_ALIGN))
 
     @property
     def values(self) -> Dict[str, str]:
@@ -126,6 +135,15 @@ class LoadedJob:
     @property
     def multi(self) -> bool:
         return len(self.slots) > 1 or any(sl["dx"] or sl["dy"] for sl in self.slots)
+
+    @property
+    def aligned(self) -> bool:
+        return any(self.align[k] for k in ("dx", "dy", "angle"))
+
+    @property
+    def transformed(self) -> bool:
+        """The layout must be moved for red light and mark (several plates, or an alignment)."""
+        return self.multi or self.aligned
 
 
 class Controller:
@@ -271,7 +289,8 @@ class Controller:
             "job": None if job is None else {
                 "job_id": job.job_id, "template": job.template, "values": job.values,
                 "slots": [{"key": sl["key"], "values": sl["values"], "dx": sl["dx"], "dy": sl["dy"]}
-                          for sl in job.slots]},
+                          for sl in job.slots],
+                "align": dict(job.align)},
             "layout_supported": getattr(self.driver, "layout_supported", False),
             "current_attempt": cur.attempt_id if cur is not None and not cur.done.is_set() else None,
             "unacked_attempt": unacked.attempt_id if unacked else None,
@@ -353,7 +372,7 @@ class Controller:
 
     def load_job(self, job_id: str, template: str, values: Optional[Dict[str, str]] = None,
                  fields: Optional[List[Dict]] = None, slots: Optional[List[Dict]] = None,
-                 plate: Optional[Dict] = None) -> Dict:
+                 plate: Optional[Dict] = None, align: Optional[Dict] = None) -> Dict:
         """Load a template and fill it: one plate (values) or several in one run (slots).
 
         slots: [{"key": "<job id>", "values": {...}, "dx": mm, "dy": mm}, ...]; the layout is
@@ -383,11 +402,11 @@ class Controller:
         bad = errors_of([validate_fields(sl["values"], specs) for sl in slots])
         if bad:
             raise AgentError(422, "field validation failed", bad)
-        job = LoadedJob(job_id, template, slots)
+        job = LoadedJob(job_id, template, slots, align=self._clean_align(align))
 
         def work():
             self.driver.load_ezd(path)
-            if job.multi and not getattr(self.driver, "layout_supported", False):
+            if job.transformed and not getattr(self.driver, "layout_supported", False):
                 return "no-layout"
             names = [o.name for o in self.driver.text_objects()]
             bad_ = errors_of([validate_fields(sl["values"], specs, known_objects=names) for sl in slots])
@@ -395,12 +414,20 @@ class Controller:
                 return {"errors": bad_}
             for name, value in slots[0]["values"].items():
                 self.driver.set_text(name, value)
+            if not (job.align["cx"] or job.align["cy"]):
+                # Rotate about the plate itself, not about the middle of the field.
+                try:
+                    centre = self.driver.layout_center()
+                except DriverError:
+                    centre = None
+                if centre:
+                    job.align["cx"], job.align["cy"] = centre
             return None if job.multi else self.driver.preview_image()
 
         out = self._dll(work)
         if out == "no-layout":
             raise AgentError(409, "this laser DLL cannot move the layout (no lmc1_SetRotateMoveParam): "
-                                  "mark the plates one at a time")
+                                  "mark the plates one at a time, without alignment")
         if isinstance(out, dict):
             raise AgentError(422, "field validation failed", out["errors"])
         if job.multi:
@@ -410,6 +437,33 @@ class Controller:
         with self._lock:
             self.job = job
         self._set_state(S.LOADED)
+        return self.status()
+
+    @staticmethod
+    def _clean_align(align: Optional[Dict]) -> Dict[str, float]:
+        a = dict(NO_ALIGN)
+        for k, v in (align or {}).items():
+            if k in a and v is not None:
+                a[k] = float(v)
+        if abs(a["dx"]) > ALIGN_LIMIT_MM or abs(a["dy"]) > ALIGN_LIMIT_MM or abs(a["angle"]) > ALIGN_LIMIT_DEG:
+            raise AgentError(422, "alignment beyond %.0f mm / %.0f degrees" % (ALIGN_LIMIT_MM, ALIGN_LIMIT_DEG))
+        return a
+
+    def _place(self, job: "LoadedJob", sl: Dict) -> None:
+        """Move the layout to this plate's place plus the alignment (one DLL transform)."""
+        a = job.align
+        self.driver.set_offset(sl["dx"] + a["dx"], sl["dy"] + a["dy"], a["angle"], a["cx"], a["cy"])
+
+    def set_align(self, align: Dict) -> Dict:
+        """Change the alignment of the loaded job; with the red light running the outline moves."""
+        with self._lock:
+            self._require(S.LOADED, S.PREVIEW)
+            job = self.job
+            new = self._clean_align(dict(job.align, **{k: v for k, v in align.items() if v is not None}))
+            if any(new[k] for k in ("dx", "dy", "angle")) and not getattr(self.driver, "layout_supported", False):
+                raise AgentError(409, "this laser DLL cannot move the layout (no lmc1_SetRotateMoveParam)")
+            job.align.update(new)  # the red-light loop reads it on its next pass
+        self._emit({"type": "state", **self.status()})
         return self.status()
 
     def unload_job(self) -> Dict:
@@ -430,22 +484,29 @@ class Controller:
         job = self.job
 
         def loop():
+            moved = False
             try:
                 while not self._preview_stop.is_set():
-                    for sl in (job.slots if job is not None and job.multi else [None]):
+                    # Re-read every pass: the alignment may be nudged while the red light runs.
+                    for sl in (job.slots if job is not None and job.transformed else [None]):
                         if self._preview_stop.is_set():
                             break
                         if sl is not None:  # outline each plate's place in turn
-                            for name, value in sl["values"].items():
-                                self.driver.set_text(name, value)
-                            self.driver.set_offset(sl["dx"], sl["dy"])
+                            if job.multi:
+                                for name, value in sl["values"].items():
+                                    self.driver.set_text(name, value)
+                            self._place(job, sl)
+                            moved = True
+                        elif moved:  # alignment set back to zero during the preview
+                            self.driver.set_offset(0, 0)
+                            moved = False
                         self.driver.red_light_once()
                     try:
                         self.inputs = self.driver.read_inputs()
                     except DriverError:
                         pass
             finally:
-                if job is not None and job.multi:
+                if moved:
                     try:
                         self.driver.set_offset(0, 0)
                     except DriverError:
@@ -499,6 +560,7 @@ class Controller:
                 # Convenience check on top of the hardware interlock (section 8).
                 raise AgentError(409, "door is open")
         attempt = Attempt(attempt_id, job.job_id, job.template, dict(job.values), time.time())
+        attempt.align = dict(job.align)
         attempt.slots = [{"slot": i, "key": sl["key"], "values": dict(sl["values"]), "dx": sl["dx"], "dy": sl["dy"],
                           "result": None, "error_code": None, "error_message": None,
                           "started_at": None, "finished_at": None} for i, sl in enumerate(job.slots)]
@@ -523,7 +585,8 @@ class Controller:
                         if job.multi:
                             for name, value in sl["values"].items():
                                 self.driver.set_text(name, value)
-                            self.driver.set_offset(sl["dx"], sl["dy"])
+                        if job.transformed:
+                            self._place(job, sl)
                         self.driver.mark()
                         rec["result"] = S.RESULT_STOPPED if self._stop_requested else S.RESULT_MARKED
                     except DriverError as e:
@@ -534,7 +597,7 @@ class Controller:
                         rec["result"] = S.RESULT_FAILED
                         rec["error_code"], rec["error_message"] = fault[1], fault[2]
                     rec["finished_at"] = time.time()
-                if job.multi and fault is None:
+                if job.transformed and fault is None:
                     try:
                         self.driver.set_offset(0, 0)
                     except DriverError as e:

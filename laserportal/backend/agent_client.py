@@ -56,9 +56,12 @@ class AgentClient:
         return self._req("GET", "/templates/" + template_file).json()
 
     def load_job(self, job_id: str, template_file: str, fields: List[Dict], slots: List[Dict],
-                 plate: Optional[Dict] = None) -> Dict:
+                 plate: Optional[Dict] = None, align: Optional[Dict] = None) -> Dict:
         return self._req("POST", "/job", json={"job_id": job_id, "template": template_file, "fields": fields,
-                                               "slots": slots, "plate": plate}).json()
+                                               "slots": slots, "plate": plate, "align": align}).json()
+
+    def align(self, values: Dict) -> Dict:
+        return self._req("POST", "/job/align", json=values).json()
 
     def unload_job(self) -> Dict:
         return self._req("DELETE", "/job").json()

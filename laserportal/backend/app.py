@@ -59,6 +59,14 @@ class BatchLoadBody(BaseModel):
     include_marked: bool = False
 
 
+class AlignBody(BaseModel):
+    dx: Optional[float] = None
+    dy: Optional[float] = None
+    angle: Optional[float] = None
+    cx: Optional[float] = None
+    cy: Optional[float] = None
+
+
 class LayoutBody(BaseModel):
     plate_width_mm: Optional[float] = None
     plate_height_mm: Optional[float] = None
@@ -339,6 +347,16 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     @app.post("/api/jobs/{job_id}/resolve")
     def resolve(job_id: int, body: ResolveBody, user: Dict = Depends(role("operator"))):
         return portal.resolve_unknown(job_id, body.result, user, body.note)
+
+    @app.post("/api/align")
+    def align(body: AlignBody, _u: Dict = Depends(station_operator)):
+        """Nudge the loaded job's alignment; the running red light shows the new position."""
+        return portal.align(_dump(body))
+
+    @app.put("/api/templates/{template_id}/align")
+    def template_align(template_id: int, body: AlignBody, _u: Dict = Depends(station_operator)):
+        """Keep the current alignment as the template's default (set at the station, with the jig)."""
+        return portal.save_align(template_id, _dump(body))
 
     @app.post("/api/preview/start")
     def preview_start(_u: Dict = Depends(station_operator)):

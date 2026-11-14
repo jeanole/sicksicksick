@@ -64,7 +64,10 @@ class LoggingDriver(Driver):
     def layout_supported(self):
         return getattr(self._inner, "layout_supported", False)
 
-    def set_offset(self, dx, dy): return self._wrap("set_offset", dx, dy)
+    def layout_center(self): return self._wrap("layout_center")
+
+    def set_offset(self, dx, dy, angle_deg=0.0, cx=0.0, cy=0.0):
+        return self._wrap("set_offset", dx, dy, angle_deg, cx, cy)
 
     def _wrap(self, name: str, *args):
         t0 = time.perf_counter()

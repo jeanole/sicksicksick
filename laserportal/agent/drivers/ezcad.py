@@ -15,6 +15,7 @@ Requirements:
 from __future__ import annotations
 
 import ctypes
+import math
 import os
 import struct
 import sys
@@ -65,9 +66,12 @@ C_SIGS = {
     "lmc1_ReadPort": ("int", ["WORD*"]),
     # Moves the whole layout before marking (2018 manual p. 3): several plates in one run.
     "lmc1_SetRotateMoveParam": ("void", ["double", "double", "double", "double", "double"]),
+    # Bounding box of a named object (2018 manual p. 8): the plate's centre for rotating.
+    "lmc1_GetEntSize": ("int", ["TCHAR*", "double*", "double*", "double*", "double*", "double*"]),
 }
 # Not in every SDK version (see tools/smoke_test.py).
-OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam"}  # all missing from the 2009 SDK
+OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam",
+            "lmc1_GetEntSize"}  # all missing from the 2009 SDK
 
 
 class EzCadDriver(Driver):
@@ -106,6 +110,7 @@ class EzCadDriver(Driver):
         os.chdir(self.ezcad_dir)
         dll = (ctypes.CDLL if self.cdecl else ctypes.WinDLL)(self.dll_path)
         types = {"int": ctypes.c_int, "void": None, "double": ctypes.c_double,
+                 "double*": ctypes.POINTER(ctypes.c_double),
                  "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": ctypes.c_char_p if self.ansi else ctypes.c_wchar_p,
                  "WORD*": ctypes.POINTER(ctypes.c_ushort)}
         for fname, (ret, args) in C_SIGS.items():
@@ -182,13 +187,28 @@ class EzCadDriver(Driver):
         # not safe to use from Python. The agent renders a preview of the values instead.
         return None
 
-    def set_offset(self, dx: float, dy: float) -> None:
+    def set_offset(self, dx: float, dy: float, angle_deg: float = 0.0, cx: float = 0.0, cy: float = 0.0) -> None:
         self._load()
         if not self.layout_supported:
-            return Driver.set_offset(self, dx, dy)
+            return Driver.set_offset(self, dx, dy, angle_deg, cx, cy)
         # Treated as an absolute transform parameter, applied at the next mark; the smoke
-        # test's layout step confirms it is not cumulative on the real DLL.
-        self._dll.lmc1_SetRotateMoveParam(float(dx), float(dy), 0.0, 0.0, 0.0)
+        # test's layout step confirms it is not cumulative on the real DLL. The manual gives
+        # the angle in radians (p. 3): "rotated around the appointed center, and then move".
+        self._dll.lmc1_SetRotateMoveParam(float(dx), float(dy), float(cx), float(cy),
+                                          math.radians(float(angle_deg)))
+
+    def layout_center(self):
+        dll = self._load()
+        if not hasattr(dll, "lmc1_GetEntSize"):
+            return None
+        box = None
+        for o in self.text_objects():
+            v = [ctypes.c_double() for _ in range(5)]
+            if dll.lmc1_GetEntSize(self._s(o.name), *[ctypes.byref(x) for x in v]) != 0:
+                continue
+            b = [x.value for x in v[:4]]
+            box = b if box is None else [min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3])]
+        return ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0) if box else None
 
     def red_light_once(self) -> None:
         code = self._load().lmc1_RedLightMark()

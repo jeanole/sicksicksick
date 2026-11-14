@@ -34,6 +34,7 @@
 
 static int g_init = 0;
 static double g_dx = 0.0, g_dy = 0.0; /* layout offset set by lmc1_SetRotateMoveParam */
+static double g_rot = 0.0, g_cx = 0.0, g_cy = 0.0; /* rotation (radians) and its centre */
 static volatile LONG g_stop = 0;
 static wchar_t g_names[MAXE][NAMELEN];
 static wchar_t g_texts[MAXE][NAMELEN];
@@ -83,7 +84,7 @@ API(int) lmc1_Initial(wchar_t *strEzCadPath, BOOL bTestMode, HWND hOwenWnd)
 API(int) lmc1_Close(void)
 {
     g_init = 0;
-    g_dx = g_dy = 0.0;
+    g_dx = g_dy = g_rot = g_cx = g_cy = 0.0;
     g_count = 0;
     return 0;
 }
@@ -213,7 +214,10 @@ static void log_mark(BOOL fly)
 
     if (GetEnvironmentVariableW(L"FAKE_MARK_LOG", path, MAX_PATH) == 0)
         return;
-    if (g_dx != 0.0 || g_dy != 0.0)
+    if (g_rot != 0.0)
+        swprintf(line, sizeof(line) / sizeof(line[0]), L"fly=%d|at=%.1f,%.1f|rot=%.4f@%.1f,%.1f", (int)fly,
+                 g_dx, g_dy, g_rot, g_cx, g_cy);
+    else if (g_dx != 0.0 || g_dy != 0.0)
         swprintf(line, sizeof(line) / sizeof(line[0]), L"fly=%d|at=%.1f,%.1f", (int)fly, g_dx, g_dy);
     else
         swprintf(line, sizeof(line) / sizeof(line[0]), L"fly=%d", (int)fly);
@@ -256,14 +260,30 @@ API(int) lmc1_StopMark(void)
     return 0;
 }
 
-/* Absolute transform for the next mark (2018 manual p. 3): rotation is not used here. */
+/* Absolute transform for the next mark (2018 manual p. 3): rotate about the centre, then move. */
 API(void) lmc1_SetRotateMoveParam(double dMoveX, double dMoveY, double dCenterX, double dCenterY, double dRotateAng)
 {
-    (void)dCenterX;
-    (void)dCenterY;
-    (void)dRotateAng;
     g_dx = dMoveX;
     g_dy = dMoveY;
+    g_cx = dCenterX;
+    g_cy = dCenterY;
+    g_rot = dRotateAng;
+}
+
+/* Bounding box of a named object (2018 manual p. 8). The stand-in puts object i at
+   x = 10 + 5i .. 30 + 5i, y = 0 .. 10 mm. */
+API(int) lmc1_GetEntSize(wchar_t *pEntName, double *dMinx, double *dMiny, double *dMaxx, double *dMaxy,
+                         double *dZ)
+{
+    int i = find(pEntName);
+    if (i < 0)
+        return 18;
+    *dMinx = 10.0 + 5.0 * i;
+    *dMaxx = 30.0 + 5.0 * i;
+    *dMiny = 0.0;
+    *dMaxy = 10.0;
+    *dZ = 0.0;
+    return 0;
 }
 
 API(int) lmc1_ReadPort(WORD *data)

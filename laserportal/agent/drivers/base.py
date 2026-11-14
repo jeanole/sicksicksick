@@ -35,12 +35,13 @@ class Driver(abc.ABC):
     #: Whether set_offset() can move the whole layout (needed to mark several plates in one run).
     layout_supported = False
 
-    def set_offset(self, dx: float, dy: float) -> None:
-        """Shift the whole loaded layout by (dx, dy) mm for the next red light or mark.
+    def set_offset(self, dx: float, dy: float, angle_deg: float = 0.0, cx: float = 0.0, cy: float = 0.0) -> None:
+        """Rotate the whole loaded layout by angle_deg about (cx, cy), then shift it by (dx, dy) mm,
+        for the next red light or mark.
 
         Absolute, not cumulative: set_offset(0, 0) puts the layout back where the .ezd has it.
         """
-        if dx or dy:
+        if dx or dy or angle_deg:
             raise DriverError("set_offset", -3, "this driver cannot move the layout")
 
     @abc.abstractmethod
@@ -62,6 +63,11 @@ class Driver(abc.ABC):
     @abc.abstractmethod
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
         """Rendered preview of the loaded job as (bytes, mime type), or None."""
+
+    def layout_center(self) -> Optional[Tuple[float, float]]:
+        """Centre of the loaded layout's named objects in field mm, or None if unknown.
+        Used as the rotation centre of the alignment, so the plate turns about itself."""
+        return None
 
     @abc.abstractmethod
     def red_light_once(self) -> None:

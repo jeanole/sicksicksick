@@ -30,6 +30,7 @@ typedef int (WINAPI *LMC1_MARK)(BOOL bFlyMark);
 typedef int (WINAPI *LMC1_STOPMARK)();
 typedef int (WINAPI *LMC1_READPORT)(WORD& data);
 typedef void (WINAPI *LMC1_SETROTATEMOVEPARAM)(double dMoveX, double dMoveY, double dCenterX, double dCenterY, double dRotateAng);
+typedef int (WINAPI *LMC1_GETENTSIZE)(TCHAR* pEntName, double& dMinx, double& dMiny, double& dMaxx, double& dMaxy, double& dZ);
 """
 
 DIRECT_CDECL_ANSI = """
@@ -48,6 +49,7 @@ int lmc1_Mark(BOOL fly);
 int lmc1_StopMark(void);
 int lmc1_ReadPort(unsigned short *data);
 void lmc1_SetRotateMoveParam(double dx, double dy, double cx, double cy, double ang);
+int lmc1_GetEntSize(const char *name, double *a, double *b, double *c, double *d, double *z);
 }
 """
 

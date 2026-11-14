@@ -209,8 +209,12 @@ class ProcessDriver(Driver):
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
         return self._call("preview_image", width, height)
 
-    def set_offset(self, dx: float, dy: float) -> None:
-        self._call("set_offset", float(dx), float(dy))
+    def layout_center(self):
+        c = self._call("layout_center")
+        return tuple(c) if c else None
+
+    def set_offset(self, dx: float, dy: float, angle_deg: float = 0.0, cx: float = 0.0, cy: float = 0.0) -> None:
+        self._call("set_offset", float(dx), float(dy), float(angle_deg), float(cx), float(cy))
 
     def red_light_once(self) -> None:
         self._call("red_light_once")

@@ -182,6 +182,7 @@ table names. Use a read-only database user.
 | Template fields filled from the source: column or `=composed` value | `common/fill.py`, `Portal.fill_values` |
 | Several plates per run: grid layout, one log entry per plate, Stop ends the run | `Portal.create_batches`, `Controller.mark` |
 | Local order database, CSV import/export | `backend/source.py` (`LocalSource`) |
+| Alignment with the red light: shift/rotate live, saved per template, logged per attempt | `Controller.set_align`, `Portal.save_align`, `app.js` (`alignHtml`) |
 
 ## Not done yet
 

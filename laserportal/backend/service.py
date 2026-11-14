@@ -27,6 +27,7 @@ from .source import LocalSource, SourceAdapter, SourceUnavailable
 log = logging.getLogger("laserportal.backend")
 
 LAYOUT_KEYS = ("plate_width_mm", "plate_height_mm", "gap_mm", "max_cols", "max_rows")
+ALIGN_KEYS = ("align_dx_mm", "align_dy_mm", "align_angle_deg", "align_cx_mm", "align_cy_mm")
 JOB_STATUS_FOR_RESULT = {S.RESULT_MARKED: "Marked", S.RESULT_FAILED: "Failed", S.RESULT_STOPPED: "Failed"}
 
 
@@ -113,10 +114,11 @@ class Portal:
         with self.db.connect() as conn:
             prev_fields = {f["object_name"]: f for f in self._fields(conn, prev["id"])} if prev else {}
             cur = conn.execute(
-                "INSERT INTO template (name, ezd_file, file_hash, version, active, created_at, created_by,"
-                " plate_width_mm, plate_height_mm, gap_mm, max_cols, max_rows) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO template (name, ezd_file, file_hash, version, active, created_at, created_by, %s)"
+                " VALUES (?, ?, ?, ?, 0, ?, ?, %s)" % (", ".join(LAYOUT_KEYS + ALIGN_KEYS),
+                                                      ", ".join("?" * len(LAYOUT_KEYS + ALIGN_KEYS))),
                 (name, filename, file_hash(path), version, time.time(), user["username"],
-                 *(prev.get(k) if prev else None for k in LAYOUT_KEYS)),
+                 *(prev.get(k) if prev else None for k in LAYOUT_KEYS + ALIGN_KEYS)),
             )
             tid = cur.lastrowid
             for o in objects:
@@ -155,6 +157,7 @@ class Portal:
             "fields": [{k: f[k] for k in ("object_name", "source_column", "max_length", "required", "example",
                                           "kind", "charset", "variable")} for f in t["fields"]],
             "layout": {k: t.get(k) for k in LAYOUT_KEYS},
+            "align": {k: t.get(k) for k in ALIGN_KEYS},
             "part_types": parts,
         }
         buf = io.BytesIO()
@@ -196,6 +199,11 @@ class Portal:
         layout = {k: v for k, v in (meta.get("layout") or {}).items() if k in LAYOUT_KEYS and v is not None}
         if layout:
             self.update_layout(t["id"], layout)
+        a = meta.get("align") or {}
+        if any(a.get(k) for k in ALIGN_KEYS):
+            self.save_align(t["id"], {"dx": a.get("align_dx_mm"), "dy": a.get("align_dy_mm"),
+                                      "angle": a.get("align_angle_deg"), "cx": a.get("align_cx_mm"),
+                                      "cy": a.get("align_cy_mm")})
         assigned = []
         if assign_part_types:
             for pt in meta.get("part_types", []):
@@ -255,6 +263,34 @@ class Portal:
         except PortalError as e:
             t["layout_error"] = e.message
         return t
+
+    @staticmethod
+    def template_align(t: Dict) -> Dict[str, float]:
+        return {"dx": t.get("align_dx_mm") or 0.0, "dy": t.get("align_dy_mm") or 0.0,
+                "angle": t.get("align_angle_deg") or 0.0, "cx": t.get("align_cx_mm") or 0.0,
+                "cy": t.get("align_cy_mm") or 0.0}
+
+    def save_align(self, template_id: int, align: Dict) -> Dict:
+        """Keep an alignment as the template's default (the jig needs aligning only once)."""
+        cols = {"dx": "align_dx_mm", "dy": "align_dy_mm", "angle": "align_angle_deg",
+                "cx": "align_cx_mm", "cy": "align_cy_mm"}
+        vals = {}
+        for k, col in cols.items():
+            if align.get(k) is not None:
+                try:
+                    vals[col] = float(align[k])
+                except (TypeError, ValueError):
+                    raise PortalError(422, "%s must be a number" % k)
+        with self.db.connect() as conn:
+            self._template(conn, template_id)
+            if vals:
+                conn.execute("UPDATE template SET %s WHERE id = ?" % ", ".join("%s = ?" % c for c in vals),
+                             list(vals.values()) + [template_id])
+            return self._template(conn, template_id)
+
+    def align(self, values: Dict) -> Dict:
+        """Nudge the alignment of the job loaded on the station (red light shows it)."""
+        return self._agent(self.agent.align, values)
 
     def activate_template(self, template_id: int) -> Dict:
         with self.db.connect() as conn:
@@ -440,7 +476,9 @@ class Portal:
         self._unload_if_loaded()
         specs = [s.to_dict() for s in self._specs(job["fields"])]
         slots = [{"key": str(job_id), "values": job["values"], "dx": 0.0, "dy": 0.0}]
-        return self._agent(self.agent.load_job, str(job_id), job["template"]["ezd_file"], specs, slots)
+        with self.db.connect() as conn:
+            align = self.template_align(self._template(conn, job["template"]["id"]))
+        return self._agent(self.agent.load_job, str(job_id), job["template"]["ezd_file"], specs, slots, None, align)
 
     def _unload_if_loaded(self) -> None:
         st = self._agent(self.agent.status)
@@ -491,16 +529,19 @@ class Portal:
         """
         attempt_id = uuid.uuid4().hex
         slots = st["job"].get("slots") or [{"key": st["job"]["job_id"], "values": st["job"]["values"]}]
+        a = st["job"].get("align") or {}
+        note = ("aligned dx=%+.2f mm dy=%+.2f mm angle=%+.2f deg" % (a.get("dx", 0), a.get("dy", 0), a.get("angle", 0))
+                if any(a.get(k) for k in ("dx", "dy", "angle")) else None)
         with self.db.connect() as conn:
             for i, sl in enumerate(slots):
                 job = jobs[sl["key"]]
                 conn.execute(
                     "INSERT INTO mark_log (job_id, attempt_id, entry, timestamp, operator, template_id,"
-                    " template_version, values_marked, remark_reason, manual, app_version)"
-                    " VALUES (?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " template_version, values_marked, remark_reason, manual, app_version, note)"
+                    " VALUES (?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (job["id"], "%s.%d" % (attempt_id, i), time.time(), user["username"], job["template"]["id"],
                      job["template"]["version"], json.dumps(sl["values"], ensure_ascii=False), remark_reason,
-                     job["manual"], __version__),
+                     job["manual"], __version__, note),
                 )
         try:
             self.agent.mark(attempt_id)
@@ -613,8 +654,10 @@ class Portal:
         self._unload_if_loaded()
         specs = [s.to_dict() for s in self._specs(b["fields"])]
         slots = [{"key": str(j["id"]), "values": j["values"], "dx": j["dx"], "dy": j["dy"]} for j in todo]
+        with self.db.connect() as conn:
+            align = self.template_align(self._template(conn, b["template"]["id"]))
         return self._agent(self.agent.load_job, "B%d" % batch_id, b["template"]["ezd_file"], specs, slots,
-                           b["layout"]["plate"])
+                           b["layout"]["plate"], align)
 
     def mark_batch(self, batch_id: int, user: Dict, remark_reason: Optional[str] = None) -> Dict:
         remark_reason = (remark_reason or "").strip() or None
@@ -921,7 +964,9 @@ class Portal:
         rows = conn.execute(
             "SELECT s.attempt_id, s.job_id, s.timestamp AS started_at, s.operator, s.template_id,"
             " s.template_version, s.values_marked, s.remark_reason, s.manual, s.app_version,"
-            " r.timestamp AS finished_at, r.result, r.duration_ms, r.agent_error_code, r.agent_error, r.note,"
+            " r.timestamp AS finished_at, r.result, r.duration_ms, r.agent_error_code, r.agent_error,"
+            " TRIM(COALESCE(s.note, '') || CASE WHEN s.note IS NOT NULL AND r.note IS NOT NULL THEN '; ' ELSE '' END"
+            " || COALESCE(r.note, '')) AS note,"
             " j.order_no, j.position, j.source_ref, t.name AS template_name "
             "FROM mark_log s LEFT JOIN mark_log r ON r.attempt_id = s.attempt_id AND r.entry = 'result' "
             "JOIN job j ON j.id = s.job_id JOIN template t ON t.id = s.template_id "

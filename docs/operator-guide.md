@@ -19,6 +19,17 @@ SIC Laser PC wird für das tägliche Markieren nicht mehr geöffnet.
 
 Oben rechts steht immer der Zustand: *Agent: Loaded / Marking / Idle / Error*, dazu *Tür zu / Tür offen*.
 
+## Ausrichten
+
+Liegt das Teil nicht genau in der Vorrichtung, im Feld **Ausrichten** (unter den Tasten):
+Pfeile verschieben die Markierung, ⟲ ⟳ drehen sie (auch mit den Pfeiltasten und [ ]).
+Das **Rotlicht** startet dabei von selbst und zeigt die neue Lage auf dem Teil.
+**Schritt** wählt 0,1 / 0,5 / 1 / 5 mm bzw. Grad. **0** setzt zurück.
+**Für Vorlage speichern** merkt sich die Ausrichtung: jedes weitere Teil dieser Vorlage
+startet damit (eine Vorrichtung muss nur einmal ausgerichtet werden).
+**Markieren** schaltet das Rotlicht ab und markiert an der gezeigten Stelle.
+Die Ausrichtung steht bei jedem Versuch im Verlauf.
+
 ## Mehrere Schilder in einem Durchgang
 
 1. **Warteschlange:** oben die **Vorlage** wählen, die gewünschten Zeilen ankreuzen
@@ -70,6 +81,15 @@ is a convenience – in an emergency always press the **emergency stop**.
 4. Load the part, **close the door**, **Red light on** – check the position – **Red light off**.
 5. **Mark.** Other buttons are locked while the laser fires.
 6. After "Marked." the **next item** of the order opens by itself.
+
+## Aligning
+
+If the part does not sit exactly in the jig, use the **Align** panel below the buttons: arrows
+move the mark, ⟲ ⟳ rotate it (also the arrow keys and [ ]). The **red light** starts by
+itself and shows the new position on the part. **Step** chooses 0.1 / 0.5 / 1 / 5 mm or degrees;
+**0** resets. **Save for template** keeps the alignment: every further part of this template
+starts with it (a jig needs aligning only once). **Mark** switches the red light off and marks
+where it showed. History lists the alignment of every attempt.
 
 ## Several plates in one run
 

@@ -33,6 +33,9 @@ class MockDriver(Driver):
         self.marks: List[Dict[str, str]] = []
         self.mark_offsets: List[Tuple[float, float]] = []  # offset of each entry in marks
         self.offset: Tuple[float, float] = (0.0, 0.0)
+        self.rotation: Tuple[float, float, float] = (0.0, 0.0, 0.0)  # angle in degrees, centre x, y
+        self.transforms: List = []                                  # every set_offset call, for tests
+        self.mark_rotations: List[Tuple[float, float, float]] = []
         self._objects: List[TextObject] = []
         self._texts: Dict[str, str] = {}
         self._stop = threading.Event()
@@ -75,10 +78,13 @@ class MockDriver(Driver):
             data = json.loads(raw.decode("utf-8"))
             objects = [TextObject(o["name"], bool(o.get("variable", False)), o.get("text", ""))
                        for o in data.get("objects", [])]
+            self._box = data.get("box")  # [minx, miny, maxx, maxy] of the layout, optional
         except (ValueError, UnicodeDecodeError, AttributeError, KeyError, TypeError):
             pass
         self._objects = objects or [TextObject("TEXT1", False, "")]
         self._texts = {o.name: o.text or "" for o in self._objects}
+        if objects is None:
+            self._box = None
 
     def text_objects(self) -> List[TextObject]:
         self._check("text_objects")
@@ -111,10 +117,18 @@ class MockDriver(Driver):
         if not stopped:
             self.marks.append(dict(self._texts))
             self.mark_offsets.append(self.offset)
+            self.mark_rotations.append(self.rotation)
 
-    def set_offset(self, dx: float, dy: float) -> None:
+    def layout_center(self):
+        self._check("layout_center")
+        b = getattr(self, "_box", None)
+        return ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0) if b else None
+
+    def set_offset(self, dx: float, dy: float, angle_deg: float = 0.0, cx: float = 0.0, cy: float = 0.0) -> None:
         self._check("set_offset")
         self.offset = (float(dx), float(dy))
+        self.rotation = (float(angle_deg), float(cx), float(cy))
+        self.transforms.append((self.offset, self.rotation))
 
     def stop_mark(self) -> None:
         # Deliberately no _check(): stop must always be accepted.

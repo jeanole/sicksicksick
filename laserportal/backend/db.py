@@ -143,7 +143,10 @@ BEGIN SELECT RAISE(ABORT, 'mark_log is append-only'); END;
 # Columns added after the first release; created on start-up when missing.
 MIGRATIONS = {
     "template": [("plate_width_mm", "REAL"), ("plate_height_mm", "REAL"), ("gap_mm", "REAL"),
-                 ("max_cols", "INTEGER"), ("max_rows", "INTEGER")],
+                 ("max_cols", "INTEGER"), ("max_rows", "INTEGER"),
+                 # Alignment saved for the template (jig): shift mm, rotation degrees about a centre.
+                 ("align_dx_mm", "REAL"), ("align_dy_mm", "REAL"), ("align_angle_deg", "REAL"),
+                 ("align_cx_mm", "REAL"), ("align_cy_mm", "REAL")],
     "job": [("batch_id", "INTEGER REFERENCES batch(id)"), ("slot", "INTEGER")],
 }
 

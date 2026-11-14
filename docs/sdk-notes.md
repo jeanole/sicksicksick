@@ -25,6 +25,7 @@ both optional functions missing, but without `lmc1_StopMark` the Stop button can
 | `lmc1_Mark` | `int lmc1_Mark(BOOL bFlyMark)` – "will not return back until marking complete" | 4 | mark |
 | `lmc1_StopMark` | `int lmc1_StopMark()` – "stop laser shoot or red light" | 6 | Stop (2018 manual only; not in 2009 or the header copy) |
 | `lmc1_SetRotateMoveParam` | `void lmc1_SetRotateMoveParam(double dMoveX, double dMoveY, double dCenterX, double dCenterY, double dRotateAng)` – "all of the objects in database are rotated around the appointed center, and then move some distance" | 3 | several plates per run (2018 only) |
+| `lmc1_GetEntSize` | `int lmc1_GetEntSize(TCHAR* pEntName, double& dMinx, double& dMiny, double& dMaxx, double& dMaxy, double& dZ)` | 8 | centre of the plate, for rotating the alignment (2018 only) |
 | `lmc1_ReadPort` | `int lmc1_ReadPort(WORD& data)` | 14 | door input |
 
 Facts taken from the manual:
@@ -51,4 +52,10 @@ Facts taken from the manual:
   transform for the next mark (rotation 0). Whether it is absolute or adds up is not stated:
   the smoke test's layout step checks it on the real DLL. Without the function the portal marks
   plates one at a time.
+- **Alignment:** the same `lmc1_SetRotateMoveParam` call carries the operator's nudges: the
+  shift is added to the plate's place, the rotation (radians in the SDK, degrees in the portal)
+  turns about the plate's centre from `lmc1_GetEntSize`. CI checks the radians against the
+  stand-in DLL; whether the real DLL rotates about the given centre is checked on site.
+- **No motorised axes** on this XLbox (answered 14 Nov 2026): the axis functions (p. 39–40) are
+  not used.
 - Error codes 0–19 (both manuals, p. 1–2) match `ERROR_NAMES` in `laserportal/agent/drivers/ezcad.py`.

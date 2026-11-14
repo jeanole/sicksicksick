@@ -56,10 +56,13 @@ C_SIGS = {
     "lmc1_ReadPort": ("int", ["WORD*"]),
     # Moves the whole layout before marking (2018 manual p. 3): several plates in one run.
     "lmc1_SetRotateMoveParam": ("void", ["double", "double", "double", "double", "double"]),
+    # Bounding box of a named object (2018 manual p. 8): the plate's centre for rotating.
+    "lmc1_GetEntSize": ("int", ["TCHAR*", "double*", "double*", "double*", "double*", "double*"]),
 }
 # Not in every SDK version. Older MarkEzdDll.h copies have no lmc1_StopMark: there a running
 # mark is stopped through messages to the owner window passed to lmc1_Initial.
-OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam"}  # all missing from the 2009 SDK
+OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam",
+            "lmc1_GetEntSize"}  # all missing from the 2009 SDK
 
 # ============================================================================ header check
 
@@ -230,6 +233,7 @@ class Dll:
         self.dll = (ctypes.CDLL if convention == "cdecl" else ctypes.WinDLL)(path)
         string = ctypes.c_char_p if ansi else ctypes.c_wchar_p
         types = {"int": ctypes.c_int, "void": None, "double": ctypes.c_double,
+                 "double*": ctypes.POINTER(ctypes.c_double),
                  "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort)}
         for name, (ret, args) in C_SIGS.items():
             try:

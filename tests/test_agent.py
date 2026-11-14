@@ -272,3 +272,60 @@ def test_validation_names_the_plate(ctl):
     with pytest.raises(AgentError) as e:
         ctl.load_job("B1", "plate.ezd", fields=FIELDS, slots=bad)
     assert list(e.value.detail) == ["J2"] and "SERIAL" in e.value.detail["J2"]
+
+
+def test_alignment_moves_and_rotates_red_light_and_mark(ctl):
+    ctl.connect()
+    load(ctl)
+    assert ctl.status()["job"]["align"]["dx"] == 0
+    ctl.preview_start()
+    time.sleep(0.1)
+    ctl.set_align({"dx": 0.5, "dy": -1.25, "angle": 2.0})  # nudged while the red light runs
+    time.sleep(0.2)
+    assert ctl.driver.offset == (0.5, -1.25) and ctl.driver.rotation[0] == 2.0  # the outline moved
+    ctl.preview_stop()
+    assert ctl.driver.offset == (0, 0)  # put back after the red light
+    ctl.mark("a1")
+    att = ctl.get_attempt("a1", wait=5)
+    assert att["result"] == S.RESULT_MARKED and att["align"]["dx"] == 0.5
+    assert ctl.driver.mark_offsets[-1] == (0.5, -1.25) and ctl.driver.mark_rotations[-1][0] == 2.0
+    assert ctl.driver.offset == (0, 0)
+
+
+def test_alignment_adds_to_each_plate_of_a_run(ctl):
+    ctl.connect()
+    ctl.load_job("B1", "plate.ezd", fields=FIELDS, slots=SLOTS, align={"dx": 1, "dy": 2, "angle": 0.5})
+    ctl.mark("b1")
+    ctl.get_attempt("b1", wait=5)
+    assert ctl.driver.mark_offsets == [(1, 2), (46, 2), (1, -23)]
+    assert all(r[0] == 0.5 for r in ctl.driver.mark_rotations)
+
+
+def test_alignment_limits_and_driver_support(ctl):
+    ctl.connect()
+    load(ctl)
+    with pytest.raises(AgentError) as e:
+        ctl.set_align({"dx": 80})
+    assert e.value.status_code == 422
+    ctl.driver.layout_supported = False
+    with pytest.raises(AgentError) as e:
+        ctl.set_align({"dx": 1})
+    assert e.value.status_code == 409
+    ctl.set_align({"dx": 0})  # zero is always fine
+    ctl.unload_job()
+    with pytest.raises(AgentError):
+        ctl.set_align({"dx": 1})  # nothing loaded
+
+
+def test_rotation_centre_is_the_plate_not_the_field(tdir):
+    (tdir / "boxed.ezd").write_text(json.dumps({"objects": [{"name": "SERIAL"}], "box": [20, 10, 60, 30]}))
+    c = Controller(MockDriver(mark_seconds=0.05), str(tdir), input_poll_seconds=0, call_timeout=5)
+    try:
+        c.connect()
+        st = c.load_job("J", "boxed.ezd", {"SERIAL": "A1"}, FIELDS)
+        assert (st["job"]["align"]["cx"], st["job"]["align"]["cy"]) == (40.0, 20.0)
+        c.unload_job()
+        st = c.load_job("J", "boxed.ezd", {"SERIAL": "A1"}, FIELDS, align={"cx": 5, "cy": 5})
+        assert (st["job"]["align"]["cx"], st["job"]["align"]["cy"]) == (5.0, 5.0)  # saved centre wins
+    finally:
+        c.shutdown()

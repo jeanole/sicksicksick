@@ -214,3 +214,37 @@ def test_external_source_is_read_only(env, tmp_path):
     c = login(env["c"])
     r = c.put("/api/source/items", json={"order_no": "A", "position": "1", "part_type": "T", "values": {}})
     assert r.status_code == 409 and "read-only" in r.json()["error"]
+
+
+def test_alignment_saved_for_template_used_at_load_and_logged(env):
+    c = login(env["c"])
+    t = make_template(c)
+    add_order(c, 2)
+    job = c.post("/api/jobs/from-source", json={"ref": "V26-9/10", "template_id": t["id"]}).json()
+    c.post("/api/jobs/%d/load" % job["id"])
+    st = c.post("/api/align", json={"dx": 0.3, "dy": -0.2, "angle": 1.5}).json()
+    assert st["job"]["align"]["dx"] == 0.3
+    assert c.put("/api/templates/%d/align" % t["id"], json=st["job"]["align"]).status_code == 200
+    c.post("/api/jobs/%d/mark" % job["id"], json={})
+    wait_job(c, job["id"], "Marked")
+    assert env["driver"].mark_offsets[-1] == (0.3, -0.2) and env["driver"].mark_rotations[-1][0] == 1.5
+    h = c.get("/api/history").json()[0]
+    assert "aligned dx=+0.30 mm dy=-0.20 mm angle=+1.50 deg" in h["note"]
+    # the next job of this template starts with the saved alignment
+    job2 = c.post("/api/jobs/from-source", json={"ref": "V26-9/20", "template_id": t["id"]}).json()
+    st = c.post("/api/jobs/%d/load" % job2["id"]).json()
+    assert st["job"]["align"] == {"dx": 0.3, "dy": -0.2, "angle": 1.5, "cx": 0.0, "cy": 0.0}
+    # and it travels with an exported template
+    pkg = c.get("/api/templates/%d/export" % t["id"]).content
+    import io, zipfile
+    meta = json.loads(zipfile.ZipFile(io.BytesIO(pkg)).read("template.json"))
+    assert meta["align"]["align_angle_deg"] == 1.5
+
+
+def test_alignment_only_at_the_station(env, tmp_path):
+    from laserportal.backend.app import create_app as mk
+    from laserportal.backend.auth import Auth as A
+
+    office = TestClient(mk(env["portal"], A(env["db"], 12), []))
+    login(office)
+    assert office.post("/api/align", json={"dx": 1}).status_code == 403

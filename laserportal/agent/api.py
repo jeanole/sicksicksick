@@ -37,6 +37,15 @@ class JobModel(BaseModel):
     slots: Optional[List[SlotModel]] = None   # several plates in one run
     fields: List[FieldModel]
     plate: Optional[Dict[str, float]] = None  # {"w": mm, "h": mm}, for the layout preview
+    align: Optional[Dict[str, float]] = None  # {"dx", "dy", "angle", "cx", "cy"}: the template's saved alignment
+
+
+class AlignModel(BaseModel):
+    dx: Optional[float] = None
+    dy: Optional[float] = None
+    angle: Optional[float] = None
+    cx: Optional[float] = None
+    cy: Optional[float] = None
 
 
 class MarkModel(BaseModel):
@@ -90,7 +99,13 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
         dump = (lambda m: m.model_dump() if hasattr(m, "model_dump") else m.dict())
         fields = [dump(f) for f in job.fields]
         slots = [dump(sl) for sl in job.slots] if job.slots else None
-        return c.load_job(job.job_id, job.template, job.values, fields, slots=slots, plate=job.plate)
+        return c.load_job(job.job_id, job.template, job.values, fields, slots=slots, plate=job.plate,
+                          align=job.align)
+
+    @app.post("/job/align", dependencies=auth)
+    def job_align(body: AlignModel):
+        dump = (lambda m: m.model_dump() if hasattr(m, "model_dump") else m.dict())
+        return c.set_align(dump(body))
 
     @app.delete("/job", dependencies=auth)
     def unload_job():
