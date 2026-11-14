@@ -103,3 +103,17 @@ def test_type_normalisation():
     assert n("int nEntityIndex") == "int"
     assert n("unsigned short *data") == "unsigned short*"
     assert n("void") == ""
+
+
+def test_header_check_on_stand_in_dll_source(tmp_path, capsys):
+    """The stand-in DLL (tests/fake_markezd/MarkEzd.c) declares what the project expects."""
+    import re
+
+    src = open(os.path.join(ROOT, "tests", "fake_markezd", "MarkEzd.c"), encoding="utf-8").read()
+    protos = ["%s %s;" % (ret, sig) for ret, sig in re.findall(r"API\((\w+)\) (lmc1_\w+\([^)]*\))", src)]
+    assert len(protos) == len(smoke.C_SIGS)
+    h = tmp_path / "MarkEzd.h"
+    h.write_text("\n".join(protos))
+    assert smoke.check_header(str(h)) == 0
+    out = capsys.readouterr().out
+    assert "cdecl -> default settings are right" in out and "wchar_t* -> default settings are right" in out

@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    name: Linux, Python ${{ matrix.python }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.8", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q
+
+  fake-dll:
+    name: Build stand-in MarkEzd.dll (32-bit)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-i686
+      - name: Build cdecl and stdcall variants
+        run: |
+          mkdir -p fake/cdecl fake/stdcall
+          i686-w64-mingw32-gcc -O2 -Wall -Wextra -Werror -shared -static-libgcc \
+            -o fake/cdecl/MarkEzd.dll tests/fake_markezd/MarkEzd.c
+          i686-w64-mingw32-gcc -O2 -Wall -Wextra -Werror -DFAKE_STDCALL -shared -static-libgcc -Wl,--kill-at \
+            -o fake/stdcall/MarkEzd.dll tests/fake_markezd/MarkEzd.c
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fake-markezd
+          path: fake/
+
+  windows-x86:
+    name: Windows 32-bit, Python ${{ matrix.python }}
+    needs: fake-dll
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.8", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: x86   # MarkEzd.dll is 32-bit, so the agent runs in 32-bit Python
+      - uses: actions/download-artifact@v4
+        with:
+          name: fake-markezd
+          path: fake
+      - run: python -c "import struct, sys; print(sys.version); assert struct.calcsize('P') == 4"
+      - run: pip install -e ".[dev]"
+      - name: Tests, including the EzCad driver against the stand-in DLL
+        env:
+          FAKE_EZCAD_DIR: ${{ github.workspace }}\fake\cdecl
+          FAKE_EZCAD_DIR_STDCALL: ${{ github.workspace }}\fake\stdcall
+        run: python -m pytest -v -p no:cacheprovider

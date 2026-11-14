@@ -1,0 +1,191 @@
+"""The real EzCad driver against a stand-in MarkEzd.dll (tests/fake_markezd/MarkEzd.c).
+
+Runs only on 32-bit Windows Python with the stand-in built (see .github/workflows/ci.yml):
+    FAKE_EZCAD_DIR          folder with the cdecl build
+    FAKE_EZCAD_DIR_STDCALL  folder with the stdcall build
+This checks everything on our side of the DLL boundary: ctypes signatures, Unicode
+strings, 4-byte BOOL, WORD&, the blocking mark with Stop from a second thread, the
+calling-convention setting, and the child process on a real hang and a real crash.
+It cannot check the vendor DLL or the laser.
+"""
+
+import json
+import os
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+CDECL_DIR = os.environ.get("FAKE_EZCAD_DIR")
+STDCALL_DIR = os.environ.get("FAKE_EZCAD_DIR_STDCALL")
+
+pytestmark = pytest.mark.skipif(
+    sys.platform != "win32" or struct.calcsize("P") != 4 or not CDECL_DIR,
+    reason="needs 32-bit Windows Python and the stand-in DLL (FAKE_EZCAD_DIR)",
+)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TEXT = "Prüf-Ø 42 µm"  # non-ASCII on purpose: proves the Unicode path
+
+
+@pytest.fixture(autouse=True)
+def keep_cwd():
+    cwd = os.getcwd()  # EzCadDriver changes into the EzCad folder, as the DLL expects
+    yield
+    os.chdir(cwd)
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    log = tmp_path / "marks.log"
+    monkeypatch.setenv("FAKE_MARK_LOG", str(log))
+    monkeypatch.setenv("FAKE_MARK_MS", "200")
+    monkeypatch.setenv("FAKE_INPUTS", "5")
+    tdir = tmp_path / "templates"
+    tdir.mkdir()
+    (tdir / "plate.ezd").write_text("SERIAL=SN000\nTAG=FE-000\nLOGO\n", encoding="utf-8")
+    (tdir / "hang.ezd").write_text("X=1\n", encoding="utf-8")
+    (tdir / "crash.ezd").write_text("X=1\n", encoding="utf-8")
+    return {"log": log, "tdir": tdir}
+
+
+def marks(env):
+    return env["log"].read_text(encoding="utf-8").splitlines() if env["log"].exists() else []
+
+
+def driver(directory=CDECL_DIR, **kw):
+    from laserportal.agent.drivers.ezcad import EzCadDriver
+
+    return EzCadDriver(directory, owner_window="none", **kw)
+
+
+def test_signatures_unicode_and_mark(env):
+    d = driver()
+    d.initialise()
+    d.load_ezd(str(env["tdir"] / "plate.ezd"))
+    objs = d.text_objects()
+    assert [o.name for o in objs] == ["SERIAL", "TAG"]  # LOGO is not a text object
+    assert objs[0].text == "SN000"
+    d.set_text("SERIAL", TEXT)
+    assert d.read_inputs() == 5
+    d.mark()
+    assert marks(env) == ["fly=0|SERIAL=%s|TAG=FE-000" % TEXT]  # BOOL False arrived as 0
+    d.close()
+
+
+def test_dll_error_codes(env):
+    from laserportal.agent.drivers.base import DriverError
+
+    d = driver()
+    with pytest.raises(DriverError) as e:
+        d.load_ezd(str(env["tdir"] / "plate.ezd"))
+    assert e.value.code == 11  # NOINITIAL
+    d.initialise()
+    with pytest.raises(DriverError) as e:
+        d.load_ezd(str(env["tdir"] / "missing.ezd"))
+    assert e.value.code == 12  # READFILE
+    d.load_ezd(str(env["tdir"] / "plate.ezd"))
+    with pytest.raises(DriverError) as e:
+        d.set_text("LOGO", "x")
+    assert e.value.code == 16  # NOTTEXT
+    d.close()
+
+
+def test_stop_from_second_thread(env, monkeypatch):
+    monkeypatch.setenv("FAKE_MARK_MS", "10000")
+    d = driver()
+    d.initialise()
+    d.load_ezd(str(env["tdir"] / "plate.ezd"))
+    done = {}
+
+    def run():
+        d.mark()
+        done["t"] = time.perf_counter()
+
+    th = threading.Thread(target=run)
+    th.start()
+    time.sleep(0.3)
+    t_stop = time.perf_counter()
+    d.stop_mark()
+    th.join(5)
+    assert not th.is_alive()
+    assert done["t"] - t_stop < 0.5  # spec section 9: Stop reaches the board in under 0.5 s
+    assert marks(env) == []
+    d.close()
+
+
+@pytest.mark.skipif(not STDCALL_DIR, reason="stdcall build not given")
+def test_calling_convention_setting(env):
+    d = driver(STDCALL_DIR, calling_convention="stdcall")
+    d.initialise()
+    d.load_ezd(str(env["tdir"] / "plate.ezd"))
+    assert [o.name for o in d.text_objects()] == ["SERIAL", "TAG"]
+    d.close()
+    # The wrong setting is caught by ctypes instead of corrupting the stack silently.
+    wrong = driver(CDECL_DIR, calling_convention="stdcall")
+    with pytest.raises(ValueError):
+        wrong.initialise()
+
+
+def make_controller(env, door_input_bit=None):
+    from laserportal.agent.controller import Controller
+    from laserportal.agent.driver_host import ProcessDriver
+
+    drv = ProcessDriver("ezcad", {"ezcad_dir": CDECL_DIR, "owner_window": "none"}, call_timeout=3, mark_timeout=20)
+    return Controller(drv, str(env["tdir"]), door_input_bit=door_input_bit, door_open_level=1,
+                      input_poll_seconds=0, call_timeout=15)
+
+
+@pytest.mark.parametrize("bit,is_open", [(0, True), (1, False), (2, True)])
+def test_door_bit_read_through_child(env, bit, is_open):
+    c = make_controller(env, door_input_bit=bit)  # FAKE_INPUTS=5 = 0b101
+    try:
+        c.connect()
+        assert c.driver.pid != os.getpid()
+        assert c.status()["inputs"] == 5
+        assert c.status()["door_open"] is is_open
+    finally:
+        c.shutdown()
+
+
+def test_full_cycle_hang_and_crash_through_child(env):
+    from laserportal.agent.controller import AgentError
+    from laserportal.agent.driver_host import DIED, HUNG
+    from laserportal.common import states as S
+
+    c = make_controller(env)
+    try:
+        c.connect()
+        c.load_job("J1", "plate.ezd", {"SERIAL": TEXT, "TAG": "FE-1"},
+                   [{"name": "SERIAL", "max_length": 20}, {"name": "TAG", "max_length": 20}])
+        c.mark("a1")
+        assert c.get_attempt("a1", wait=10)["result"] == S.RESULT_MARKED
+        assert marks(env) == ["fly=0|SERIAL=%s|TAG=FE-1" % TEXT]
+        c.ack_attempt("a1")
+
+        with pytest.raises(AgentError) as e:  # the stand-in never returns from hang.ezd
+            c.inspect_template("hang.ezd")
+        assert e.value.detail["code"] == HUNG and c.state == S.ERROR
+        c.reset()
+        c.connect()
+
+        with pytest.raises(AgentError) as e:  # access violation inside the DLL
+            c.inspect_template("crash.ezd")
+        assert e.value.detail["code"] == DIED and c.state == S.ERROR
+        c.reset()
+        c.connect()
+        assert c.state == S.IDLE and c.driver.starts == 3
+    finally:
+        c.shutdown()
+
+
+def test_smoke_test_unattended(tmp_path):
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "smoke_test.py"), "--ezcad-dir", CDECL_DIR,
+                          "--owner-window", "none", "--unattended"],
+                         capture_output=True, text=True, timeout=60, cwd=str(tmp_path))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "unattended initialisation worked" in out.stdout
+    assert "inputs after init: 0000000000000101" in out.stdout
