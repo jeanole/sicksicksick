@@ -45,6 +45,8 @@ class AgentConfig:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             for k, v in data.items():
+                if k.startswith("_"):  # comments
+                    continue
                 if not hasattr(cfg, k):
                     raise ValueError("unknown agent setting %r" % k)
                 setattr(cfg, k, v)

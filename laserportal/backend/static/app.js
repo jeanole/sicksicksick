@@ -373,6 +373,8 @@ async function viewStation() {
   main.innerHTML = `<div class="grid2"><div class="card"><h2>${t("agent")}</h2>
       ${a ? `<table><tr><th>State</th><td class="st-${esc(a.state)}">${esc(a.state)}</td></tr><tr><th>Driver</th><td>${esc(a.driver)}</td></tr>
         <tr><th>${t("version")}</th><td>${esc(a.version)}</td></tr><tr><th>Inputs</th><td><code>${a.inputs == null ? "—" : a.inputs.toString(2).padStart(16, "0")}</code></td></tr>
+        <tr><th>Driver process</th><td>${a.driver_process ? `pid ${esc(a.driver_process.pid || "—")}, ${a.driver_process.starts} started` : "in-process"}</td></tr>
+        <tr><th>Stop</th><td>${a.stop_supported === false ? `<span class="err">${t("noStop")}</span>` : "lmc1_StopMark"}</td></tr>
         <tr><th>Last error</th><td>${a.last_error ? esc(a.last_error.call + " " + a.last_error.code + ": " + a.last_error.message) : "—"}</td></tr></table>`
         : `<p class="err">${esc(s.agent_error)}</p>`}
       <div class="row" style="margin-top:12px"><button id="sc">${t("connect")}</button><button id="sd">${t("disconnect")}</button><button id="sr">${t("reset")}</button></div></div>

@@ -1,0 +1,19 @@
+{
+  "db_path": "D:/laserportal/data/portal.sqlite",
+  "template_dir": "D:/laserportal/data/templates",
+  "agent_url": "http://127.0.0.1:8701",
+  "agent_api_key": "CHANGE-ME-long-random-string",
+  "station_hosts": ["127.0.0.1", "::1"],
+  "port": 8700,
+  "backup_dir": "\\\\fileserver\\backup\\laserportal",
+
+  "source": "sql:DRIVER={ODBC Driver 18 for SQL Server};SERVER=erp-sql01;DATABASE=ERP;Trusted_Connection=yes;TrustServerCertificate=yes;ApplicationIntent=ReadOnly",
+  "source_driver": "pyodbc",
+  "source_connect_kwargs": {"readonly": true, "timeout": 5},
+  "source_queries": {
+    "search": "SELECT TOP (:limit) p.AuftragNr AS order_no, p.PosNr AS position, CONCAT(p.AuftragNr, '/', p.PosNr) AS ref, p.Teiletyp AS part_type, p.SerienNr AS serial, p.TagNr AS tag, p.DN AS dn FROM dbo.Positionen p WHERE p.Markiert = 0 AND (p.AuftragNr LIKE :text OR p.TagNr LIKE :text OR p.Teiletyp LIKE :text) ORDER BY p.AuftragNr, p.PosNr",
+    "get": "SELECT p.AuftragNr AS order_no, p.PosNr AS position, CONCAT(p.AuftragNr, '/', p.PosNr) AS ref, p.Teiletyp AS part_type, p.SerienNr AS serial, p.TagNr AS tag, p.DN AS dn FROM dbo.Positionen p WHERE CONCAT(p.AuftragNr, '/', p.PosNr) = :ref",
+    "order": "SELECT p.AuftragNr AS order_no, p.PosNr AS position, CONCAT(p.AuftragNr, '/', p.PosNr) AS ref, p.Teiletyp AS part_type, p.SerienNr AS serial, p.TagNr AS tag, p.DN AS dn FROM dbo.Positionen p WHERE p.AuftragNr = :order_no ORDER BY p.PosNr"
+  },
+  "_comment": "Table and column names above are placeholders: replace them once the source database is known (spec, open question 1). Install the driver with: py -3-64 -m pip install pyodbc"
+}

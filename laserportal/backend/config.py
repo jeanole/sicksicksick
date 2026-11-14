@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field, fields
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 
 @dataclass
@@ -17,9 +17,13 @@ class PortalConfig:
     # Spec section 8: only the browser on the laser PC itself may fire the laser.
     # It must open the portal as http(s)://127.0.0.1:<port>, not via the LAN address.
     station_hosts: List[str] = field(default_factory=lambda: ["127.0.0.1", "::1"])
-    # Source database (open question 1 in section 2). "none" or "sqlite:<path>".
+    # Source database (open question 1 in section 2):
+    #   "none" | "sqlite:<path>" (stand-in) | "sql:<connection string>" with source_driver + source_queries
     source: str = "none"
     source_table: str = "marking_queue"
+    source_driver: str = ""                   # DB-API module, e.g. "pyodbc"
+    source_queries: Dict[str, str] = field(default_factory=dict)   # search, get, order
+    source_connect_kwargs: Dict = field(default_factory=dict)      # e.g. {"readonly": true, "timeout": 5}
     host: str = "0.0.0.0"                     # company LAN; office PCs read queue and history
     port: int = 8700
     ssl_certfile: Optional[str] = None        # internal certificate, if office logins are used
@@ -33,6 +37,8 @@ class PortalConfig:
         if path:
             with open(path, "r", encoding="utf-8") as f:
                 for k, v in json.load(f).items():
+                    if k.startswith("_"):  # comments
+                        continue
                     if not hasattr(cfg, k):
                         raise ValueError("unknown portal setting %r" % k)
                     setattr(cfg, k, v)
@@ -41,7 +47,9 @@ class PortalConfig:
             if env is None:
                 continue
             current = getattr(cfg, f_.name)
-            if isinstance(current, list):
+            if isinstance(current, dict):
+                setattr(cfg, f_.name, json.loads(env))
+            elif isinstance(current, list):
                 setattr(cfg, f_.name, [x.strip() for x in env.split(",") if x.strip()])
             elif isinstance(current, int) and not isinstance(current, bool):
                 setattr(cfg, f_.name, int(env))

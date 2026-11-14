@@ -24,8 +24,8 @@ changes nothing above it.
 | 1 Hardware check and smoke test | `tools/smoke_test.py` ready; must be run on the laser PC |
 | 2 Agent | Done against a mock driver; EzCad driver written but **untested on hardware** |
 | 3 Portal with manual entry | Done (Job, History, Station screens, users and roles) |
-| 4 Database link and templates | Templates done; source database is a stand-in (`sqlite:`) until open question 1 is answered |
-| 5 Pilot | Not started |
+| 4 Database link and templates | Templates done; generic SQL source adapter done (any DB-API driver, queries in the config) – needs the real database (open question 1) |
+| 5 Pilot | Operator guide (`docs/operator-guide.md`, DE/EN) and Windows start/backup tasks ready; pilot not started |
 
 **The EzCad SDK signatures match the 2018 EzCad2 SDK manual** (see `docs/sdk-notes.md`): Unicode strings,
 `lmc1_StopMark` documented (the 2009 manual lacks it). They were also checked against one public copy of `MarkEzdDll.h`
@@ -96,7 +96,15 @@ py -3-64 -m pip install ".[backend]" # portal, 64-bit
    admin with `python -m laserportal.backend --config portal.json create-user admin --role admin`.
 4. The touch screen browser must open **http://127.0.0.1:8700**. Only connections from
    `station_hosts` can load, preview and mark; office PCs can prepare jobs and read history.
-5. Nightly backup: schedule `python -m laserportal.backend --config portal.json backup`.
+5. `scripts/install_portal_tasks.ps1` registers the portal at system start and the nightly backup.
+
+### Source database
+
+Set `source` to `sql:<connection string>`, `source_driver` to the Python DB-API module and
+`source_queries` to three queries (`search`, `get`, `order`) with `:name` placeholders; each
+returns `ref, order_no, position, part_type` plus any value columns the templates map to.
+`scripts/portal.sqlserver.example.json` shows SQL Server through pyodbc, with placeholder
+table names. Use a read-only database user.
 
 ## How the spec rules are implemented
 
@@ -119,7 +127,7 @@ py -3-64 -m pip install ".[backend]" # portal, 64-bit
 
 ## Not done yet
 
-- Real source database adapter (open question 1).
+- The real source database: connection and queries (open question 1).
 - Reading whether an EzCad text object is a serial/date object; the admin confirms it per field.
 - Stop for SDK versions without `lmc1_StopMark` (owner-window messages; which message is unknown).
 - A layout preview from the DLL; the preview shows the values only.
