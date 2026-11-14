@@ -357,6 +357,97 @@ def cmd_smoke(path: str, args: List[str]) -> None:
     mod.main()
 
 
+# ------------------------------------------------------------------------------------ menu (double-click)
+
+MENU_TEXT = {
+    "de": {"title": "LaserPortal %s – Laser-Markierportal SIC XLbox", "setup": "Ersteinrichtung (Einstellungen, Admin)",
+           "start": "Portal starten", "check": "Prüfen: DLL, Einstellungen, was noch unklar ist",
+           "edit": "Einstellungen in Notepad öffnen", "smoke": "Meilenstein 1: Smoke-Test (geführt)",
+           "header": "Meilenstein 1: SDK-Header prüfen", "install": "Beim Anmelden automatisch starten + nächtliche Sicherung",
+           "uninstall": "Autostart und Sicherung entfernen", "demo": "Ausprobieren ohne Laser (Demo)",
+           "quit": "Beenden", "choice": "Auswahl", "enter": "Weiter mit Enter …",
+           "need_setup": "Noch nicht eingerichtet: zuerst 1 wählen.", "header_path": "Pfad zu MarkEzdDll.h oder MarkEzd.h",
+           "ezd": "Pfad zu einer .ezd-Datei für ein PROBETEIL (leer = nur Initialisieren)",
+           "obj": "Name eines Textobjekts darin (leer = Text nicht ändern)", "text": "Text zum Markieren [SMOKE-01]",
+           "lang": "Sprache / Language: d = Deutsch, e = English [d]"},
+    "en": {"title": "LaserPortal %s – laser marking portal SIC XLbox", "setup": "First-time setup (settings, admin)",
+           "start": "Start the portal", "check": "Check: DLL, settings, what is still unclear",
+           "edit": "Open the settings in Notepad", "smoke": "Milestone 1: smoke test (guided)",
+           "header": "Milestone 1: check the SDK header", "install": "Start at logon + nightly backup",
+           "uninstall": "Remove autostart and backup", "demo": "Try it without the laser (demo)",
+           "quit": "Quit", "choice": "Choice", "enter": "Press Enter to go on …",
+           "need_setup": "Not set up yet: choose 1 first.", "header_path": "Path to MarkEzdDll.h or MarkEzd.h",
+           "ezd": "Path to an .ezd file for a SCRAP PART (empty = only initialise)",
+           "obj": "Name of a text object in it (empty = do not change text)", "text": "Text to mark [SMOKE-01]",
+           "lang": "Language: d = Deutsch, e = English [d]"},
+}
+
+
+def _ask(prompt: str) -> str:
+    try:
+        return input(prompt + ": ").strip().strip('"')
+    except EOFError:
+        return ""
+
+
+def menu(path: str) -> None:
+    """What a double-click on laserportal.exe shows: no command line needed."""
+    lang = "en" if _ask(MENU_TEXT["de"]["lang"]).lower().startswith("e") else "de"
+    t = MENU_TEXT[lang]
+    items = [("1", "setup"), ("2", "start"), ("3", "check"), ("4", "edit"), ("5", "header"), ("6", "smoke"),
+             ("7", "install"), ("8", "uninstall"), ("9", "demo"), ("0", "quit")]
+    while True:
+        print("\n" + t["title"] % __version__ + "\n" + "=" * 60)
+        for key, name in items:
+            print("  %s  %s" % (key, t[name]))
+        choice = _ask("\n" + t["choice"])
+        if choice == "0":
+            return
+        if choice not in dict(items):
+            continue
+        needs_setup = choice in ("2", "3", "4", "6", "7")
+        if needs_setup and not os.path.isfile(path):
+            print(t["need_setup"])
+            continue
+        try:
+            if choice == "1":
+                cmd_init(path)
+            elif choice == "2":
+                print("http://127.0.0.1:%s  (Ctrl+C / Fenster schließen = stop)" % load(path).v["station"]["port"])
+                cmd_run(path)
+            elif choice == "3":
+                cmd_check(path)
+            elif choice == "4":
+                subprocess.Popen(["notepad.exe", path] if sys.platform == "win32" else ["xdg-open", path])
+            elif choice == "5":
+                f = _ask(t["header_path"])
+                if f:
+                    _smoke_module().check_header(f)
+            elif choice == "6":
+                args = []
+                ezd = _ask(t["ezd"])
+                if ezd:
+                    args += ["--ezd", ezd]
+                    obj = _ask(t["obj"])
+                    if obj:
+                        args += ["--text-object", obj, "--text", _ask(t["text"]) or "SMOKE-01"]
+                cmd_smoke(path, args)
+            elif choice == "7":
+                cmd_install(path)
+            elif choice == "8":
+                cmd_uninstall()
+            elif choice == "9":
+                from .demo import main as demo_main
+
+                demo_main(os.path.join(program_dir(), "demo-data"), open_browser=True)
+        except SystemExit as e:  # a command that stops with a message must not close the window
+            if e.code not in (None, 0):
+                print(e.code if isinstance(e.code, str) else "")
+        except KeyboardInterrupt:
+            pass
+        _ask(t["enter"])
+
+
 def main(argv: Optional[List[str]] = None) -> None:
     import multiprocessing
 
@@ -392,9 +483,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     args, extra = p.parse_known_args(raw)
     path = os.path.abspath(getattr(args, "config", None) or default_config_path())
     if args.cmd is None:
-        p.print_help()
-        if FROZEN and sys.platform == "win32":
-            input("\nPress Enter to close.")
+        menu(path)  # double-click: a numbered menu instead of commands
         return
     if args.cmd == "init":
         cmd_init(path, args.admin_user, args.admin_password)

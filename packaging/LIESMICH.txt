@@ -2,19 +2,21 @@ LaserPortal - Laser-Markierportal für die SIC XLbox
 ====================================================
 
 Ordner irgendwohin kopieren, z. B. C:\LaserPortal. Kein Python nötig.
-Alle Befehle in der Eingabeaufforderung in diesem Ordner:
 
-  1. laserportal.exe init        Einstellungen (laserportal.json) und ersten Admin anlegen
-  2. laserportal.json mit Notepad öffnen: Werte mit "UNCLEAR" vor Ort klären
-     (docs\milestone1-record.md), v. a. laser.ezcad_dir, door_input_bit, field_*_mm
-  3. laserportal.exe check       zeigt, was gefunden wurde und was noch fehlt
-  4. Meilenstein 1 (SIC Laser PC geschlossen, Tür zu, Probeteil):
-       laserportal.exe check-header "C:\...\MarkEzdDll.h"
-       laserportal.exe smoke-test --ezd D:\jobs\probe.ezd --text-object SERIAL --text TEST-01
-  5. laserportal.exe run         Portal und Agent starten; Browser öffnet http://127.0.0.1:8700
-  6. laserportal.exe install     beim Anmelden automatisch starten, nächtliche Sicherung
+laserportal.exe DOPPELKLICKEN - es öffnet sich ein Menü:
 
-Ausprobieren ohne Laser:  laserportal.exe demo   (Benutzer op / operator-demo)
+  1  Ersteinrichtung        Einstellungen (laserportal.json) und ersten Admin anlegen
+  4  Einstellungen öffnen   Werte mit "UNCLEAR" vor Ort klären (docs\milestone1-record.md),
+                            v. a. laser.ezcad_dir, door_input_bit, field_*_mm
+  3  Prüfen                 zeigt, was gefunden wurde und was noch fehlt
+  5  SDK-Header prüfen      Meilenstein 1, Schritt A
+  6  Smoke-Test             Meilenstein 1, Schritt B (SIC Laser PC zu, Tür zu, Probeteil)
+  2  Portal starten         Browser öffnet http://127.0.0.1:8700
+  7  Autostart              danach startet das Portal bei jeder Anmeldung von selbst
+  9  Demo                   ausprobieren ohne Laser (Benutzer op / operator-demo)
+
+Im Alltag ist nichts davon nötig: nach 7 läuft alles im Browser.
+(Wer lieber tippt: "laserportal.exe --help" zeigt dieselben Befehle.)
 
 Windows 7: braucht SP1 und das Update KB2999226 (Universal C Runtime). Fehlt eine
 api-ms-win-*.dll, dieses Update installieren.
@@ -22,9 +24,9 @@ api-ms-win-*.dll, dieses Update installieren.
 Anleitung für Bediener: docs\operator-guide.md
 
 
-LaserPortal - laser marking portal for the SIC XLbox (English)
---------------------------------------------------------------
-Copy the folder anywhere. No Python needed. In a command prompt in this folder:
-init -> edit laserportal.json (values marked UNCLEAR) -> check -> milestone 1 (check-header,
-smoke-test) -> run -> install. Try it without the laser: laserportal.exe demo.
+LaserPortal (English)
+---------------------
+Copy the folder anywhere; no Python needed. Double-click laserportal.exe for a menu:
+1 setup, 4 edit settings (values marked UNCLEAR), 3 check, 5/6 milestone 1, 2 start,
+7 start at logon, 9 demo. Day to day nothing else is needed: after 7 it runs in the browser.
 Windows 7 needs SP1 and update KB2999226.

@@ -53,6 +53,9 @@ KB2999226) up to Windows 11, without installing Python. CI tests that exe agains
 DLL before uploading it. Windows 7 is not officially supported by the packaging tool, so the
 first start on the machine is the real test.
 
+Double-clicking `laserportal.exe` opens a numbered menu (German or English) with the same
+steps; the smoke test asks for its inputs. No command line needed.
+
 | Command | Does |
 | --- | --- |
 | `laserportal.exe init` | writes `laserportal.json`, generates the API key, creates the first admin |
