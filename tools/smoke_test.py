@@ -286,7 +286,7 @@ def smoke(args) -> None:
 
     try:
         code = d.call("lmc1_Initial", d.s(args.ezcad_dir), False, hwnd)
-    except ValueError as e:  # ctypes detects a stdcall/cdecl mismatch on 32-bit
+    except ValueError as e:  # older ctypes builds may report a stdcall/cdecl mismatch this way
         other = "stdcall" if args.convention == "cdecl" else "cdecl"
         log("STOP: %s -> wrong calling convention or argument list; rerun step A, try --convention %s" % (e, other))
         sys.exit(1)

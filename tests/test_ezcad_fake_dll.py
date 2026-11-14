@@ -29,6 +29,7 @@ pytestmark = pytest.mark.skipif(
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = "Prüf-Ø 42 µm"  # non-ASCII on purpose: proves the Unicode path
+FIELD_TEXT = "Prüf-Ø 42"  # within the agent's default font character set (no µ)
 
 
 @pytest.fixture(autouse=True)
@@ -124,10 +125,32 @@ def test_calling_convention_setting(env):
     d.load_ezd(str(env["tdir"] / "plate.ezd"))
     assert [o.name for o in d.text_objects()] == ["SERIAL", "TAG"]
     d.close()
-    # The wrong setting is caught by ctypes instead of corrupting the stack silently.
-    wrong = driver(CDECL_DIR, calling_convention="stdcall")
-    with pytest.raises(ValueError):
-        wrong.initialise()
+
+
+def _cycle(d, env, text):
+    d.initialise()
+    d.load_ezd(str(env["tdir"] / "plate.ezd"))
+    names = [o.name for o in d.text_objects()]
+    d.set_text("SERIAL", text)
+    inputs = d.read_inputs()
+    d.mark()
+    d.close()
+    return names, inputs
+
+
+@pytest.mark.skipif(not STDCALL_DIR, reason="stdcall build not given")
+@pytest.mark.parametrize("dll_dir,setting", [("cdecl", "stdcall"), ("stdcall", "cdecl")])
+def test_wrong_calling_convention_still_calls_correctly(env, dll_dir, setting):
+    """Finding from CI: ctypes does NOT raise on a convention mismatch.
+
+    32-bit CPython calls through libffi, which restores the stack pointer after every
+    call, so a wrong setting is expected not to corrupt the stack. This checks that every
+    call still returns the right result in both directions.
+    """
+    d = driver({"cdecl": CDECL_DIR, "stdcall": STDCALL_DIR}[dll_dir], calling_convention=setting)
+    names, inputs = _cycle(d, env, "W-" + setting)
+    assert names == ["SERIAL", "TAG"] and inputs == 5
+    assert marks(env) == ["fly=0|SERIAL=W-%s|TAG=FE-000" % setting]
 
 
 def make_controller(env, door_input_bit=None):
@@ -159,11 +182,11 @@ def test_full_cycle_hang_and_crash_through_child(env):
     c = make_controller(env)
     try:
         c.connect()
-        c.load_job("J1", "plate.ezd", {"SERIAL": TEXT, "TAG": "FE-1"},
+        c.load_job("J1", "plate.ezd", {"SERIAL": FIELD_TEXT, "TAG": "FE-1"},
                    [{"name": "SERIAL", "max_length": 20}, {"name": "TAG", "max_length": 20}])
         c.mark("a1")
         assert c.get_attempt("a1", wait=10)["result"] == S.RESULT_MARKED
-        assert marks(env) == ["fly=0|SERIAL=%s|TAG=FE-1" % TEXT]
+        assert marks(env) == ["fly=0|SERIAL=%s|TAG=FE-1" % FIELD_TEXT]
         c.ack_attempt("a1")
 
         with pytest.raises(AgentError) as e:  # the stand-in never returns from hang.ezd
@@ -183,9 +206,10 @@ def test_full_cycle_hang_and_crash_through_child(env):
 
 
 def test_smoke_test_unattended(tmp_path):
+    child_env = dict(os.environ, FAKE_INPUTS="5")
     out = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "smoke_test.py"), "--ezcad-dir", CDECL_DIR,
                           "--owner-window", "none", "--unattended"],
-                         capture_output=True, text=True, timeout=60, cwd=str(tmp_path))
+                         capture_output=True, text=True, timeout=60, cwd=str(tmp_path), env=child_env)
     assert out.returncode == 0, out.stdout + out.stderr
     assert "unattended initialisation worked" in out.stdout
     assert "inputs after init: 0000000000000101" in out.stdout
