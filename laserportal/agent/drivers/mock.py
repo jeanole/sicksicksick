@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import json
 import threading
-from html import escape
 from typing import Dict, List, Optional, Tuple
 
+from ...common.preview import values_svg
 from .base import Driver, DriverError, TextObject
 
 
@@ -75,21 +75,7 @@ class MockDriver(Driver):
 
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
         self._check("preview_image")
-        lines = []
-        y = 40
-        for name, text in self._texts.items():
-            lines.append(
-                '<text x="20" y="%d" font-family="monospace" font-size="20">%s</text>'
-                '<text x="20" y="%d" font-family="sans-serif" font-size="11" fill="#888">%s</text>'
-                % (y, escape(text), y + 16, escape(name))
-            )
-            y += 50
-        svg = (
-            '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">'
-            '<rect width="100%%" height="100%%" fill="#fff" stroke="#ccc"/>%s</svg>'
-            % (width, height, width, height, "".join(lines))
-        )
-        return svg.encode("utf-8"), "image/svg+xml"
+        return values_svg(self._texts, width, height), "image/svg+xml"
 
     def red_light_once(self) -> None:
         self._check("red_light_once")

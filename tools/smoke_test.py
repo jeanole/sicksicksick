@@ -15,7 +15,7 @@ STEP B -- on the laser PC, SIC Laser PC CLOSED, door SHUT, scrap part ready:
     py -3-32 smoke_test.py --ezcad-dir "C:\\Program Files (x86)\\SIC Laser PC" ^
         --ezd "D:\\jobs\\scrap_test.ezd" --text-object SERIAL --text "SMOKE-01"
 
-  Add --cdecl and/or --ansi if step A said so. Each step asks before it does anything to
+  Add --convention stdcall and/or --ansi if step A said so. Each step asks before it does anything to
   the machine; answer "n" to skip. Everything is logged to smoke_test_<date>.log.
 
 STEP C -- run once as a scheduled task with no one signed in (spec section 4):
@@ -50,12 +50,14 @@ C_SIGS = {
     "lmc1_GetTextByName": ("int", ["TCHAR*", "TCHAR*"]),
     "lmc1_GetEntityCount": ("int", []),
     "lmc1_GetEntityName": ("int", ["int", "TCHAR*"]),
-    "lmc1_GetPrevBitmap": ("HBITMAP", ["HWND", "int", "int"]),
     "lmc1_RedLightMark": ("int", []),
     "lmc1_Mark": ("int", ["BOOL"]),
     "lmc1_StopMark": ("int", []),
     "lmc1_ReadPort": ("int", ["WORD*"]),
 }
+# Not in every SDK version. Older MarkEzdDll.h copies have no lmc1_StopMark: there a running
+# mark is stopped through messages to the owner window passed to lmc1_Initial.
+OPTIONAL = {"lmc1_StopMark"}
 
 # ============================================================================ header check
 
@@ -136,8 +138,12 @@ def check_header(path: str) -> int:
     for fname, (ret, args) in C_SIGS.items():
         d = decls.get(re.sub(r"[^a-z0-9]", "", fname.lower()))
         if d is None:
-            print("MISSING   %s  -- not in the header; the project calls it" % fname)
-            problems += 1
+            if fname in OPTIONAL:
+                print("WARNING   %s  -- not in this header: this SDK version cannot stop a mark from a second "
+                      "thread. Ask SIC Marking for a current SDK (EzCad 2.14.x); spec section 5 needs Stop." % fname)
+            else:
+                print("MISSING   %s  -- not in the header; the project calls it" % fname)
+                problems += 1
             continue
         convs.add(d["conv"] or "(none = cdecl)")
         for t in [d["ret"]] + d["args"]:
@@ -161,9 +167,10 @@ def check_header(path: str) -> int:
     print()
     stdcall = {"WINAPI", "__stdcall", "_stdcall", "CALLBACK", "APIENTRY", "PASCAL"}
     if convs and all(c in stdcall for c in convs):
-        print("Calling convention: stdcall -> default settings are right.")
+        print("Calling convention: stdcall -> run the smoke test with --convention stdcall, "
+              "set calling_convention \"stdcall\" in agent.json.")
     elif convs and all(c.startswith("(none") or "cdecl" in c.lower() for c in convs):
-        print("Calling convention: cdecl -> run the smoke test with --cdecl, set calling_convention \"cdecl\" in agent.json.")
+        print("Calling convention: cdecl -> default settings are right.")
     else:
         print("Calling convention: unclear or mixed %s -> check the header by hand." % sorted(convs))
         problems += 1
@@ -199,7 +206,7 @@ def ask(question: str) -> bool:
 class Dll:
     """MarkEzd.dll with the signatures from C_SIGS, Unicode or ANSI, stdcall or cdecl."""
 
-    def __init__(self, ezcad_dir: str, cdecl: bool, ansi: bool):
+    def __init__(self, ezcad_dir: str, convention: str, ansi: bool):
         from ctypes import wintypes
 
         self.ansi = ansi
@@ -210,10 +217,9 @@ class Dll:
         if hasattr(os, "add_dll_directory"):
             os.add_dll_directory(ezcad_dir)
         os.chdir(ezcad_dir)
-        self.dll = (ctypes.CDLL if cdecl else ctypes.WinDLL)(path)
+        self.dll = (ctypes.CDLL if convention == "cdecl" else ctypes.WinDLL)(path)
         string = ctypes.c_char_p if ansi else ctypes.c_wchar_p
-        types = {"int": ctypes.c_int, "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "HBITMAP": ctypes.c_void_p,
-                 "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort)}
+        types = {"int": ctypes.c_int, "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort)}
         for name, (ret, args) in C_SIGS.items():
             try:
                 fn = getattr(self.dll, name)
@@ -258,8 +264,8 @@ def smoke(args) -> None:
     here = os.path.dirname(os.path.abspath(__file__))
     LOG = open(os.path.join(here, "smoke_test_%s.log" % time.strftime("%Y%m%d-%H%M%S")), "w", encoding="utf-8")
     log("Python %s, %d-bit, %s" % (platform.python_version(), struct.calcsize("P") * 8, platform.platform()))
-    log("user %s, session %s, cdecl=%s, ansi=%s" % (os.environ.get("USERNAME"), os.environ.get("SESSIONNAME", "?"),
-                                                    args.cdecl, args.ansi))
+    log("user %s, session %s, convention=%s, ansi=%s" % (os.environ.get("USERNAME"),
+                                                         os.environ.get("SESSIONNAME", "?"), args.convention, args.ansi))
     if struct.calcsize("P") != 4:
         log("STOP: this is 64-bit Python. MarkEzd.dll is 32-bit: run with 32-bit Python (py -3-32).")
         sys.exit(2)
@@ -268,13 +274,17 @@ def smoke(args) -> None:
         log("STOP: %s is running. Close it first: the board has one owner at a time." % owner)
         sys.exit(2)
 
-    d = Dll(args.ezcad_dir, args.cdecl, args.ansi)
+    d = Dll(args.ezcad_dir, args.convention, args.ansi)
+    has_stop = hasattr(d.dll, "lmc1_StopMark")
+    if not has_stop:
+        log("NOTE: this DLL exports no lmc1_StopMark (older SDK); the stop test is skipped")
     hwnd = ctypes.windll.user32.GetDesktopWindow() if args.owner_window == "desktop" else None
 
     try:
         code = d.call("lmc1_Initial", d.s(args.ezcad_dir), False, hwnd)
     except ValueError as e:  # ctypes detects a stdcall/cdecl mismatch on 32-bit
-        log("STOP: %s -> wrong calling convention or argument list; rerun step A, try --cdecl" % e)
+        other = "stdcall" if args.convention == "cdecl" else "cdecl"
+        log("STOP: %s -> wrong calling convention or argument list; rerun step A, try --convention %s" % (e, other))
         sys.exit(1)
     if code != 0:
         log("RESULT: initialisation failed with code %d. Try --owner-window none; check board and dongle." % code)
@@ -318,7 +328,7 @@ def smoke(args) -> None:
             log("mark returned %d; check the part shows %r" % (code, args.text))
 
         # Stop from a second thread: does it work, and how fast?
-        if ask("Start a mark and stop it from a second thread after 1 s (scrap part, door shut)?"):
+        if has_stop and ask("Start a mark and stop it from a second thread after 1 s (scrap part, door shut)?"):
             result = {}
 
             def worker():
@@ -362,7 +372,8 @@ def main() -> None:
     ap.add_argument("--text-object", help="name of a text object in that file")
     ap.add_argument("--text", default="SMOKE-01", help="text to put into it")
     ap.add_argument("--owner-window", choices=("desktop", "none"), default="desktop")
-    ap.add_argument("--cdecl", action="store_true", help="the DLL uses cdecl, not stdcall (step A says)")
+    ap.add_argument("--convention", choices=("cdecl", "stdcall"), default="cdecl",
+                    help="calling convention of the DLL (step A says; the public header copy has cdecl)")
     ap.add_argument("--ansi", action="store_true", help="the DLL takes char* strings, not wchar_t* (step A says)")
     ap.add_argument("--unattended", action="store_true", help="initialise, read inputs, close; no marking")
     args = ap.parse_args()

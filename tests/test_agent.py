@@ -178,3 +178,24 @@ def test_api_requires_key_and_lists_templates(ctl):
     assert client.post("/attempts/a9/ack", headers=h).json()["acked"] is True
     r = client.post("/preview/start", headers=h)
     assert r.status_code == 409 and "not allowed" in r.json()["error"]
+
+
+def test_driver_without_stop_reports_it(ctl):
+    from laserportal.agent.drivers.base import DriverError
+
+    def no_stop():
+        raise DriverError("lmc1_StopMark", -2, "this MarkEzd.dll has no lmc1_StopMark")
+
+    ctl.driver.mark_seconds = 0.5
+    ctl.connect()
+    load(ctl)
+    ctl.driver.stop_supported = False
+    real_stop = ctl.driver.stop_mark
+    ctl.driver.stop_mark = no_stop
+    assert ctl.status()["stop_supported"] is False
+    ctl.mark("a1")
+    with pytest.raises(AgentError) as e:
+        ctl.stop()
+    assert e.value.status_code == 501 and "emergency stop" in e.value.message
+    ctl.driver.stop_mark = real_stop
+    assert ctl.get_attempt("a1", wait=3)["result"] == S.RESULT_MARKED

@@ -59,19 +59,20 @@ C_SIGS = {
     "lmc1_GetTextByName": ("int", ["TCHAR*", "TCHAR*"]),
     "lmc1_GetEntityCount": ("int", []),
     "lmc1_GetEntityName": ("int", ["int", "TCHAR*"]),
-    "lmc1_GetPrevBitmap": ("HBITMAP", ["HWND", "int", "int"]),
     "lmc1_RedLightMark": ("int", []),
     "lmc1_Mark": ("int", ["BOOL"]),
     "lmc1_StopMark": ("int", []),
     "lmc1_ReadPort": ("int", ["WORD*"]),
 }
+# Not in every SDK version (see tools/smoke_test.py).
+OPTIONAL = {"lmc1_StopMark"}
 
 
 class EzCadDriver(Driver):
     name = "ezcad"
 
     def __init__(self, ezcad_dir: str, dll_name: str = "MarkEzd.dll", owner_window: str = "desktop",
-                 calling_convention: str = "stdcall", string_encoding: str = "unicode", **_ignored):
+                 calling_convention: str = "cdecl", string_encoding: str = "unicode", **_ignored):
         if sys.platform != "win32":
             raise RuntimeError("the EzCad driver only runs on Windows")
         if struct.calcsize("P") != 4:
@@ -87,6 +88,7 @@ class EzCadDriver(Driver):
         self.ansi = string_encoding == "ansi"
         self._dll = None
         self._lock = threading.Lock()  # guards nothing but stop vs. close races
+        self.stop_supported = True
 
     # -- plumbing -----------------------------------------------------------------
 
@@ -100,10 +102,12 @@ class EzCadDriver(Driver):
         # The DLL resolves its own files relative to the working directory on some versions.
         os.chdir(self.ezcad_dir)
         dll = (ctypes.CDLL if self.cdecl else ctypes.WinDLL)(self.dll_path)
-        types = {"int": ctypes.c_int, "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p,
-                 "HBITMAP": ctypes.c_void_p, "TCHAR*": ctypes.c_char_p if self.ansi else ctypes.c_wchar_p,
+        types = {"int": ctypes.c_int, "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": ctypes.c_char_p if self.ansi else ctypes.c_wchar_p,
                  "WORD*": ctypes.POINTER(ctypes.c_ushort)}
         for fname, (ret, args) in C_SIGS.items():
+            if fname in OPTIONAL and not hasattr(dll, fname):
+                self.stop_supported = False
+                continue
             fn = getattr(dll, fname)
             fn.argtypes = [types[a] for a in args]
             fn.restype = types[ret]
@@ -164,13 +168,9 @@ class EzCadDriver(Driver):
         self._call("lmc1_ChangeTextByName", self._s(name), self._s(value))
 
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
-        hbmp = self._load().lmc1_GetPrevBitmap(self._owner_hwnd(), width, height)
-        if not hbmp:
-            return None
-        try:
-            return _hbitmap_to_bmp(hbmp), "image/bmp"
-        finally:
-            ctypes.windll.gdi32.DeleteObject(ctypes.c_void_p(hbmp))
+        # lmc1_GetPrevBitmap returns an MFC CBitmap* in the public header copy, which is
+        # not safe to use from Python. The agent renders a preview of the values instead.
+        return None
 
     def red_light_once(self) -> None:
         code = self._load().lmc1_RedLightMark()
@@ -185,51 +185,17 @@ class EzCadDriver(Driver):
     def stop_mark(self) -> None:
         # Called from a second thread while lmc1_Mark blocks (spec section 5). The smoke
         # test in section 4 confirms the DLL allows this and measures how fast it stops.
-        if self._dll is not None:
-            with self._lock:
-                self._dll.lmc1_StopMark()
+        if self._dll is None:
+            return
+        if not self.stop_supported:
+            # TODO: older SDKs stop through messages to the owner window of lmc1_Initial;
+            # which message is unknown. Get a current SDK instead (README, milestone 1).
+            raise DriverError("lmc1_StopMark", -2, "this MarkEzd.dll has no lmc1_StopMark")
+        with self._lock:
+            self._dll.lmc1_StopMark()
 
     def read_inputs(self) -> int:
         data = ctypes.c_ushort(0)
         self._call("lmc1_ReadPort", ctypes.byref(data))
         return data.value
 
-
-def _hbitmap_to_bmp(hbmp) -> bytes:
-    """Copy a GDI HBITMAP into the bytes of a 24-bit .bmp file."""
-
-    class BITMAP(ctypes.Structure):
-        _fields_ = [("bmType", ctypes.c_long), ("bmWidth", ctypes.c_long), ("bmHeight", ctypes.c_long),
-                    ("bmWidthBytes", ctypes.c_long), ("bmPlanes", ctypes.c_ushort),
-                    ("bmBitsPixel", ctypes.c_ushort), ("bmBits", ctypes.c_void_p)]
-
-    class BITMAPINFOHEADER(ctypes.Structure):
-        _fields_ = [("biSize", ctypes.c_uint32), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
-                    ("biPlanes", ctypes.c_ushort), ("biBitCount", ctypes.c_ushort),
-                    ("biCompression", ctypes.c_uint32), ("biSizeImage", ctypes.c_uint32),
-                    ("biXPelsPerMeter", ctypes.c_long), ("biYPelsPerMeter", ctypes.c_long),
-                    ("biClrUsed", ctypes.c_uint32), ("biClrImportant", ctypes.c_uint32)]
-
-    gdi32 = ctypes.windll.gdi32
-    user32 = ctypes.windll.user32
-    bm = BITMAP()
-    gdi32.GetObjectW(ctypes.c_void_p(hbmp), ctypes.sizeof(bm), ctypes.byref(bm))
-    width, height = bm.bmWidth, bm.bmHeight
-    stride = ((width * 3 + 3) // 4) * 4
-    header = BITMAPINFOHEADER()
-    header.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-    header.biWidth = width
-    header.biHeight = height  # bottom-up, as .bmp files store it
-    header.biPlanes = 1
-    header.biBitCount = 24
-    header.biSizeImage = stride * height
-    pixels = ctypes.create_string_buffer(stride * height)
-    hdc = user32.GetDC(None)
-    try:
-        gdi32.GetDIBits(hdc, ctypes.c_void_p(hbmp), 0, height, pixels, ctypes.byref(header), 0)
-    finally:
-        user32.ReleaseDC(None, hdc)
-    info = bytes(header)
-    offset = 14 + len(info)
-    file_header = struct.pack("<2sIHHI", b"BM", offset + len(pixels.raw), 0, 0, offset)
-    return file_header + info + pixels.raw

@@ -27,9 +27,22 @@ changes nothing above it.
 | 4 Database link and templates | Templates done; source database is a stand-in (`sqlite:`) until open question 1 is answered |
 | 5 Pilot | Not started |
 
-**The EzCad SDK function names and signatures are from memory** and must be checked against
-`MarkEzd.h` before the agent is used on the machine (`laserportal/agent/drivers/ezcad.py`,
-`tools/smoke_test.py`).
+**The EzCad SDK signatures have been checked against one public copy of `MarkEzdDll.h`**
+([9825145914/fop3d](https://github.com/9825145914/fop3d/blob/master/MarkEzdDll.h), undated, older SDK).
+That copy shows:
+
+- The functions used here match, declared without a calling convention, i.e. **cdecl**
+  (now the default; a Stack Overflow answer also uses cdecl).
+- **No `lmc1_StopMark`.** In that SDK version a running mark is stopped through messages to
+  the owner window passed to `lmc1_Initial`. Spec section 5 needs Stop, so ask SIC Marking
+  (+33 4 72 54 80 00) for the SDK that matches SIC Laser PC on this XLbox (built 2018); newer
+  EzCad2 SDKs document `lmc1_StopMark`. Without it the agent reports `stop_supported: false`
+  and the Job screen tells the operator to use the emergency stop.
+- `lmc1_GetPrevBitmap` returns an MFC `CBitmap*`, which Python cannot use safely, so the
+  preview shows the values to mark rather than the layout.
+
+The DLL on the machine may differ from that copy: run `smoke_test.py --check-header` against
+the header that belongs to it.
 
 ## Try it without the laser
 
@@ -56,7 +69,7 @@ Use `docs/milestone1-record.md` as the sheet to fill in on site.
    It compares every DLL function the project calls with the header and says whether the
    DLL is stdcall or cdecl and takes Unicode or ANSI strings. Fix any mismatch in `C_SIGS`
    in both `tools/smoke_test.py` and `laserportal/agent/drivers/ezcad.py` (a test keeps them equal).
-4. **Step B**, door shut, scrap part ready (add `--cdecl` / `--ansi` if step A said so):
+4. **Step B**, door shut, scrap part ready (add `--convention stdcall` / `--ansi` if step A said so):
    ```
    py -3-32 smoke_test.py --ezcad-dir "C:\Program Files (x86)\SIC Laser PC" --ezd D:\jobs\scrap.ezd --text-object SERIAL --text SMOKE-01
    ```
@@ -108,4 +121,5 @@ py -3-64 -m pip install ".[backend]" # portal, 64-bit
 - Running the DLL in a child process that can be killed after a hang (risk table): the agent
   detects a hang (timeout → Error) but cannot yet free the DLL without a restart.
 - Reading whether an EzCad text object is a serial/date object; the admin confirms it per field.
-- Preview image from the real DLL (`lmc1_GetPrevBitmap`) is implemented but unverified.
+- Stop for SDK versions without `lmc1_StopMark` (owner-window messages; which message is unknown).
+- A layout preview from the DLL; the preview shows the values only.

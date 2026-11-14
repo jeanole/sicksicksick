@@ -21,6 +21,7 @@ const T = {
     changedOnDisk: "Datei außerhalb des Portals geändert", connect: "Verbinden", disconnect: "Freigeben", reset: "Zurücksetzen",
     agent: "Agent", portal: "Portal", users: "Benutzer", role: "Rolle", create: "Anlegen", nextItem: "Nächste Position wird geöffnet …",
     create_job: "Auftrag anlegen", door_open: "Tür offen", door_closed: "Tür zu", station: "Station", office: "Büro",
+    noStop: "Dieser Lasertreiber kann einen laufenden Markiervorgang nicht stoppen. Im Notfall NOT-AUS benutzen.",
     marked_ok: "Markiert.", failed: "Markieren fehlgeschlagen", stopped: "Gestoppt",
   },
   en: {
@@ -42,6 +43,7 @@ const T = {
     changedOnDisk: "File changed outside the portal", connect: "Connect", disconnect: "Release", reset: "Reset",
     agent: "Agent", portal: "Portal", users: "Users", role: "Role", create: "Create", nextItem: "Opening the next item …",
     create_job: "Create job", door_open: "Door open", door_closed: "Door closed", station: "Station", office: "Office",
+    noStop: "This laser driver cannot stop a running mark. Use the emergency stop if needed.",
     marked_ok: "Marked.", failed: "Marking failed", stopped: "Stopped",
   },
 };
@@ -217,6 +219,7 @@ async function viewJob(id) {
         <button id="resM">${t("wasMarked")}</button><button id="resF">${t("wasNotMarked")}</button></div></div>` : ""}
       ${job.already_marked ? `<div class="warn">${t("alreadyMarked")}</div>` : ""}
       ${!me.is_station ? `<div class="warn">${t("notStation")}</div>` : ""}
+      ${agent && agent.stop_supported === false ? `<div class="warn">${t("noStop")}</div>` : ""}
       <div class="grid2">
         <div class="card"><h1>${esc(job.order_no || "#" + job.id)} ${job.position ? "/ " + esc(job.position) : ""}
           <span class="badge b-${esc(job.status)}">${esc(job.status)}</span></h1>

@@ -28,7 +28,8 @@ Windows 7 → install 32-bit Python 3.8; Windows 10/11 → current 32-bit Python
 | Result | Value |
 | --- | --- |
 | Mismatches (must be 0 before step B) | |
-| Calling convention | stdcall / cdecl |
+| Calling convention | cdecl / stdcall |
+| `lmc1_StopMark` in the header / exported by the DLL | yes / no – if no: request a current SDK |
 | Strings | Unicode / ANSI / TCHAR (unknown) |
 
 ## Step B – smoke test (SIC Laser PC closed, door shut, scrap part)
@@ -60,7 +61,7 @@ Scheduled task, "run whether user is logged on or not", nobody signed in:
 ```json
 {
   "ezcad_dir": "",
-  "calling_convention": "stdcall",
+  "calling_convention": "cdecl",
   "string_encoding": "unicode",
   "door_input_bit": null,
   "door_open_level": 1,

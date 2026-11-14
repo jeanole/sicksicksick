@@ -59,7 +59,7 @@ def test_header_typedef_stdcall_matches(tmp_path, capsys):
     h.write_text(TYPEDEF_STDCALL)
     assert smoke.check_header(str(h)) == 0
     out = capsys.readouterr().out
-    assert "stdcall -> default settings are right" in out
+    assert "--convention stdcall" in out
     assert "TCHAR" in out and "NO MISMATCH" in out
 
 
@@ -68,7 +68,17 @@ def test_header_cdecl_ansi_is_detected(tmp_path, capsys):
     h.write_text(DIRECT_CDECL_ANSI)
     assert smoke.check_header(str(h)) == 0
     out = capsys.readouterr().out
-    assert "--cdecl" in out and "--ansi" in out
+    assert "cdecl -> default settings are right" in out and "--ansi" in out
+
+
+def test_header_without_stopmark_warns_but_passes(tmp_path, capsys):
+    # Like the public MarkEzdDll.h copy: typedefs without a calling convention, no lmc1_StopMark.
+    old_style = TYPEDEF_STDCALL.replace("WINAPI ", "").replace("typedef int (*LMC1_STOPMARK)();\n", "")
+    h = tmp_path / "MarkEzdDll.h"
+    h.write_text(old_style)
+    assert smoke.check_header(str(h)) == 0
+    out = capsys.readouterr().out
+    assert "WARNING   lmc1_StopMark" in out and "cdecl -> default settings are right" in out
 
 
 def test_header_mismatches_are_reported(tmp_path, capsys):
@@ -78,10 +88,10 @@ def test_header_mismatches_are_reported(tmp_path, capsys):
            .replace("typedef int (WINAPI *LMC1_GETENTITYCOUNT)()", "typedef double (WINAPI *LMC1_GETENTITYCOUNT)()"))
     h = tmp_path / "MarkEzd.h"
     h.write_text(bad)
-    assert smoke.check_header(str(h)) == 3
+    assert smoke.check_header(str(h)) == 2
     out = capsys.readouterr().out
     assert "MISMATCH  lmc1_Mark: 2 arguments" in out
-    assert "MISSING   lmc1_StopMark" in out
+    assert "WARNING   lmc1_StopMark" in out
     assert "lmc1_GetEntityCount: returns double" in out
 
 

@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Callable, Dict, List, Optional
 
 from ..common import states as S
+from ..common.preview import values_svg
 from ..common.validation import FieldSpec, validate_fields
 from .drivers.base import Driver, DriverError
 
@@ -249,6 +250,7 @@ class Controller:
             "unacked_attempt": unacked.attempt_id if unacked else None,
             "inputs": self.inputs,
             "door_open": self.door_open(),
+            "stop_supported": getattr(self.driver, "stop_supported", True),
             "last_error": self.last_error,
         }
 
@@ -344,7 +346,7 @@ class Controller:
         out = self._dll(work)
         if hasattr(out, "errors"):
             raise AgentError(422, "field validation failed", out.errors)
-        preview, mime = out if out else (None, None)
+        preview, mime = out if out else (values_svg(values), "image/svg+xml")
         with self._lock:
             self.job = LoadedJob(job_id, template, dict(values), preview, mime)
         self._set_state(S.LOADED)
@@ -473,7 +475,11 @@ class Controller:
             # the instant before lmc1_Mark starts is not lost.
             deadline = time.time() + 3.0
             while True:
-                self.driver.stop_mark()
+                try:
+                    self.driver.stop_mark()
+                except DriverError as e:
+                    self._stop_requested = False  # the mark runs on: it must not be logged as stopped
+                    raise AgentError(501, "this laser DLL cannot stop a mark: use the emergency stop", str(e))
                 if attempt is None or attempt.done.wait(0.1) or time.time() > deadline:
                     break
         elif state == S.PREVIEW:
