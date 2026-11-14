@@ -1,10 +1,10 @@
 # EzCad2 SDK (MarkEzd.dll) – what the project relies on
 
 Sources (page numbers are PDF pages):
-- **2018 manual**: *Explain for SDK*, Beijing JCZ, 47 pages, created 23 Aug 2018 (circulates
-  as "Ezcad2 SDK Manual", Scribd document 642490283). The XLbox was built in 2018.
-- **2009 manual**: *Dynamic Link Library for developing software*, 23 pages, created 3 Apr 2009
-  (Scribd document 219503961). Has no `lmc1_StopMark` and no `lmc1_GetTextByName`.
+- **2018 manual**: [*Explain for SDK*](sdk/EzCad2-SDK-Manual-2018.pdf), Beijing JCZ, 47 pages,
+  created 23 Aug 2018 (circulates as "Ezcad2 SDK Manual", Scribd document 642490283). The XLbox was built in 2018.
+- **2009 manual**: [*Dynamic Link Library for developing software*](sdk/EzCad2-SDK-DLL-2009.pdf),
+  23 pages, created 3 Apr 2009 (Scribd document 219503961). Has no `lmc1_StopMark` and no `lmc1_GetTextByName`.
 - A public copy of `MarkEzdDll.h`: [9825145914/fop3d](https://github.com/9825145914/fop3d/blob/master/MarkEzdDll.h),
   undated, between the two: has `lmc1_GetTextByName`, no `lmc1_StopMark`.
 
