@@ -22,7 +22,8 @@ from .system import LoggingDriver, make_board_owner_check, setup_call_log
 
 def build(cfg: AgentConfig) -> Controller:
     driver = make_driver(cfg.driver, ezcad_dir=cfg.ezcad_dir, dll_name=cfg.dll_name,
-                         owner_window=cfg.owner_window, mark_seconds=cfg.mock_mark_seconds)
+                         owner_window=cfg.owner_window, calling_convention=cfg.calling_convention,
+                         string_encoding=cfg.string_encoding, mark_seconds=cfg.mock_mark_seconds)
     driver = LoggingDriver(driver, setup_call_log(cfg.log_dir))
     os.makedirs(cfg.template_dir, exist_ok=True)
     return Controller(

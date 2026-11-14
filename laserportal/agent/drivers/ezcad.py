@@ -1,8 +1,9 @@
 """Driver for BJJCZ boards through the EzCad2 SDK (MarkEzd.dll), via ctypes.
 
 UNVERIFIED: the function names, signatures and error codes below are written from
-memory of the EzCad2 SDK. Check every one against MarkEzd.h shipped with the DLL in
-milestone 1 (spec section 4) before trusting this module on the machine.
+memory of the EzCad2 SDK. Run `tools/smoke_test.py --check-header MarkEzd.h` in
+milestone 1 (spec section 4) before trusting this module on the machine; it also says
+whether calling_convention and string_encoding need changing.
 
 Requirements:
 - 32-bit Python (MarkEzd.dll is a 32-bit DLL).
@@ -47,19 +48,43 @@ ERROR_NAMES = {
 USERSTOP = 8
 NAME_BUFFER = 256
 
+# function: (return type, [argument types]) in C terms. Must stay identical to C_SIGS in
+# tools/smoke_test.py (tests/test_ezcad_sigs.py checks it); `smoke_test.py --check-header`
+# compares this table with MarkEzd.h.
+C_SIGS = {
+    "lmc1_Initial": ("int", ["TCHAR*", "BOOL", "HWND"]),
+    "lmc1_Close": ("int", []),
+    "lmc1_LoadEzdFile": ("int", ["TCHAR*"]),
+    "lmc1_ChangeTextByName": ("int", ["TCHAR*", "TCHAR*"]),
+    "lmc1_GetTextByName": ("int", ["TCHAR*", "TCHAR*"]),
+    "lmc1_GetEntityCount": ("int", []),
+    "lmc1_GetEntityName": ("int", ["int", "TCHAR*"]),
+    "lmc1_GetPrevBitmap": ("HBITMAP", ["HWND", "int", "int"]),
+    "lmc1_RedLightMark": ("int", []),
+    "lmc1_Mark": ("int", ["BOOL"]),
+    "lmc1_StopMark": ("int", []),
+    "lmc1_ReadPort": ("int", ["WORD*"]),
+}
+
 
 class EzCadDriver(Driver):
     name = "ezcad"
 
     def __init__(self, ezcad_dir: str, dll_name: str = "MarkEzd.dll", owner_window: str = "desktop",
-                 **_ignored):
+                 calling_convention: str = "stdcall", string_encoding: str = "unicode", **_ignored):
         if sys.platform != "win32":
             raise RuntimeError("the EzCad driver only runs on Windows")
         if struct.calcsize("P") != 4:
             raise RuntimeError("MarkEzd.dll is 32-bit: run the agent with 32-bit Python")
+        if calling_convention not in ("stdcall", "cdecl"):
+            raise ValueError("calling_convention must be stdcall or cdecl")
+        if string_encoding not in ("unicode", "ansi"):
+            raise ValueError("string_encoding must be unicode or ansi")
         self.ezcad_dir = os.path.abspath(ezcad_dir)
         self.dll_path = os.path.join(self.ezcad_dir, dll_name)
         self.owner_window = owner_window
+        self.cdecl = calling_convention == "cdecl"
+        self.ansi = string_encoding == "ansi"
         self._dll = None
         self._lock = threading.Lock()  # guards nothing but stop vs. close races
 
@@ -68,33 +93,31 @@ class EzCadDriver(Driver):
     def _load(self):
         if self._dll is not None:
             return self._dll
+        from ctypes import wintypes  # BOOL is 4 bytes, not ctypes.c_bool
+
         if hasattr(os, "add_dll_directory"):
             os.add_dll_directory(self.ezcad_dir)
         # The DLL resolves its own files relative to the working directory on some versions.
         os.chdir(self.ezcad_dir)
-        dll = ctypes.WinDLL(self.dll_path)  # stdcall
-        w = ctypes.c_wchar_p
-        i = ctypes.c_int
-        sigs = {
-            "lmc1_Initial": ([w, ctypes.c_bool, ctypes.c_void_p], i),
-            "lmc1_Close": ([], i),
-            "lmc1_LoadEzdFile": ([w], i),
-            "lmc1_ChangeTextByName": ([w, w], i),
-            "lmc1_GetTextByName": ([w, ctypes.c_wchar_p], i),
-            "lmc1_GetEntityCount": ([], i),
-            "lmc1_GetEntityName": ([i, ctypes.c_wchar_p], i),
-            "lmc1_GetPrevBitmap": ([ctypes.c_void_p, i, i], ctypes.c_void_p),
-            "lmc1_RedLightMark": ([], i),
-            "lmc1_Mark": ([ctypes.c_bool], i),
-            "lmc1_StopMark": ([], i),
-            "lmc1_ReadPort": ([ctypes.POINTER(ctypes.c_ushort)], i),
-        }
-        for fname, (args, res) in sigs.items():
+        dll = (ctypes.CDLL if self.cdecl else ctypes.WinDLL)(self.dll_path)
+        types = {"int": ctypes.c_int, "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p,
+                 "HBITMAP": ctypes.c_void_p, "TCHAR*": ctypes.c_char_p if self.ansi else ctypes.c_wchar_p,
+                 "WORD*": ctypes.POINTER(ctypes.c_ushort)}
+        for fname, (ret, args) in C_SIGS.items():
             fn = getattr(dll, fname)
-            fn.argtypes = args
-            fn.restype = res
+            fn.argtypes = [types[a] for a in args]
+            fn.restype = types[ret]
         self._dll = dll
         return dll
+
+    def _s(self, text: str):
+        return text.encode("mbcs") if self.ansi else text
+
+    def _buf(self):
+        return ctypes.create_string_buffer(NAME_BUFFER) if self.ansi else ctypes.create_unicode_buffer(NAME_BUFFER)
+
+    def _text(self, buf) -> str:
+        return buf.value.decode("mbcs") if self.ansi else buf.value
 
     def _call(self, fname: str, *args) -> int:
         code = getattr(self._load(), fname)(*args)
@@ -110,7 +133,7 @@ class EzCadDriver(Driver):
     # -- Driver -------------------------------------------------------------------
 
     def initialise(self) -> None:
-        self._call("lmc1_Initial", self.ezcad_dir, False, self._owner_hwnd())
+        self._call("lmc1_Initial", self._s(self.ezcad_dir), False, self._owner_hwnd())
 
     def close(self) -> None:
         if self._dll is not None:
@@ -118,26 +141,27 @@ class EzCadDriver(Driver):
                 self._dll.lmc1_Close()
 
     def load_ezd(self, path: str) -> None:
-        self._call("lmc1_LoadEzdFile", os.path.abspath(path))
+        self._call("lmc1_LoadEzdFile", self._s(os.path.abspath(path)))
 
     def text_objects(self) -> List[TextObject]:
         dll = self._load()
         count = dll.lmc1_GetEntityCount()
         objects = []
         for idx in range(max(count, 0)):
-            name_buf = ctypes.create_unicode_buffer(NAME_BUFFER)
-            if dll.lmc1_GetEntityName(idx, name_buf) != 0 or not name_buf.value:
+            name_buf = self._buf()
+            if dll.lmc1_GetEntityName(idx, name_buf) != 0 or not self._text(name_buf):
                 continue  # unnamed objects cannot be filled by name
-            text_buf = ctypes.create_unicode_buffer(NAME_BUFFER)
-            if dll.lmc1_GetTextByName(name_buf.value, text_buf) != 0:
+            name = self._text(name_buf)
+            text_buf = self._buf()
+            if dll.lmc1_GetTextByName(self._s(name), text_buf) != 0:
                 continue  # named, but not a text object (NOTTEXT)
             # The SDK gives no reliable flag for variable text (serial/date); the
             # admin confirms it on upload. TODO: check MarkEzd.h for such a call.
-            objects.append(TextObject(name_buf.value, None, text_buf.value))
+            objects.append(TextObject(name, None, self._text(text_buf)))
         return objects
 
     def set_text(self, name: str, value: str) -> None:
-        self._call("lmc1_ChangeTextByName", name, value)
+        self._call("lmc1_ChangeTextByName", self._s(name), self._s(value))
 
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
         hbmp = self._load().lmc1_GetPrevBitmap(self._owner_hwnd(), width, height)

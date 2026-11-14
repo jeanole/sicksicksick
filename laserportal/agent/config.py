@@ -19,6 +19,8 @@ class AgentConfig:
     ezcad_dir: str = ""                      # SIC Laser PC installation folder
     dll_name: str = "MarkEzd.dll"
     owner_window: str = "desktop"            # desktop | none: owner HWND passed to lmc1_Initial
+    calling_convention: str = "stdcall"      # stdcall | cdecl, per smoke_test.py --check-header
+    string_encoding: str = "unicode"         # unicode | ansi, per smoke_test.py --check-header
     template_dir: str = "data/templates"     # shared with the back-end
     host: str = "127.0.0.1"                  # spec section 5: 127.0.0.1 only
     port: int = 8701

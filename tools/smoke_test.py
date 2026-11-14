@@ -1,23 +1,31 @@
-"""Milestone 1 smoke test for the SIC XLbox (spec section 4, step 5).
+"""Milestone 1 smoke test for the SIC XLbox (spec section 4).
 
-Standalone: needs only 32-bit Python on the laser PC, no other packages. Copy this one
-file to the laser PC and run it with SIC Laser PC CLOSED and the door SHUT:
+Standalone: one file, needs only 32-bit Python on the laser PC, no other packages.
+
+STEP A -- check the SDK header (any PC, any Python; no laser needed):
+
+    py smoke_test.py --check-header "C:\\...\\MarkEzd.h"
+
+  Compares every function this project calls with the header: return type, arguments,
+  calling convention (stdcall/cdecl) and string type (Unicode/ANSI). It prints what to
+  change. Do not go on to step B until it reports no mismatch.
+
+STEP B -- on the laser PC, SIC Laser PC CLOSED, door SHUT, scrap part ready:
 
     py -3-32 smoke_test.py --ezcad-dir "C:\\Program Files (x86)\\SIC Laser PC" ^
         --ezd "D:\\jobs\\scrap_test.ezd" --text-object SERIAL --text "SMOKE-01"
 
-Each step asks before it does anything to the machine. Everything is written to
-smoke_test_<date>.log next to this script. Answer "n" to skip a step.
+  Add --cdecl and/or --ansi if step A said so. Each step asks before it does anything to
+  the machine; answer "n" to skip. Everything is logged to smoke_test_<date>.log.
 
-Unattended check (spec section 4, last step): run once as a scheduled task with no one
-signed in, to see whether the DLL starts without a desktop:
+STEP C -- run once as a scheduled task with no one signed in (spec section 4):
 
     py -3-32 smoke_test.py --ezcad-dir ... --unattended
 
-That only initialises the DLL, reads the inputs and closes it again; check the log after.
+  Only initialises the DLL, reads the inputs and closes it; check the log afterwards.
 
-UNVERIFIED: the SDK function names and signatures are from memory of the EzCad2 SDK.
-Compare them with MarkEzd.h shipped with the DLL before running; correct them in SIGS.
+The expected signatures in C_SIGS are from memory of the EzCad2 SDK. They are kept
+identical to laserportal/agent/drivers/ezcad.py (a test checks this): change both.
 """
 
 from __future__ import annotations
@@ -26,27 +34,154 @@ import argparse
 import ctypes
 import os
 import platform
+import re
 import struct
 import subprocess
 import sys
 import threading
 import time
 
-LOG = None
-
-SIGS = {
-    # name: (argtypes, restype)
-    "lmc1_Initial": ([ctypes.c_wchar_p, ctypes.c_bool, ctypes.c_void_p], ctypes.c_int),
-    "lmc1_Close": ([], ctypes.c_int),
-    "lmc1_LoadEzdFile": ([ctypes.c_wchar_p], ctypes.c_int),
-    "lmc1_ChangeTextByName": ([ctypes.c_wchar_p, ctypes.c_wchar_p], ctypes.c_int),
-    "lmc1_GetEntityCount": ([], ctypes.c_int),
-    "lmc1_GetEntityName": ([ctypes.c_int, ctypes.c_wchar_p], ctypes.c_int),
-    "lmc1_RedLightMark": ([], ctypes.c_int),
-    "lmc1_Mark": ([ctypes.c_bool], ctypes.c_int),
-    "lmc1_StopMark": ([], ctypes.c_int),
-    "lmc1_ReadPort": ([ctypes.POINTER(ctypes.c_ushort)], ctypes.c_int),
+# function: (return type, [argument types]) in C terms. TCHAR* = string in the DLL's build.
+C_SIGS = {
+    "lmc1_Initial": ("int", ["TCHAR*", "BOOL", "HWND"]),
+    "lmc1_Close": ("int", []),
+    "lmc1_LoadEzdFile": ("int", ["TCHAR*"]),
+    "lmc1_ChangeTextByName": ("int", ["TCHAR*", "TCHAR*"]),
+    "lmc1_GetTextByName": ("int", ["TCHAR*", "TCHAR*"]),
+    "lmc1_GetEntityCount": ("int", []),
+    "lmc1_GetEntityName": ("int", ["int", "TCHAR*"]),
+    "lmc1_GetPrevBitmap": ("HBITMAP", ["HWND", "int", "int"]),
+    "lmc1_RedLightMark": ("int", []),
+    "lmc1_Mark": ("int", ["BOOL"]),
+    "lmc1_StopMark": ("int", []),
+    "lmc1_ReadPort": ("int", ["WORD*"]),
 }
+
+# ============================================================================ header check
+
+_STRINGS = {
+    "TCHAR*": "tchar", "LPTSTR": "tchar", "LPCTSTR": "tchar", "PTSTR": "tchar",
+    "WCHAR*": "wide", "wchar_t*": "wide", "LPWSTR": "wide", "LPCWSTR": "wide", "PWSTR": "wide",
+    "char*": "ansi", "LPSTR": "ansi", "LPCSTR": "ansi", "PSTR": "ansi",
+}
+# Types that are passed the same way on 32-bit Windows.
+_SAME = [
+    {"int", "BOOL", "LONG", "long", "INT", "int32_t"},
+    {"WORD*", "unsigned short*", "USHORT*", "PWORD", "LPWORD", "uint16_t*"},
+    {"HWND", "HANDLE", "void*", "LPVOID", "PVOID"},
+    {"HBITMAP", "HANDLE", "void*", "LPVOID"},
+]
+_CONVENTIONS = ("WINAPI", "__stdcall", "_stdcall", "CALLBACK", "APIENTRY", "PASCAL", "__cdecl", "_cdecl", "CDECL")
+
+
+def _norm_type(decl: str) -> str:
+    """'const TCHAR *strFileName' -> 'TCHAR*'; 'WORD& data' -> 'WORD*'; 'TCHAR sz[256]' -> 'TCHAR*'."""
+    d = decl.strip()
+    if d in ("", "void"):
+        return ""
+    is_array = "[" in d
+    d = re.sub(r"\[[^\]]*\]", "", d)
+    d = re.sub(r"\b(const|struct|IN|OUT|OPTIONAL|__in|__out)\b", " ", d)
+    d = d.replace("&", "*")
+    stars = d.count("*") + (1 if is_array else 0)
+    words = d.replace("*", " ").split()
+    if len(words) >= 2 and words[-1] not in ("int", "short", "long", "char"):
+        words = words[:-1]  # drop the parameter name
+    return " ".join(words) + "*" * stars
+
+
+def _string_kind(t: str):
+    return _STRINGS.get(t)
+
+
+def _same(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if _string_kind(a) and _string_kind(b):
+        return True  # string width is reported separately
+    return any(a in s and b in s for s in _SAME)
+
+
+def parse_header(text: str):
+    """Find lmc1_* declarations, direct or as function-pointer typedefs."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    conv_alt = "|".join(re.escape(c) for c in _CONVENTIONS)
+    found = {}
+    # typedef int (WINAPI *LMC1_INITIAL)(TCHAR* p, BOOL b, HWND h);
+    for m in re.finditer(r"typedef\s+([\w\s\*]+?)\s*\(\s*((?:%s)\s+)?\*\s*(\w+)\s*\)\s*\(([^)]*)\)" % conv_alt, text):
+        ret, conv, name, args = m.group(1), (m.group(2) or "").strip(), m.group(3), m.group(4)
+        found[re.sub(r"[^a-z0-9]", "", name.lower())] = (name, _norm_type(ret), conv, args)
+    # extern "C" int WINAPI lmc1_Initial(TCHAR* p, BOOL b, HWND h);
+    for m in re.finditer(r"([\w\s\*]+?)\s+((?:%s)\s+)?(lmc1_\w+)\s*\(([^)]*)\)\s*;" % conv_alt, text):
+        ret, conv, name, args = m.group(1), (m.group(2) or "").strip(), m.group(3), m.group(4)
+        ret = re.sub(r"\b(extern|\"C\"|__declspec\s*\(\s*dll\w+\s*\)|DLLEXPORT|EXPORT|static|inline)\b", " ", ret)
+        found[re.sub(r"[^a-z0-9]", "", name.lower())] = (name, _norm_type(ret), conv, args)
+    out = {}
+    for key, (name, ret, conv, args) in found.items():
+        arg_types = [_norm_type(a) for a in args.split(",")] if args.strip() not in ("", "void") else []
+        out[key] = {"name": name, "ret": ret, "conv": conv, "args": [a for a in arg_types if a]}
+    return out
+
+
+def check_header(path: str) -> int:
+    with open(path, "rb") as f:
+        raw = f.read()
+    text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("latin-1")
+    decls = parse_header(text)
+    problems = 0
+    convs, strings = set(), set()
+    print("Header: %s  (%d lmc1_ declarations found)\n" % (path, len(decls)))
+    for fname, (ret, args) in C_SIGS.items():
+        d = decls.get(re.sub(r"[^a-z0-9]", "", fname.lower()))
+        if d is None:
+            print("MISSING   %s  -- not in the header; the project calls it" % fname)
+            problems += 1
+            continue
+        convs.add(d["conv"] or "(none = cdecl)")
+        for t in [d["ret"]] + d["args"]:
+            if _string_kind(t):
+                strings.add(_string_kind(t))
+        issues = []
+        if not _same(d["ret"], ret):
+            issues.append("returns %s, expected %s" % (d["ret"], ret))
+        if len(d["args"]) != len(args):
+            issues.append("%d arguments %s, expected %d %s" % (len(d["args"]), d["args"], len(args), args))
+        else:
+            for i, (got, want) in enumerate(zip(d["args"], args)):
+                if not _same(got, want):
+                    issues.append("argument %d is %s, expected %s" % (i + 1, got, want))
+        if issues:
+            problems += 1
+            print("MISMATCH  %s: %s" % (fname, "; ".join(issues)))
+        else:
+            print("ok        %s(%s) -> %s   [%s]" % (fname, ", ".join(d["args"]), d["ret"], d["conv"] or "no convention"))
+
+    print()
+    stdcall = {"WINAPI", "__stdcall", "_stdcall", "CALLBACK", "APIENTRY", "PASCAL"}
+    if convs and all(c in stdcall for c in convs):
+        print("Calling convention: stdcall -> default settings are right.")
+    elif convs and all(c.startswith("(none") or "cdecl" in c.lower() for c in convs):
+        print("Calling convention: cdecl -> run the smoke test with --cdecl, set calling_convention \"cdecl\" in agent.json.")
+    else:
+        print("Calling convention: unclear or mixed %s -> check the header by hand." % sorted(convs))
+        problems += 1
+    if strings == {"ansi"}:
+        print("Strings: char* -> run with --ansi, set string_encoding \"ansi\" in agent.json.")
+    elif strings == {"wide"}:
+        print("Strings: wchar_t* -> default settings are right.")
+    else:
+        print("Strings: TCHAR -> width depends on how the DLL was built. Default is Unicode; if loading the "
+              ".ezd file fails with code 12, try --ansi.")
+    print("\n%s" % ("NO MISMATCH: go on to step B." if problems == 0 else
+                    "%d PROBLEM(S): correct C_SIGS here AND in laserportal/agent/drivers/ezcad.py first." % problems))
+    return problems
+
+
+# ============================================================================ DLL calls
+
+LOG = None
 
 
 def log(msg: str) -> None:
@@ -57,42 +192,57 @@ def log(msg: str) -> None:
         LOG.flush()
 
 
-def ask(question: str, unattended: bool) -> bool:
-    if unattended:
-        return True
+def ask(question: str) -> bool:
     return input("\n>>> %s [y/n] " % question).strip().lower().startswith("y")
 
 
-def load_dll(ezcad_dir: str):
-    path = os.path.join(ezcad_dir, "MarkEzd.dll")
-    if not os.path.isfile(path):
-        log("MarkEzd.dll NOT FOUND in %s -> request the EzCad2 SDK from SIC Marking (section 4, step 3)" % ezcad_dir)
-        sys.exit(2)
-    if hasattr(os, "add_dll_directory"):
-        os.add_dll_directory(ezcad_dir)
-    os.chdir(ezcad_dir)
-    dll = ctypes.WinDLL(path)
-    for name, (args, res) in SIGS.items():
-        try:
-            fn = getattr(dll, name)
-        except AttributeError:
-            log("export %s MISSING from the DLL" % name)
-            continue
-        fn.argtypes, fn.restype = args, res
-    return dll
+class Dll:
+    """MarkEzd.dll with the signatures from C_SIGS, Unicode or ANSI, stdcall or cdecl."""
 
+    def __init__(self, ezcad_dir: str, cdecl: bool, ansi: bool):
+        from ctypes import wintypes
 
-def call(dll, name: str, *args) -> int:
-    t0 = time.perf_counter()
-    code = getattr(dll, name)(*args)
-    log("%s(%s) -> %s  [%.0f ms]" % (name, ", ".join(repr(a) for a in args), code, (time.perf_counter() - t0) * 1000))
-    return code
+        self.ansi = ansi
+        path = os.path.join(ezcad_dir, "MarkEzd.dll")
+        if not os.path.isfile(path):
+            log("MarkEzd.dll NOT FOUND in %s -> request the EzCad2 SDK from SIC Marking (section 4, step 3)" % ezcad_dir)
+            sys.exit(2)
+        if hasattr(os, "add_dll_directory"):
+            os.add_dll_directory(ezcad_dir)
+        os.chdir(ezcad_dir)
+        self.dll = (ctypes.CDLL if cdecl else ctypes.WinDLL)(path)
+        string = ctypes.c_char_p if ansi else ctypes.c_wchar_p
+        types = {"int": ctypes.c_int, "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "HBITMAP": ctypes.c_void_p,
+                 "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort)}
+        for name, (ret, args) in C_SIGS.items():
+            try:
+                fn = getattr(self.dll, name)
+            except AttributeError:
+                log("export %s MISSING from the DLL" % name)
+                continue
+            fn.argtypes = [types[a] for a in args]
+            fn.restype = types[ret]
 
+    def s(self, text):
+        return text.encode("mbcs") if self.ansi else text
 
-def read_port(dll) -> int:
-    data = ctypes.c_ushort(0)
-    call(dll, "lmc1_ReadPort", ctypes.byref(data))
-    return data.value
+    def buf(self, n: int = 256):
+        return ctypes.create_string_buffer(n) if self.ansi else ctypes.create_unicode_buffer(n)
+
+    def text(self, buf) -> str:
+        v = buf.value
+        return v.decode("mbcs") if self.ansi else v
+
+    def call(self, name: str, *args) -> int:
+        t0 = time.perf_counter()
+        code = getattr(self.dll, name)(*args)
+        log("%s(%s) -> %s  [%.0f ms]" % (name, ", ".join(repr(a) for a in args), code, (time.perf_counter() - t0) * 1000))
+        return code
+
+    def read_port(self) -> int:
+        data = ctypes.c_ushort(0)
+        self.call("lmc1_ReadPort", ctypes.byref(data))
+        return data.value
 
 
 def board_owner_running() -> str:
@@ -103,22 +253,13 @@ def board_owner_running() -> str:
     return ""
 
 
-def main() -> None:
+def smoke(args) -> None:
     global LOG
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--ezcad-dir", required=True, help="SIC Laser PC installation folder (holds MarkEzd.dll)")
-    ap.add_argument("--ezd", help="an existing .ezd job for a scrap part")
-    ap.add_argument("--text-object", help="name of a text object in that file")
-    ap.add_argument("--text", default="SMOKE-01", help="text to put into it")
-    ap.add_argument("--owner-window", choices=("desktop", "none"), default="desktop")
-    ap.add_argument("--unattended", action="store_true", help="initialise, read inputs, close; no marking")
-    args = ap.parse_args()
-
     here = os.path.dirname(os.path.abspath(__file__))
     LOG = open(os.path.join(here, "smoke_test_%s.log" % time.strftime("%Y%m%d-%H%M%S")), "w", encoding="utf-8")
-
     log("Python %s, %d-bit, %s" % (platform.python_version(), struct.calcsize("P") * 8, platform.platform()))
-    log("user %s, session %s" % (os.environ.get("USERNAME"), os.environ.get("SESSIONNAME", "?")))
+    log("user %s, session %s, cdecl=%s, ansi=%s" % (os.environ.get("USERNAME"), os.environ.get("SESSIONNAME", "?"),
+                                                    args.cdecl, args.ansi))
     if struct.calcsize("P") != 4:
         log("STOP: this is 64-bit Python. MarkEzd.dll is 32-bit: run with 32-bit Python (py -3-32).")
         sys.exit(2)
@@ -127,62 +268,68 @@ def main() -> None:
         log("STOP: %s is running. Close it first: the board has one owner at a time." % owner)
         sys.exit(2)
 
-    dll = load_dll(args.ezcad_dir)
+    d = Dll(args.ezcad_dir, args.cdecl, args.ansi)
     hwnd = ctypes.windll.user32.GetDesktopWindow() if args.owner_window == "desktop" else None
 
-    # 1. Initialise
-    code = call(dll, "lmc1_Initial", args.ezcad_dir, False, hwnd)
+    try:
+        code = d.call("lmc1_Initial", d.s(args.ezcad_dir), False, hwnd)
+    except ValueError as e:  # ctypes detects a stdcall/cdecl mismatch on 32-bit
+        log("STOP: %s -> wrong calling convention or argument list; rerun step A, try --cdecl" % e)
+        sys.exit(1)
     if code != 0:
-        log("RESULT: initialisation failed with code %d. Try --owner-window none; check the board and dongle." % code)
+        log("RESULT: initialisation failed with code %d. Try --owner-window none; check board and dongle." % code)
         sys.exit(1)
     try:
-        log("inputs after init: %s" % format(read_port(dll), "016b"))
+        log("inputs after init: %s" % format(d.read_port(), "016b"))
         if args.unattended:
             log("RESULT: unattended initialisation worked (no dialog blocked the call).")
             return
-
         if not args.ezd:
             log("no --ezd given: stopping after initialisation.")
             return
 
-        # 2. Load a job
-        if call(dll, "lmc1_LoadEzdFile", os.path.abspath(args.ezd)) != 0:
-            log("RESULT: loading the .ezd failed.")
+        # Load a job
+        code = d.call("lmc1_LoadEzdFile", d.s(os.path.abspath(args.ezd)))
+        if code != 0:
+            log("RESULT: loading the .ezd failed%s." % (" -- code 12 often means the wrong string type: try --ansi"
+                                                       if code == 12 and not args.ansi else ""))
             return
-        count = dll.lmc1_GetEntityCount()
+        count = d.dll.lmc1_GetEntityCount()
         names = []
         for i in range(max(count, 0)):
-            buf = ctypes.create_unicode_buffer(256)
-            if dll.lmc1_GetEntityName(i, buf) == 0 and buf.value:
-                names.append(buf.value)
+            b = d.buf()
+            if d.dll.lmc1_GetEntityName(i, b) == 0 and d.text(b):
+                names.append(d.text(b))
         log("%d objects, named: %s" % (count, names))
+        for n in names:
+            b = d.buf()
+            if d.dll.lmc1_GetTextByName(d.s(n), b) == 0:
+                log("  text object %r = %r" % (n, d.text(b)))
 
-        # 3. Change one named text object
+        # Change one named text object
         if args.text_object:
-            call(dll, "lmc1_ChangeTextByName", args.text_object, args.text)
+            d.call("lmc1_ChangeTextByName", d.s(args.text_object), d.s(args.text))
 
-        # 4. Red light, then one real mark on a scrap part
-        if ask("Run one red-light pass?", False):
-            call(dll, "lmc1_RedLightMark")
-        if ask("SCRAP PART in place and door shut? Fire ONE real mark?", False):
-            code = call(dll, "lmc1_Mark", False)
+        # Red light, then one real mark on a scrap part
+        if ask("Run one red-light pass?"):
+            d.call("lmc1_RedLightMark")
+        if ask("SCRAP PART in place and door shut? Fire ONE real mark?"):
+            code = d.call("lmc1_Mark", False)
             log("mark returned %d; check the part shows %r" % (code, args.text))
 
-        # 5. Stop from a second thread: does it work, and how fast?
-        if ask("Start a mark and stop it from a second thread after 1 s (scrap part, door shut)?", False):
+        # Stop from a second thread: does it work, and how fast?
+        if ask("Start a mark and stop it from a second thread after 1 s (scrap part, door shut)?"):
             result = {}
 
             def worker():
-                t0 = time.perf_counter()
-                result["code"] = dll.lmc1_Mark(False)
+                result["code"] = d.dll.lmc1_Mark(False)
                 result["end"] = time.perf_counter()
-                result["start"] = t0
 
             th = threading.Thread(target=worker)
             th.start()
             time.sleep(1.0)
             t_stop = time.perf_counter()
-            call(dll, "lmc1_StopMark")
+            d.call("lmc1_StopMark")
             th.join(timeout=30)
             if th.is_alive():
                 log("RESULT: lmc1_Mark did NOT return within 30 s after lmc1_StopMark -> stop from a second thread fails")
@@ -190,13 +337,12 @@ def main() -> None:
                 log("RESULT: lmc1_Mark returned %s, %.0f ms after lmc1_StopMark (limit 500 ms; also watch the laser)"
                     % (result["code"], (result["end"] - t_stop) * 1000))
 
-        # 6. Which input is the door?
-        if ask("Read inputs now with the door CLOSED?", False):
-            closed = read_port(dll)
-            if ask("Now OPEN the door (laser idle) and read again?", False):
-                opened = read_port(dll)
-                diff = closed ^ opened
-                bits = [b for b in range(16) if diff >> b & 1]
+        # Which input is the door?
+        if ask("Read inputs now with the door CLOSED?"):
+            closed = d.read_port()
+            if ask("Now OPEN the door (laser idle) and read again?"):
+                opened = d.read_port()
+                bits = [b for b in range(16) if (closed ^ opened) >> b & 1]
                 log("closed %s, open %s, changed bit(s): %s" % (format(closed, "016b"), format(opened, "016b"), bits))
                 if len(bits) == 1:
                     log("RESULT: door input bit %d, open level %d -> agent settings door_input_bit / door_open_level"
@@ -204,11 +350,30 @@ def main() -> None:
                 else:
                     log("RESULT: no single door bit found; the door check in section 8 stays off")
     finally:
-        call(dll, "lmc1_Close")
+        d.call("lmc1_Close")
         log("DLL closed. Now open SIC Laser PC and confirm it still works (section 4, step 5).")
 
 
-if __name__ == "__main__":
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--check-header", metavar="MarkEzd.h", help="step A: compare the SDK header with this project")
+    ap.add_argument("--ezcad-dir", help="SIC Laser PC installation folder (holds MarkEzd.dll)")
+    ap.add_argument("--ezd", help="an existing .ezd job for a scrap part")
+    ap.add_argument("--text-object", help="name of a text object in that file")
+    ap.add_argument("--text", default="SMOKE-01", help="text to put into it")
+    ap.add_argument("--owner-window", choices=("desktop", "none"), default="desktop")
+    ap.add_argument("--cdecl", action="store_true", help="the DLL uses cdecl, not stdcall (step A says)")
+    ap.add_argument("--ansi", action="store_true", help="the DLL takes char* strings, not wchar_t* (step A says)")
+    ap.add_argument("--unattended", action="store_true", help="initialise, read inputs, close; no marking")
+    args = ap.parse_args()
+    if args.check_header:
+        sys.exit(1 if check_header(args.check_header) else 0)
+    if not args.ezcad_dir:
+        ap.error("--ezcad-dir is required (or use --check-header)")
     if sys.platform != "win32":
         sys.exit("run this on the laser PC (Windows)")
+    smoke(args)
+
+
+if __name__ == "__main__":
     main()

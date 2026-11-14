@@ -47,16 +47,22 @@ Tests: `python -m pytest`.
 
 ## Milestone 1 on the laser PC
 
+Use `docs/milestone1-record.md` as the sheet to fill in on site.
+
 1. Install 32-bit Python (3.8 if the PC runs Windows 7, else current).
 2. Copy `tools/smoke_test.py` to the PC. Close SIC Laser PC. Back up its installation folder.
-3. Compare `SIGS` in the script with `MarkEzd.h`; fix any difference.
-4. Run, door shut, scrap part ready:
+3. **Step A**, header check (any PC, no laser):
+   `py smoke_test.py --check-header "C:\...\MarkEzd.h"`.
+   It compares every DLL function the project calls with the header and says whether the
+   DLL is stdcall or cdecl and takes Unicode or ANSI strings. Fix any mismatch in `C_SIGS`
+   in both `tools/smoke_test.py` and `laserportal/agent/drivers/ezcad.py` (a test keeps them equal).
+4. **Step B**, door shut, scrap part ready (add `--cdecl` / `--ansi` if step A said so):
    ```
    py -3-32 smoke_test.py --ezcad-dir "C:\Program Files (x86)\SIC Laser PC" --ezd D:\jobs\scrap.ezd --text-object SERIAL --text SMOKE-01
    ```
    It initialises the DLL, loads the file, changes the text, runs red light, one mark,
    a mark stopped from a second thread (timed against the 0.5 s limit), and finds the door input.
-5. Run once more as a scheduled task with no one signed in, with `--unattended`.
+5. **Step C**: run once more as a scheduled task with no one signed in, with `--unattended`.
 6. Reopen SIC Laser PC and confirm it still works. Keep the log files it wrote.
 
 ## Installing on the laser PC
