@@ -18,6 +18,9 @@ SEP = ";" if sys.platform == "win32" else ":"
 
 
 def main() -> None:
+    # Everything the exe needs must be installed here, or PyInstaller silently leaves it out.
+    for mod in ("fastapi", "uvicorn", "httpx", "multipart"):
+        __import__(mod)
     os.chdir(ROOT)
     PyInstaller.__main__.run([
         "--noconfirm", "--clean", "--console",

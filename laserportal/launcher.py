@@ -163,6 +163,16 @@ def cmd_check(path: str) -> int:
         owner = make_board_owner_check(laser["board_owner_processes"])()
         line(None if owner else True, "SIC Laser PC is %s" % ("running (%s): the agent will not connect" % owner
                                                                if owner else "not running"))
+    print("\nProgram")
+    for mod in ("laserportal.agent.api", "laserportal.agent.driver_host", "laserportal.backend.app",
+                "laserportal.backend.agent_client", "laserportal.demo"):
+        try:
+            importlib.import_module(mod)
+        except Exception as e:  # noqa: BLE001 - a broken build must show here, not at start
+            line(False, "%s cannot be loaded: %s" % (mod, e))
+            break
+    else:
+        line(True, "all parts load")
     print("\nStation")
     st = cfg.v["station"]
     for p in (st["port"], st["agent_port"]):

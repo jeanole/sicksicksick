@@ -83,7 +83,10 @@ def main():
         os.remove(MARKS)
     proc = subprocess.Popen([EXE, "run"], cwd=DIST, env=env)
     api = Api()
+    st = None
     for _ in range(60):
+        if proc.poll() is not None:
+            sys.exit("FAILED: laserportal.exe run ended with code %s (see its output above)" % proc.returncode)
         try:
             api.req("POST", "/api/login", {"username": "admin", "password": "admin-pass1"})
             st = api.req("GET", "/api/station")
@@ -92,6 +95,7 @@ def main():
         except Exception:  # noqa: BLE001 - still starting
             pass
         time.sleep(1)
+    assert st and st["agent"], "portal or agent did not come up within 60 s"
     print(json.dumps(st["agent"], indent=1))
     assert st["agent"]["driver"] == "ezcad" and st["agent"]["state"] == "Idle", "agent did not connect"
     assert st["agent"]["driver_process"]["pid"], "DLL not in a child process"

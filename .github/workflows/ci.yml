@@ -78,7 +78,7 @@ jobs:
         with:
           name: fake-markezd
           path: fake
-      - run: pip install . pyinstaller
+      - run: pip install ".[backend]" pyinstaller
       - run: python packaging/build.py
       - name: Keep a clean copy for download
         run: python -c "import shutil; shutil.copytree('dist/LaserPortal', 'release/LaserPortal')"
