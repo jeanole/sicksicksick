@@ -143,7 +143,16 @@ function startEvents() {
   events = new EventSource("/api/events");
   events.onmessage = (m) => {
     const ev = JSON.parse(m.data);
-    if (ev.type === "state") { agent = ev; renderAgent(); }
+    if (ev.type === "state") {
+      const was = agent && agent.start_pressed;
+      agent = ev;
+      renderAgent();
+      // Start button / foot switch (laser.start_input_bit): a press marks the loaded job.
+      if (ev.start_pressed && !was && me && me.is_station) {
+        const b = document.querySelector("#bMark");
+        if (b && !b.disabled) b.click();
+      }
+    }
     else if (ev.type === "agent_offline") { agent = null; renderAgent(); }
     else if (ev.type === "attempt" && current.onAttempt) current.onAttempt(ev);
   };

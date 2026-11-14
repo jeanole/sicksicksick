@@ -272,7 +272,7 @@ def board_owner_running() -> str:
 
 def smoke(args) -> None:
     global LOG
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.environ.get("SMOKE_LOG_DIR") or os.path.dirname(os.path.abspath(__file__))
     LOG = open(os.path.join(here, "smoke_test_%s.log" % time.strftime("%Y%m%d-%H%M%S")), "w", encoding="utf-8")
     log("Python %s, %d-bit, %s" % (platform.python_version(), struct.calcsize("P") * 8, platform.platform()))
     log("user %s, session %s, convention=%s, ansi=%s" % (os.environ.get("USERNAME"),

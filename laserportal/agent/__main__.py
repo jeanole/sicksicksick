@@ -39,6 +39,8 @@ def build(cfg: AgentConfig) -> Controller:
         cfg.template_dir,
         door_input_bit=cfg.door_input_bit,
         door_open_level=cfg.door_open_level,
+        start_input_bit=cfg.start_input_bit,
+        start_active_level=cfg.start_active_level,
         board_owner_check=make_board_owner_check(cfg.board_owner_processes),
         call_timeout=controller_timeout,
     )
@@ -48,7 +50,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Laser marking agent")
     parser.add_argument("--config", help="JSON settings file")
     args = parser.parse_args()
-    cfg = AgentConfig.load(args.config)
+    run(AgentConfig.load(args.config))
+
+
+def run(cfg: AgentConfig) -> None:
     os.makedirs(cfg.log_dir, exist_ok=True)
     logging.basicConfig(
         level=logging.INFO,

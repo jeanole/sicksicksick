@@ -28,6 +28,9 @@ class AgentConfig:
     # Input bit that shows the door, found by the smoke test (section 4). None = unknown.
     door_input_bit: Optional[int] = None
     door_open_level: int = 1
+    # Input bit of a start button / foot switch, if one is wired. None = no start button.
+    start_input_bit: Optional[int] = None
+    start_active_level: int = 1
     # Image names of SIC Laser PC. TODO: confirm the real .exe name on site.
     board_owner_processes: List[str] = field(default_factory=lambda: ["SIC Laser PC.exe", "EzCad2.exe", "EzCad.exe"])
     auto_connect: bool = True
@@ -57,7 +60,7 @@ class AgentConfig:
             current = getattr(cfg, f_.name)
             if isinstance(current, bool):
                 value = env.lower() in ("1", "true", "yes")
-            elif isinstance(current, int) or f_.name == "door_input_bit":
+            elif isinstance(current, int) or f_.name in ("door_input_bit", "start_input_bit"):
                 value = int(env) if env != "" else None
             elif isinstance(current, float):
                 value = float(env)

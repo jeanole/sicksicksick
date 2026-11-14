@@ -135,6 +135,8 @@ class Controller:
         template_dir: str,
         door_input_bit: Optional[int] = None,
         door_open_level: int = 1,
+        start_input_bit: Optional[int] = None,
+        start_active_level: int = 1,
         board_owner_check: Optional[Callable[[], Optional[str]]] = None,
         call_timeout: float = DEFAULT_CALL_TIMEOUT,
         input_poll_seconds: float = 1.0,
@@ -144,6 +146,8 @@ class Controller:
         self.template_dir = os.path.abspath(template_dir)
         self.door_input_bit = door_input_bit
         self.door_open_level = door_open_level
+        self.start_input_bit = start_input_bit
+        self.start_active_level = start_active_level
         self.board_owner_check = board_owner_check
         self.call_timeout = call_timeout
         self.keep_attempts = keep_attempts
@@ -162,8 +166,9 @@ class Controller:
         self._subscribers: List["queue.Queue"] = []
 
         self._poll_stop = threading.Event()
-        self._poll_seconds = input_poll_seconds
-        if input_poll_seconds > 0:
+        # A start button needs fast polling so a short press is not missed.
+        self._poll_seconds = min(input_poll_seconds, 0.2) if start_input_bit is not None else input_poll_seconds
+        if self._poll_seconds > 0:
             threading.Thread(target=self._poll_inputs, name="input-poll", daemon=True).start()
 
     # -- events -------------------------------------------------------------------
@@ -220,6 +225,11 @@ class Controller:
             self.job = None
         self._set_state(S.ERROR)
 
+    def start_pressed(self) -> Optional[bool]:
+        if self.start_input_bit is None or self.inputs is None:
+            return None
+        return ((self.inputs >> self.start_input_bit) & 1) == self.start_active_level
+
     def door_open(self) -> Optional[bool]:
         if self.door_input_bit is None or self.inputs is None:
             return None
@@ -267,6 +277,7 @@ class Controller:
             "unacked_attempt": unacked.attempt_id if unacked else None,
             "inputs": self.inputs,
             "door_open": self.door_open(),
+            "start_pressed": self.start_pressed(),
             "stop_supported": getattr(self.driver, "stop_supported", True),
             "driver_process": ({"pid": getattr(self.driver, "pid", None), "starts": getattr(self.driver, "starts", 0)}
                                if hasattr(self.driver, "starts") else None),
