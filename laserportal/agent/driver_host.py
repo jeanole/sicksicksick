@@ -1,0 +1,218 @@
+"""Run the laser driver in a child process (risk table, spec section 11: "DLL hangs or crashes").
+
+The agent talks to `ProcessDriver`, which forwards each call to a child process that loads
+the real driver (MarkEzd.dll or the mock). If a call does not return in time the child is
+killed: the operating system then frees the USB board, the agent goes to Error, and
+Reset + Connect start a fresh child without restarting the agent. A DLL crash (access
+violation) kills only the child and is reported the same way.
+
+Two pipes connect the processes:
+- the command pipe carries every call, in order, from the agent's single worker thread;
+- the stop pipe carries only stop_mark, served by a second thread in the child, so Stop
+  reaches the DLL while lmc1_Mark blocks (spec section 5).
+
+Not verified on hardware: whether the board stops firing at once when the process holding
+it is killed mid-mark. The emergency stop remains the primary means (section 8).
+"""
+
+from __future__ import annotations
+
+import multiprocessing
+import threading
+import time
+from typing import Dict, List, Optional, Tuple
+
+from .drivers.base import Driver, DriverError, TextObject
+
+# Codes for faults of the driver process itself (the DLL's own codes are >= 0).
+HUNG = -10
+DIED = -11
+NOT_RUNNING = -12
+
+_CALLS = ("initialise", "close", "load_ezd", "text_objects", "set_text", "preview_image",
+          "red_light_once", "mark", "read_inputs")
+
+
+def _reply(driver, fn):
+    try:
+        out = fn()
+    except DriverError as e:
+        return ("err", e.call, e.code, str(e), getattr(driver, "stop_supported", True))
+    except Exception as e:  # noqa: BLE001 - everything must reach the agent
+        return ("err", "driver", -1, repr(e), getattr(driver, "stop_supported", True))
+    return ("ok", out, getattr(driver, "stop_supported", True))
+
+
+def child_main(cmd_conn, stop_conn, driver_name: str, kwargs: Dict) -> None:
+    """Entry point of the child process."""
+    from .drivers import make_driver
+
+    driver = make_driver(driver_name, **kwargs)
+
+    def stop_loop():
+        while True:
+            try:
+                msg = stop_conn.recv()
+            except (EOFError, OSError):
+                return
+            if msg == "stop":
+                stop_conn.send(_reply(driver, driver.stop_mark))
+
+    threading.Thread(target=stop_loop, name="stop", daemon=True).start()
+
+    while True:
+        try:
+            msg = cmd_conn.recv()
+        except (EOFError, OSError):
+            return
+        kind = msg[0]
+        if kind == "exit":
+            return
+        if kind == "call":
+            _, name, args = msg
+            cmd_conn.send(_reply(driver, lambda: getattr(driver, name)(*args)))
+        elif kind == "setattr":  # test hook: drive the mock driver from tests
+            _, name, value = msg
+            setattr(driver, name, value)
+            cmd_conn.send(("ok", None, getattr(driver, "stop_supported", True)))
+
+
+class ProcessDriver(Driver):
+    def __init__(self, driver_name: str, driver_kwargs: Optional[Dict] = None, call_timeout: float = 30.0,
+                 mark_timeout: float = 600.0, stop_timeout: float = 3.0):
+        self.name = driver_name
+        self.driver_name = driver_name
+        self.driver_kwargs = dict(driver_kwargs or {})
+        self.call_timeout = call_timeout
+        self.mark_timeout = mark_timeout
+        self.stop_timeout = stop_timeout
+        self.stop_supported = True
+        self.starts = 0  # child processes started so far; more than 1 means a restart
+        self._ctx = multiprocessing.get_context("spawn")  # same behaviour on Windows and in tests
+        self._proc = None
+        self._cmd = None
+        self._stop = None
+        self._stop_lock = threading.Lock()
+        self._life_lock = threading.Lock()
+
+    # -- process management --------------------------------------------------------
+
+    @property
+    def pid(self) -> Optional[int]:
+        return self._proc.pid if self._proc is not None else None
+
+    def alive(self) -> bool:
+        return self._proc is not None and self._proc.is_alive()
+
+    def _start(self) -> None:
+        cmd_parent, cmd_child = self._ctx.Pipe()
+        stop_parent, stop_child = self._ctx.Pipe()
+        proc = self._ctx.Process(target=child_main, name="laser-driver",
+                                 args=(cmd_child, stop_child, self.driver_name, self.driver_kwargs), daemon=True)
+        proc.start()
+        cmd_child.close()
+        stop_child.close()
+        self._proc, self._cmd, self._stop = proc, cmd_parent, stop_parent
+        self.starts += 1
+
+    def kill(self) -> None:
+        """End the child at once. The OS releases the board it held."""
+        with self._life_lock:
+            proc = self._proc
+            self._proc = None
+            for conn in (self._cmd, self._stop):
+                try:
+                    if conn is not None:
+                        conn.close()
+                except OSError:
+                    pass
+            self._cmd = self._stop = None
+        if proc is not None and proc.is_alive():
+            proc.kill()
+            proc.join(5)
+
+    def _request(self, msg, timeout: float, call: str):
+        conn, proc = self._cmd, self._proc
+        if conn is None or proc is None or not proc.is_alive():
+            raise DriverError(call, NOT_RUNNING, "driver process not running; reset and connect")
+        try:
+            conn.send(msg)
+            if not conn.poll(timeout):
+                self.kill()
+                raise DriverError(call, HUNG, "no answer within %.0f s; driver process killed" % timeout)
+            reply = conn.recv()
+        except (EOFError, OSError, BrokenPipeError):
+            code = proc.exitcode
+            self.kill()
+            raise DriverError(call, DIED, "driver process ended (exit code %s)" % code)
+        self.stop_supported = reply[-1]
+        if reply[0] == "err":
+            _, ecall, code, message, _s = reply
+            raise DriverError(ecall, code, message.split(": ", 1)[-1] if ": " in message else message)
+        return reply[1]
+
+    def _call(self, name: str, *args, timeout: Optional[float] = None):
+        return self._request(("call", name, args), timeout or self.call_timeout, name)
+
+    def set_child_attr(self, name: str, value) -> None:
+        """Test hook: set an attribute on the driver inside the child."""
+        self._request(("setattr", name, value), self.call_timeout, "setattr")
+
+    # -- Driver ---------------------------------------------------------------------
+
+    def initialise(self) -> None:
+        with self._life_lock:
+            if not self.alive():
+                self._start()
+        self._call("initialise")
+
+    def close(self) -> None:
+        if not self.alive():
+            self.kill()
+            return
+        try:
+            self._call("close")
+            self._cmd.send(("exit",))
+            self._proc.join(5)
+        except (DriverError, OSError, AttributeError):
+            pass
+        self.kill()
+
+    def load_ezd(self, path: str) -> None:
+        self._call("load_ezd", path)
+
+    def text_objects(self) -> List[TextObject]:
+        return self._call("text_objects")
+
+    def set_text(self, name: str, value: str) -> None:
+        self._call("set_text", name, value)
+
+    def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
+        return self._call("preview_image", width, height)
+
+    def red_light_once(self) -> None:
+        self._call("red_light_once")
+
+    def mark(self) -> None:
+        self._call("mark", timeout=self.mark_timeout)
+
+    def stop_mark(self) -> None:
+        with self._stop_lock:
+            conn = self._stop
+            if conn is None or not self.alive():
+                return  # nothing is running in a dead child
+            try:
+                conn.send("stop")
+                if not conn.poll(self.stop_timeout):
+                    # The DLL does not even answer Stop: end the process holding the board.
+                    self.kill()
+                    raise DriverError("stop_mark", HUNG, "stop not answered; driver process killed")
+                reply = conn.recv()
+            except (EOFError, OSError, BrokenPipeError):
+                return  # the child died: it is not marking any more
+        if reply[0] == "err":
+            _, ecall, code, message, _s = reply
+            raise DriverError(ecall, code, message)
+
+    def read_inputs(self) -> int:
+        return self._call("read_inputs")

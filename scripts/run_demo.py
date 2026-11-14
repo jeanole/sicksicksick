@@ -22,7 +22,7 @@ import uvicorn  # noqa: E402
 
 from laserportal.agent.api import create_app as create_agent_app  # noqa: E402
 from laserportal.agent.controller import Controller  # noqa: E402
-from laserportal.agent.drivers.mock import MockDriver  # noqa: E402
+from laserportal.agent.driver_host import ProcessDriver  # noqa: E402
 from laserportal.backend.agent_client import AgentClient  # noqa: E402
 from laserportal.backend.app import create_app  # noqa: E402
 from laserportal.backend.auth import Auth  # noqa: E402
@@ -52,8 +52,9 @@ def main() -> None:
     c.commit()
     c.close()
 
-    driver = MockDriver(mark_seconds=3, red_light_seconds=0.3)
-    ctl = Controller(driver, tdir, door_input_bit=0)
+    # Like production: the (mock) DLL runs in a child process the agent can kill.
+    driver = ProcessDriver("mock", {"mark_seconds": 3, "red_light_seconds": 0.3})
+    ctl = Controller(driver, tdir, door_input_bit=0, call_timeout=40)
     threading.Thread(target=uvicorn.run, args=(create_agent_app(ctl, KEY),),
                      kwargs={"host": "127.0.0.1", "port": 8701, "log_level": "warning"}, daemon=True).start()
     time.sleep(1)
@@ -85,4 +86,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main()  # spawn-safe: the driver child re-imports this module without running main()

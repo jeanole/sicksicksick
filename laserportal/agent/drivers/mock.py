@@ -26,12 +26,23 @@ class MockDriver(Driver):
         # Test hooks
         self.fail_next_mark: Optional[int] = None
         self.disconnected = False
+        self.hang_on: Optional[str] = None   # method name that never returns (simulated DLL hang)
+        self.crash_on: Optional[str] = None  # method name that kills the process (simulated access violation)
         self.marks: List[Dict[str, str]] = []
         self._objects: List[TextObject] = []
         self._texts: Dict[str, str] = {}
         self._stop = threading.Event()
 
     def _check(self, call: str) -> None:
+        if self.crash_on == call:
+            import os
+
+            os._exit(3)
+        if self.hang_on == call:
+            import time
+
+            while True:
+                time.sleep(3600)
         if self.disconnected:
             raise DriverError(call, 2, "board not found (simulated USB unplug)")
         if not self.initialised and call != "initialise":

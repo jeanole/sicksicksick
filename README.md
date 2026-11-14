@@ -115,12 +115,11 @@ py -3-64 -m pip install ".[backend]" # portal, 64-bit
 | Serial/date objects block activation | `activate_template` |
 | Door check on top of the interlock | `Controller.mark` (`door_input_bit`) |
 | Rotating log of every DLL call | `agent/system.py` (`LoggingDriver`) |
+| DLL in a child process: a hang or crash is killed, Reset + Connect start a new one | `agent/driver_host.py` |
 
 ## Not done yet
 
 - Real source database adapter (open question 1).
-- Running the DLL in a child process that can be killed after a hang (risk table): the agent
-  detects a hang (timeout → Error) but cannot yet free the DLL without a restart.
 - Reading whether an EzCad text object is a serial/date object; the admin confirms it per field.
 - Stop for SDK versions without `lmc1_StopMark` (owner-window messages; which message is unknown).
 - A layout preview from the DLL; the preview shows the values only.

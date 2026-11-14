@@ -251,6 +251,8 @@ class Controller:
             "inputs": self.inputs,
             "door_open": self.door_open(),
             "stop_supported": getattr(self.driver, "stop_supported", True),
+            "driver_process": ({"pid": getattr(self.driver, "pid", None), "starts": getattr(self.driver, "starts", 0)}
+                               if hasattr(self.driver, "starts") else None),
             "last_error": self.last_error,
         }
 

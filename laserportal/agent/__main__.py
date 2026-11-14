@@ -16,14 +16,22 @@ import uvicorn
 from .api import create_app
 from .config import AgentConfig
 from .controller import AgentError, Controller
+from .driver_host import ProcessDriver
 from .drivers import make_driver
 from .system import LoggingDriver, make_board_owner_check, setup_call_log
 
 
 def build(cfg: AgentConfig) -> Controller:
-    driver = make_driver(cfg.driver, ezcad_dir=cfg.ezcad_dir, dll_name=cfg.dll_name,
-                         owner_window=cfg.owner_window, calling_convention=cfg.calling_convention,
-                         string_encoding=cfg.string_encoding, mark_seconds=cfg.mock_mark_seconds)
+    kwargs = dict(ezcad_dir=cfg.ezcad_dir, dll_name=cfg.dll_name, owner_window=cfg.owner_window,
+                  calling_convention=cfg.calling_convention, string_encoding=cfg.string_encoding,
+                  mark_seconds=cfg.mock_mark_seconds)
+    if cfg.isolate_driver:
+        driver = ProcessDriver(cfg.driver, kwargs, call_timeout=cfg.call_timeout, mark_timeout=cfg.mark_timeout)
+        # The child kills itself on a hang first; the controller's own limit is a backstop.
+        controller_timeout = cfg.call_timeout + 10
+    else:
+        driver = make_driver(cfg.driver, **kwargs)
+        controller_timeout = cfg.call_timeout
     driver = LoggingDriver(driver, setup_call_log(cfg.log_dir))
     os.makedirs(cfg.template_dir, exist_ok=True)
     return Controller(
@@ -32,7 +40,7 @@ def build(cfg: AgentConfig) -> Controller:
         door_input_bit=cfg.door_input_bit,
         door_open_level=cfg.door_open_level,
         board_owner_check=make_board_owner_check(cfg.board_owner_processes),
-        call_timeout=cfg.call_timeout,
+        call_timeout=controller_timeout,
     )
 
 

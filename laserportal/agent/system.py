@@ -56,6 +56,10 @@ class LoggingDriver(Driver):
     def __getattr__(self, item):  # attributes such as test hooks pass through
         return getattr(self._inner, item)
 
+    @property
+    def stop_supported(self):
+        return getattr(self._inner, "stop_supported", True)
+
     def _wrap(self, name: str, *args):
         t0 = time.perf_counter()
         shown = ", ".join(repr(a) for a in args)
