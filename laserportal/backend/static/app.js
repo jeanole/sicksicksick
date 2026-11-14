@@ -3,7 +3,15 @@
 
 const T = {
   de: {
-    "nav.queue": "Warteschlange", "nav.history": "Verlauf", "nav.templates": "Vorlagen", "nav.station": "Station",
+    "nav.queue": "Warteschlange", "nav.orders": "Aufträge", "nav.history": "Verlauf", "nav.templates": "Vorlagen", "nav.station": "Station",
+    tplAuto: "Vorlage nach Teiletyp", chooseTpl: "Bitte eine Vorlage wählen.", markSelected: "Ausgewählte markieren",
+    runOf: "Durchgang", plates: "Platten", plate: "Platte", slot: "Platz", nextRun: "Nächster Durchgang", includeMarked: "Bereits markierte erneut markieren",
+    runDone: "Alle Platten dieses Durchgangs sind markiert.", layoutHint: "Plattengröße für mehrere Platten je Durchgang",
+    plateW: "Breite mm", plateH: "Höhe mm", gap: "Abstand mm", maxCols: "max. Spalten", maxRows: "max. Zeilen",
+    perRun: "Platten je Durchgang", composedHint: "Spalte, oder zusammengesetzt mit = z. B. =DN{dn} PN{pn}. Datum: {today} {date} {year} {yy} {month} {day} {week}",
+    newOrder: "Neuer Auftrag", positions: "Positionen", firstPos: "erste Pos.", step: "Schritt", addColumn: "Spalte hinzufügen",
+    showClosed: "erledigte zeigen", close: "Erledigt", reopen: "Wieder öffnen", del: "Löschen", importCsv: "CSV importieren", exportCsv: "CSV exportieren",
+    imported: "Importiert", readOnlySource: "Die Aufträge kommen aus der Firmendatenbank und sind hier nur lesbar.", columnName: "Spaltenname",
     logout: "Abmelden", login: "Anmelden", user: "Benutzer", password: "Passwort",
     search: "Auftrag, Teil oder TAG suchen oder scannen", manual: "Manuelle Eingabe", order: "Auftrag", pos: "Pos.",
     part: "Teiletyp", status: "Status", values: "Werte", template: "Vorlage", noRecords: "Keine offenen Einträge.",
@@ -25,7 +33,15 @@ const T = {
     marked_ok: "Markiert.", failed: "Markieren fehlgeschlagen", stopped: "Gestoppt",
   },
   en: {
-    "nav.queue": "Queue", "nav.history": "History", "nav.templates": "Templates", "nav.station": "Station",
+    "nav.queue": "Queue", "nav.orders": "Orders", "nav.history": "History", "nav.templates": "Templates", "nav.station": "Station",
+    tplAuto: "Template by part type", chooseTpl: "Please choose a template.", markSelected: "Mark selected",
+    runOf: "Run", plates: "plates", plate: "Plate", slot: "Place", nextRun: "Next run", includeMarked: "Mark already marked plates again",
+    runDone: "Every plate of this run is marked.", layoutHint: "Plate size, for several plates per run",
+    plateW: "Width mm", plateH: "Height mm", gap: "Gap mm", maxCols: "max. columns", maxRows: "max. rows",
+    perRun: "plates per run", composedHint: "Column, or composed with = e.g. =DN{dn} PN{pn}. Date: {today} {date} {year} {yy} {month} {day} {week}",
+    newOrder: "New order", positions: "Positions", firstPos: "first pos.", step: "step", addColumn: "Add column",
+    showClosed: "show done", close: "Done", reopen: "Reopen", del: "Delete", importCsv: "Import CSV", exportCsv: "Export CSV",
+    imported: "Imported", readOnlySource: "Orders come from the company database and are read-only here.", columnName: "Column name",
     logout: "Sign out", login: "Sign in", user: "User", password: "Password",
     search: "Search or scan order, part or TAG", manual: "Manual entry", order: "Order", pos: "Pos.",
     part: "Part type", status: "Status", values: "Values", template: "Template", noRecords: "No open records.",
@@ -93,6 +109,7 @@ function applyChrome() {
   document.documentElement.lang = lang;
   document.querySelectorAll("[data-t]").forEach((el) => (el.textContent = t(el.dataset.t)));
   document.querySelectorAll("[data-role=admin]").forEach((el) => (el.hidden = !isAdmin()));
+  document.querySelectorAll("[data-role=operator]").forEach((el) => (el.hidden = !isOperator()));
   $("#nav").hidden = $("#agentbar").hidden = $("#userbox").hidden = !me;
   if (me) {
     $("#username").textContent = me.username + " (" + me.role + ")";
@@ -143,22 +160,49 @@ function renderLogin() {
 
 /* ------------------------------------------------------------ queue */
 
+let templatesCache = null;
+async function activeTemplates() {
+  templatesCache = (await api("GET", "/api/templates")).templates.filter((x) => x.active);
+  return templatesCache;
+}
+
 async function viewQueue() {
   const main = $("#main");
+  const tpls = await activeTemplates();
+  const saved = sessionStorage.getItem("tpl") || "";
   main.innerHTML = `<div class="card"><div class="row">
       <input id="q" style="flex:1" placeholder="${t("search")}" autofocus>
-      ${isOperator() ? `<button id="manualBtn">${t("manual")}</button>` : ""}</div></div>
+      <select id="tpl"><option value="">${t("tplAuto")}</option>${tpls.map((x) => `<option value="${x.id}" ${String(x.id) === saved ? "selected" : ""}>${esc(x.name)} v${x.version}${x.layout ? ` · ${x.layout.capacity} ${t("plates")}` : ""}</option>`).join("")}</select>
+      ${isOperator() ? `<button id="multiBtn" class="primary" disabled>${t("markSelected")}</button><button id="manualBtn">${t("manual")}</button>` : ""}</div></div>
     <div class="card" id="qres"></div>`;
+  const chosen = () => $("#tpl").value;
+  $("#tpl").onchange = () => sessionStorage.setItem("tpl", chosen());
+  const selected = () => [...document.querySelectorAll(".sel:checked")].map((c) => c.value);
+  const updateMulti = () => {
+    const n = selected().length;
+    if ($("#multiBtn")) { $("#multiBtn").disabled = n < 1; $("#multiBtn").textContent = t("markSelected") + (n ? ` (${n})` : ""); }
+  };
   const load = run(async () => {
     const q = $("#q").value.trim();
     const data = await api("GET", "/api/queue?q=" + encodeURIComponent(q));
     const res = $("#qres");
     if (!data.source_ok) { res.innerHTML = `<div class="warn">${t("sourceDown")}</div><p class="err">${esc(data.error)}</p>`; return; }
     if (!data.records.length) { res.innerHTML = `<p class="muted">${t("noRecords")}</p>`; return; }
-    res.innerHTML = `<table><tr><th>${t("order")}</th><th>${t("pos")}</th><th>${t("part")}</th><th>${t("status")}</th></tr>
-      ${data.records.map((r) => `<tr class="click" data-ref="${esc(r.ref)}"><td>${esc(r.order_no)}</td><td>${esc(r.position)}</td>
-        <td>${esc(r.part_type)}</td><td>${r.job_status ? `<span class="badge b-${esc(r.job_status)}">${esc(r.job_status)}</span>` : ""}</td></tr>`).join("")}</table>`;
-    res.querySelectorAll("tr.click").forEach((tr) => (tr.onclick = run(() => openRef(tr.dataset.ref))));
+    const cols = [...new Set(data.records.flatMap((r) => Object.keys(r.values).filter((k) => !["ref", "order_no", "position", "part_type", "open"].includes(k))))].slice(0, 5);
+    res.innerHTML = `<table><tr>${isOperator() ? '<th><input type="checkbox" id="selAll"></th>' : ""}<th>${t("order")}</th><th>${t("pos")}</th><th>${t("part")}</th>
+      ${cols.map((c) => `<th>${esc(c)}</th>`).join("")}<th>${t("status")}</th></tr>
+      ${data.records.map((r) => `<tr class="click" data-ref="${esc(r.ref)}" data-tpl="${r.default_template_id || ""}">
+        ${isOperator() ? `<td class="nosel"><input type="checkbox" class="sel" value="${esc(r.ref)}"></td>` : ""}
+        <td>${esc(r.order_no)}</td><td>${esc(r.position)}</td><td>${esc(r.part_type)}</td>
+        ${cols.map((c) => `<td><code>${esc(r.values[c] || "")}</code></td>`).join("")}
+        <td>${r.job_status ? `<span class="badge b-${esc(r.job_status)}">${esc(r.job_status)}</span>` : ""}</td></tr>`).join("")}</table>`;
+    res.querySelectorAll("tr.click").forEach((tr) => (tr.onclick = run(async (e) => {
+      if (e.target.closest(".nosel")) return;
+      await openRef(tr.dataset.ref, chosen() || tr.dataset.tpl);
+    })));
+    res.querySelectorAll(".sel").forEach((c) => (c.onchange = updateMulti));
+    if ($("#selAll")) $("#selAll").onchange = (e) => { res.querySelectorAll(".sel").forEach((c) => (c.checked = e.target.checked)); updateMulti(); };
+    updateMulti();
     return data;
   });
   let timer;
@@ -168,15 +212,183 @@ async function viewQueue() {
     if (e.key !== "Enter") return;
     const data = await api("GET", "/api/queue?q=" + encodeURIComponent($("#q").value.trim()));
     const hits = (data.records || []).filter((r) => r.job_status !== "Marked");
-    if (hits.length) await openRef(hits[0].ref);
+    if (hits.length) await openRef(hits[0].ref, chosen() || hits[0].default_template_id);
   });
   if ($("#manualBtn")) $("#manualBtn").onclick = run(viewManual);
+  if ($("#multiBtn")) $("#multiBtn").onclick = run(async () => {
+    if (!chosen()) return toast(t("chooseTpl"));
+    const out = await api("POST", "/api/batches", { refs: selected(), template_id: Number(chosen()) });
+    if (out.batches.length > 1) toast(`${out.plates} ${t("plates")} → ${out.batches.length} × ${t("runOf")} (${out.capacity})`, 6000);
+    location.hash = "#/batch/" + out.batches[0];
+  });
   await load();
 }
 
-async function openRef(ref) {
-  const job = await api("POST", "/api/jobs/from-source", { ref });
+async function openRef(ref, templateId) {
+  if (!templateId) return toast(t("chooseTpl"));
+  const job = await api("POST", "/api/jobs/from-source", { ref, template_id: Number(templateId) });
   location.hash = "#/job/" + job.id;
+}
+
+/* ------------------------------------------------------------ batch: several plates in one run */
+
+async function viewBatch(id) {
+  let b = await api("GET", "/api/batches/" + id);
+  const main = $("#main");
+  const station = me.is_station && isOperator();
+  const key = "B" + b.id;
+
+  const draw = () => {
+    const loadedHere = agent && agent.job && agent.job.job_id === key;
+    const st = agent ? agent.state : null;
+    const busy = st === "Marking";
+    const loadedKeys = loadedHere ? agent.job.slots.map((x) => x.key) : [];
+    const anyMarked = b.jobs.some((j) => j.already_marked && loadedKeys.includes(String(j.id)));
+    const allDone = b.jobs.every((j) => ["Marked", "Cancelled"].includes(j.status));
+    const invalid = b.jobs.some((j) => Object.keys(j.validation).length);
+    main.innerHTML = `
+      ${allDone ? `<div class="warn">${t("runDone")} ${b.next_batch_id ? `<a href="#/batch/${b.next_batch_id}">${t("nextRun")} →</a>` : ""}</div>` : ""}
+      ${!me.is_station ? `<div class="warn">${t("notStation")}</div>` : ""}
+      ${agent && agent.stop_supported === false ? `<div class="warn">${t("noStop")}</div>` : ""}
+      <div class="grid2">
+        <div class="card"><h1>${t("runOf")} ${b.id} <span class="muted" style="font-size:16px">${b.jobs.length} ${t("plates")}</span></h1>
+          <p class="muted">${t("template")}: ${esc(b.template.name)} v${b.template.version} · ${b.layout.cols} × ${b.layout.rows},
+            ${esc(b.layout.plate.w)} × ${esc(b.layout.plate.h)} mm</p>
+          <table><tr><th>${t("slot")}</th><th>${t("order")}</th><th>${t("values")}</th><th>${t("status")}</th></tr>
+          ${b.jobs.map((j) => `<tr><td><b>${j.slot + 1}</b>${loadedHere && !loadedKeys.includes(String(j.id)) ? ' <span class="muted">–</span>' : ""}</td>
+            <td><a href="#/job/${j.id}">${esc(j.order_no || "#" + j.id)} ${esc(j.position || "")}</a></td>
+            <td><code>${esc(Object.values(j.values).join(" | "))}</code>${Object.entries(j.validation).map(([k, v]) => `<div class="err">${esc(k)}: ${esc(v.join(", "))}</div>`).join("")}</td>
+            <td><span class="badge b-${esc(j.status)}">${esc(j.status)}</span></td></tr>`).join("")}</table>
+        </div>
+        <div class="card">${loadedHere ? `<img class="preview" src="/api/batches/${b.id}/preview?ts=${Date.now()}" alt="layout">` : `<p class="muted">—</p>`}</div>
+      </div>
+      <div class="card"><div class="row">
+        <button id="bLoad" ${!station || busy || invalid || allDone && !$("#inclM")?.checked ? "disabled" : ""}>${t("load")}</button>
+        <label class="row" style="gap:6px"><input type="checkbox" id="inclM">${t("includeMarked")}</label>
+        <button id="bRed" ${!station || !loadedHere || !["Loaded", "Preview"].includes(st) ? "disabled" : ""}>${st === "Preview" ? t("redStop") : t("redStart")}</button>
+        <button id="bMark" class="mark" ${!station || !loadedHere || st !== "Loaded" ? "disabled" : ""}>${anyMarked ? t("remark") : t("mark")} (${loadedKeys.length || "–"})</button>
+        <button id="bStop" class="stop">${t("stop")}</button>
+        ${b.next_batch_id ? `<span style="flex:1"></span><a class="btn" style="display:inline-flex;align-items:center" href="#/batch/${b.next_batch_id}">${t("nextRun")} →</a>` : ""}
+      </div></div>`;
+    $("#bStop").onclick = run(() => api("POST", "/api/stop"));
+    $("#inclM").onchange = () => ($("#bLoad").disabled = !station || busy || invalid || (allDone && !$("#inclM").checked));
+    $("#bLoad").onclick = run(() => api("POST", `/api/batches/${b.id}/load`, { include_marked: $("#inclM").checked }));
+    $("#bRed").onclick = run(() => api("POST", st === "Preview" ? "/api/preview/stop" : "/api/preview/start"));
+    $("#bMark").onclick = run(async () => {
+      let reason = null;
+      if (anyMarked) { reason = prompt(t("reason")); if (!reason) return; }
+      await api("POST", `/api/batches/${b.id}/mark`, { remark_reason: reason });
+    });
+  };
+
+  current.onAgent = draw;
+  current.onAttempt = run(async (ev) => {
+    if (ev.job_id !== key || !ev.finished) return;
+    await new Promise((r) => setTimeout(r, 500));
+    b = await api("GET", "/api/batches/" + b.id);
+    draw();
+    const res = (ev.slots || []).map((x) => x.result);
+    if (ev.result === "marked") {
+      toast(`${t("marked_ok")} ${res.length} ${t("plates")}`);
+      if (b.next_batch_id && station) setTimeout(() => (location.hash = "#/batch/" + b.next_batch_id), 1500);
+    } else toast(`${ev.result === "stopped" ? t("stopped") : t("failed")}: ${res.join(", ")}`, 8000);
+  });
+  draw();
+  const otherLoaded = agent && agent.state === "Loaded" && (!agent.job || agent.job.job_id !== key);
+  if (station && agent && (agent.state === "Idle" || otherLoaded) && !b.jobs.every((j) => ["Marked", "Cancelled"].includes(j.status))
+      && !b.jobs.some((j) => Object.keys(j.validation).length)) {
+    run(() => api("POST", `/api/batches/${b.id}/load`, { include_marked: false }))();
+  }
+}
+
+/* ------------------------------------------------------------ orders (local database) */
+
+async function viewOrders() {
+  const info = await api("GET", "/api/source");
+  const main = $("#main");
+  if (!info.writable) { main.innerHTML = `<div class="card"><p>${t("readOnlySource")}</p></div>`; return; }
+  const parts = (await api("GET", "/api/templates")).part_types.map((p) => p.part_type);
+  main.innerHTML = `<div class="card"><h2>${t("newOrder")}</h2>
+      <div class="row"><input id="oNo" placeholder="${t("order")}"><input id="oPart" list="partList" placeholder="${t("part")}">
+        <datalist id="partList">${parts.map((p) => `<option>${esc(p)}</option>`).join("")}</datalist>
+        <label>${t("positions")} <input id="oN" type="number" min="1" value="1" style="width:80px"></label>
+        <label>${t("firstPos")} <input id="oFirst" type="number" value="10" style="width:80px"></label>
+        <label>${t("step")} <input id="oStep" type="number" value="10" style="width:80px"></label>
+        <button id="oCol" class="small">${t("addColumn")}</button></div>
+      <div id="oGrid" style="margin-top:12px;overflow-x:auto"></div>
+      <button id="oSave" class="primary" style="margin-top:12px">${t("save")}</button></div>
+    <div class="card"><div class="row"><input id="fq" style="flex:1" placeholder="${t("search")}">
+      <label class="row" style="gap:6px"><input type="checkbox" id="fClosed">${t("showClosed")}</label>
+      <label class="btn" style="display:inline-flex;align-items:center">${t("importCsv")}<input type="file" id="csvIn" accept=".csv,text/csv" hidden></label>
+      <a class="btn" style="display:inline-flex;align-items:center" href="/api/source/export">${t("exportCsv")}</a></div>
+      <div id="olist" style="margin-top:12px"></div></div>`;
+
+  let cols = [];
+  const grid = () => {
+    const n = Math.max(1, Math.min(200, Number($("#oN").value) || 1));
+    const first = Number($("#oFirst").value) || 10, step = Number($("#oStep").value) || 10;
+    const keep = {};
+    document.querySelectorAll("#oGrid input[data-c]").forEach((i) => (keep[i.dataset.r + "|" + i.dataset.c] = i.value));
+    $("#oGrid").innerHTML = `<table><tr><th>${t("pos")}</th>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>
+      ${Array.from({ length: n }, (_, r) => `<tr><td><input data-r="${r}" data-c="__pos" value="${keep[r + "|__pos"] || first + r * step}" style="width:80px"></td>
+        ${cols.map((c) => `<td><input data-r="${r}" data-c="${esc(c)}" value="${esc(keep[r + "|" + c] || "")}"></td>`).join("")}</tr>`).join("")}</table>`;
+  };
+  const loadCols = run(async () => {
+    const pt = $("#oPart").value.trim();
+    cols = pt ? (await api("GET", "/api/source/part-type-columns?part_type=" + encodeURIComponent(pt))).columns : [];
+    if (!cols.length) cols = info.columns.slice(0, 6);
+    grid();
+  });
+  $("#oPart").onchange = loadCols;
+  ["#oN", "#oFirst", "#oStep"].forEach((s_) => ($(s_).oninput = grid));
+  $("#oCol").onclick = () => { const c = prompt(t("columnName")); if (c && !cols.includes(c.trim())) { cols.push(c.trim()); grid(); } };
+  $("#oSave").onclick = run(async () => {
+    const rows = {};
+    document.querySelectorAll("#oGrid input[data-c]").forEach((i) => {
+      rows[i.dataset.r] = rows[i.dataset.r] || { values: {} };
+      if (i.dataset.c === "__pos") rows[i.dataset.r].position = i.value.trim();
+      else rows[i.dataset.r].values[i.dataset.c] = i.value;
+    });
+    await api("POST", "/api/source/orders", { order_no: $("#oNo").value.trim(), part_type: $("#oPart").value.trim(), positions: Object.values(rows) });
+    toast("OK");
+    $("#oNo").value = "";
+    grid();
+    list();
+  });
+  $("#csvIn").onchange = run(async (e) => {
+    const fd = new FormData();
+    fd.append("file", e.target.files[0]);
+    const rep = await api("POST", "/api/source/import", fd, true);
+    toast(`${t("imported")}: +${rep.created} / ~${rep.updated}` + (rep.skipped.length ? ` · ${rep.skipped.map((x) => x.line + ": " + x.reason).join("; ")}` : ""), 9000);
+    e.target.value = "";
+    list();
+  });
+
+  const list = run(async () => {
+    const items = await api("GET", `/api/source/items?q=${encodeURIComponent($("#fq").value.trim())}&closed=${$("#fClosed").checked}`);
+    const vc = [...new Set(items.flatMap((x) => Object.keys(x.values)))].slice(0, 6);
+    $("#olist").innerHTML = items.length ? `<table><tr><th>${t("order")}</th><th>${t("pos")}</th><th>${t("part")}</th>${vc.map((c) => `<th>${esc(c)}</th>`).join("")}<th>${t("status")}</th><th></th></tr>
+      ${items.map((x) => `<tr><td>${esc(x.order_no)}</td><td>${esc(x.position)}</td><td>${esc(x.part_type)}</td>
+        ${vc.map((c) => `<td><code>${esc(x.values[c] || "")}</code></td>`).join("")}
+        <td>${x.open ? "" : `<span class="badge">${t("close")}</span> `}${x.job_status ? `<a href="#/job/${x.job_id}" class="badge b-${esc(x.job_status)}">${esc(x.job_status)}</a>` : ""}</td>
+        <td class="row" style="gap:6px"><button class="small tog" data-ref="${esc(x.ref)}" data-open="${x.open ? 0 : 1}">${x.open ? t("close") : t("reopen")}</button>
+        ${isAdmin() && x.job_status !== "Marked" ? `<button class="small delb" data-ref="${esc(x.ref)}">${t("del")}</button>` : ""}</td></tr>`).join("")}</table>` : `<p class="muted">${t("noRecords")}</p>`;
+    document.querySelectorAll(".tog").forEach((bt) => (bt.onclick = run(async () => {
+      await api("POST", `/api/source/items/open?ref=${encodeURIComponent(bt.dataset.ref)}&open=${bt.dataset.open === "1"}`);
+      list();
+    })));
+    document.querySelectorAll(".delb").forEach((bt) => (bt.onclick = run(async () => {
+      if (!confirm(t("del") + " " + bt.dataset.ref + "?")) return;
+      await api("DELETE", "/api/source/items?ref=" + encodeURIComponent(bt.dataset.ref));
+      list();
+    })));
+  });
+  let timer;
+  $("#fq").oninput = () => { clearTimeout(timer); timer = setTimeout(list, 300); };
+  $("#fClosed").onchange = list;
+  cols = info.columns.slice(0, 6);
+  grid();
+  await list();
 }
 
 async function viewManual() {
@@ -314,6 +526,7 @@ async function viewHistory() {
 
 async function viewTemplates() {
   const data = await api("GET", "/api/templates");
+  const src = await api("GET", "/api/source");
   const main = $("#main");
   main.innerHTML = `<div class="card"><h2>${t("upload")}</h2><form id="uf" class="row">
       <input name="name" placeholder="${t("name")}" required pattern="[A-Za-z0-9_\\-]+"><input type="file" name="file" accept=".ezd" required>
@@ -322,14 +535,21 @@ async function viewTemplates() {
       ${tp.active ? `<span class="badge b-Marked">${t("active")}</span>` : ""}
       ${tp.changed_on_disk ? `<span class="badge b-Failed">${t("changedOnDisk")}</span>` : ""}</h2>
       <p class="muted"><code>${esc(tp.ezd_file)}</code> · ${esc(tp.file_hash.slice(0, 12))}</p>
-      <table><tr><th>${t("object")}</th><th>${t("sourceCol")}</th><th>${t("maxLen")}</th><th>${t("required")}</th><th>${t("kind")}</th><th>${t("notVariable")}</th></tr>
+      <div class="row" style="margin-bottom:10px"><span class="muted">${t("layoutHint")}:</span>
+        ${[["plate_width_mm", "plateW"], ["plate_height_mm", "plateH"], ["gap_mm", "gap"], ["max_cols", "maxCols"], ["max_rows", "maxRows"]].map(([k, l]) =>
+          `<label>${t(l)} <input class="lay" name="${k}" type="number" min="0" step="any" style="width:90px" value="${tp[k] == null ? "" : tp[k]}"></label>`).join("")}
+        <button class="small laySave">${t("save")}</button>
+        <span class="badge">${tp.layout ? `${tp.layout.capacity} ${t("perRun")} (${tp.layout.cols} × ${tp.layout.rows})` : esc(tp.layout_error || "")}</span></div>
+      <table><tr><th>${t("object")}</th><th title="${esc(t("composedHint"))}">${t("sourceCol")} ⓘ</th><th>${t("maxLen")}</th><th>${t("required")}</th><th>${t("kind")}</th><th>${t("notVariable")}</th></tr>
       ${tp.fields.map((f) => `<tr data-obj="${esc(f.object_name)}"><td><code>${esc(f.object_name)}</code><div class="muted">${esc(f.example || "")}</div></td>
-        <td><input name="source_column" value="${esc(f.source_column || "")}"></td>
+        <td><input name="source_column" list="srcCols" style="min-width:220px" value="${esc(f.source_column || "")}" title="${esc(t("composedHint"))}"></td>
         <td><input name="max_length" type="number" min="1" style="width:100px" value="${f.max_length == null ? "" : f.max_length}"></td>
         <td><input name="required" type="checkbox" ${f.required ? "checked" : ""}></td>
         <td><select name="kind">${["text", "datamatrix", "qr"].map((k) => `<option ${k === f.kind ? "selected" : ""}>${k}</option>`).join("")}</select></td>
         <td><input name="notvar" type="checkbox" ${f.variable === 0 ? "checked" : ""} ${f.variable === 1 ? "disabled" : ""}>${f.variable === 1 ? ' <span class="err">serial/date</span>' : ""}</td></tr>`).join("")}</table>
       <div class="row" style="margin-top:10px"><button class="save">${t("save")}</button>${tp.active ? "" : `<button class="primary act">${t("activate")}</button>`}</div></div>`).join("")}
+    <datalist id="srcCols">${src.columns.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>
+    <p class="muted">${esc(t("composedHint"))}</p>
     <div class="card"><h2>${t("partTypes")}</h2><table>${data.part_types.map((p) => `<tr><td>${esc(p.part_type)}</td><td>${esc(p.template_name)}</td></tr>`).join("")}</table>
       <form id="pf" class="row" style="margin-top:10px"><input name="pt" placeholder="${t("part")}" required>
       <select name="tn">${[...new Set(data.templates.map((x) => x.name))].map((n) => `<option>${esc(n)}</option>`).join("")}</select>
@@ -353,6 +573,12 @@ async function viewTemplates() {
     });
     const save = () => api("PUT", `/api/templates/${tid}/fields`, collect());
     card.querySelector(".save").onclick = run(async () => { await save(); toast("OK"); });
+    card.querySelector(".laySave").onclick = run(async () => {
+      const body = {};
+      card.querySelectorAll(".lay").forEach((i) => (body[i.name] = i.value === "" ? null : Number(i.value)));
+      await api("PUT", `/api/templates/${tid}/layout`, body);
+      viewTemplates();
+    });
     const act = card.querySelector(".act");
     if (act) act.onclick = run(async () => { await save(); await api("POST", `/api/templates/${tid}/activate`); viewTemplates(); });
   });
@@ -405,6 +631,8 @@ const route = run(async () => {
   applyChrome();
   const [, view, arg] = location.hash.split("/");
   if (view === "job" && arg) await viewJob(arg);
+  else if (view === "batch" && arg) await viewBatch(arg);
+  else if (view === "orders" && isOperator()) await viewOrders();
   else if (view === "history") await viewHistory();
   else if (view === "templates" && isAdmin()) await viewTemplates();
   else if (view === "station" && isAdmin()) await viewStation();

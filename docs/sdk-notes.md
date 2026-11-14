@@ -24,6 +24,7 @@ both optional functions missing, but without `lmc1_StopMark` the Stop button can
 | `lmc1_RedLightMark` | `int lmc1_RedLightMark()` | 6 | red-light preview |
 | `lmc1_Mark` | `int lmc1_Mark(BOOL bFlyMark)` – "will not return back until marking complete" | 4 | mark |
 | `lmc1_StopMark` | `int lmc1_StopMark()` – "stop laser shoot or red light" | 6 | Stop (2018 manual only; not in 2009 or the header copy) |
+| `lmc1_SetRotateMoveParam` | `void lmc1_SetRotateMoveParam(double dMoveX, double dMoveY, double dCenterX, double dCenterY, double dRotateAng)` – "all of the objects in database are rotated around the appointed center, and then move some distance" | 3 | several plates per run (2018 only) |
 | `lmc1_ReadPort` | `int lmc1_ReadPort(WORD& data)` | 14 | door input |
 
 Facts taken from the manual:
@@ -46,4 +47,8 @@ Facts taken from the manual:
 - **Crashes:** an access violation inside the DLL does not end the process: ctypes turns it into
   `OSError("exception: access violation ...")`. The agent treats that as a crash and kills the
   driver process, so the next call never reaches a DLL with corrupt memory.
+- **Several plates per run:** the agent treats `lmc1_SetRotateMoveParam` as an absolute
+  transform for the next mark (rotation 0). Whether it is absolute or adds up is not stated:
+  the smoke test's layout step checks it on the real DLL. Without the function the portal marks
+  plates one at a time.
 - Error codes 0–19 (both manuals, p. 1–2) match `ERROR_NAMES` in `laserportal/agent/drivers/ezcad.py`.

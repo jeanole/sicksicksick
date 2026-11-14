@@ -45,6 +45,8 @@ Windows 7 → install 32-bit Python 3.8; Windows 10/11 → current 32-bit Python
 | Time from stop to `lmc1_Mark` returning (limit 500 ms) | ____ ms |
 | Laser visibly stopped at once | yes / no |
 | Door input bit / open level | bit ___ level ___ / not found |
+| Layout test: second mark ___ mm right of the first (expected = pitch: offset is absolute) | ___ mm |
+| Marking field of the lens (SIC Laser PC settings) | ___ × ___ mm |
 | SIC Laser PC opens and works afterwards | yes / no |
 
 ## Step C – unattended start

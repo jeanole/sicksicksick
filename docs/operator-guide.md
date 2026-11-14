@@ -19,6 +19,23 @@ SIC Laser PC wird für das tägliche Markieren nicht mehr geöffnet.
 
 Oben rechts steht immer der Zustand: *Agent: Loaded / Marking / Idle / Error*, dazu *Tür zu / Tür offen*.
 
+## Mehrere Schilder in einem Durchgang
+
+1. **Warteschlange:** oben die **Vorlage** wählen, die gewünschten Zeilen ankreuzen
+   (oder alle mit dem Kästchen im Tabellenkopf).
+2. **Ausgewählte markieren.** Die Schilder werden nebeneinander angeordnet; passen nicht alle
+   ins Feld, entstehen mehrere Durchgänge.
+3. Schilder so in die Vorrichtung legen, wie die Vorschau sie zeigt (Platz 1 oben links).
+4. **Rotlicht an** fährt jeden Platz nacheinander ab. Dann **Markieren**.
+5. Danach öffnet sich der **nächste Durchgang** von selbst. **STOPP** beendet den Durchgang:
+   noch nicht markierte Schilder bleiben offen und werden beim nächsten **Laden** wieder angeboten.
+
+## Aufträge erfassen
+
+**Aufträge:** Auftragsnummer und Teiletyp eingeben, Anzahl Positionen wählen, Werte eintragen,
+**Speichern** – oder eine CSV-Datei aus Excel **importieren**. Markierte Positionen verschwinden
+aus der Warteschlange; unter „erledigte zeigen“ bleiben sie sichtbar.
+
 ## Wenn etwas nicht stimmt
 
 | Situation | Was tun |
@@ -53,6 +70,22 @@ is a convenience – in an emergency always press the **emergency stop**.
 4. Load the part, **close the door**, **Red light on** – check the position – **Red light off**.
 5. **Mark.** Other buttons are locked while the laser fires.
 6. After "Marked." the **next item** of the order opens by itself.
+
+## Several plates in one run
+
+1. **Queue:** choose the **template** at the top, tick the rows (or all, in the table header).
+2. **Mark selected.** The plates are laid out side by side; if they do not all fit, there are
+   several runs.
+3. Place the plates in the jig as the preview shows (place 1 top left).
+4. **Red light on** traces each place in turn. Then **Mark**.
+5. The **next run** opens by itself. **STOP** ends the run: unmarked plates stay open and are
+   offered again on the next **Load**.
+
+## Entering orders
+
+**Orders:** type the order number and part type, choose the number of positions, fill in the
+values, **Save** – or **import** a CSV file from Excel. Marked positions leave the queue;
+"show done" still lists them.
 
 ## When something is wrong
 

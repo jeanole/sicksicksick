@@ -215,3 +215,37 @@ def test_smoke_test_unattended(tmp_path):
     assert out.returncode == 0, out.stdout + out.stderr
     assert "unattended initialisation worked" in out.stdout
     assert "inputs after init: 0000000000000101" in out.stdout
+
+
+def test_layout_offset_reaches_the_dll(env):
+    """Several plates in one run: lmc1_SetRotateMoveParam moves the layout for each mark."""
+    d = driver()
+    d.initialise()
+    assert d.layout_supported
+    d.load_ezd(str(env["tdir"] / "plate.ezd"))
+    for dx, dy, tag in ((0, 0, "A"), (45.5, 0, "B"), (0, -25, "C")):
+        d.set_text("TAG", tag)
+        d.set_offset(dx, dy)
+        d.mark()
+    d.set_offset(0, 0)
+    d.close()
+    assert marks(env) == ["fly=0|SERIAL=SN000|TAG=A",
+                          "fly=0|at=45.5,0.0|SERIAL=SN000|TAG=B",
+                          "fly=0|at=0.0,-25.0|SERIAL=SN000|TAG=C"]
+
+
+def test_several_plates_through_child_process(env):
+    from laserportal.common import states as S
+
+    c = make_controller(env)
+    try:
+        c.connect()
+        slots = [{"key": "1", "values": {"SERIAL": "S1", "TAG": "T1"}, "dx": 0, "dy": 0},
+                 {"key": "2", "values": {"SERIAL": "S2", "TAG": "T2"}, "dx": 55, "dy": 0}]
+        c.load_job("B1", "plate.ezd", fields=[{"name": "SERIAL"}, {"name": "TAG"}], slots=slots)
+        c.mark("r1")
+        att = c.get_attempt("r1", wait=10)
+        assert [s["result"] for s in att["slots"]] == ["marked", "marked"]
+        assert marks(env) == ["fly=0|SERIAL=S1|TAG=T1", "fly=0|at=55.0,0.0|SERIAL=S2|TAG=T2"]
+    finally:
+        c.shutdown()

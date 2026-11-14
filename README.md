@@ -24,7 +24,7 @@ changes nothing above it.
 | 1 Hardware check and smoke test | `tools/smoke_test.py` ready; must be run on the laser PC |
 | 2 Agent | Done against a mock driver; EzCad driver written but **untested on hardware** |
 | 3 Portal with manual entry | Done (Job, History, Station screens, users and roles) |
-| 4 Database link and templates | Templates done; generic SQL source adapter done (any DB-API driver, queries in the config) – needs the real database (open question 1) |
+| 4 Database link and templates | Done with the portal's own order database (Orders screen, CSV import); the generic SQL adapter for the company database is ready (open question 1) |
 | 5 Pilot | Operator guide (`docs/operator-guide.md`, DE/EN) and Windows start/backup tasks ready; pilot not started |
 
 **The EzCad SDK signatures match the 2018 EzCad2 SDK manual** (see `docs/sdk-notes.md`): Unicode strings,
@@ -55,7 +55,8 @@ python scripts/run_demo.py
 
 Open http://127.0.0.1:8700 and sign in as `op` / `operator-demo` (operator) or
 `admin` / `admin-demo`. The demo runs the agent with a simulated laser (3 s per mark,
-door closed), five sample order lines and one active template.
+door closed) in a 120 × 80 mm field, nine sample order lines and two templates; select the
+six TAG lines of order V26-0412 with template `tag_schild` to mark them in one run.
 
 Tests: `python -m pytest`.
 
@@ -98,7 +99,23 @@ py -3-64 -m pip install ".[backend]" # portal, 64-bit
    `station_hosts` can load, preview and mark; office PCs can prepare jobs and read history.
 5. `scripts/install_portal_tasks.ps1` registers the portal at system start and the nightly backup.
 
+### Orders and templates
+
+The values to mark come from a **source**. By default it is the portal's own order database
+(`source: "local"`): orders and positions are entered on the **Orders** screen or imported
+from CSV (`order_no;position;part_type;<value columns>`, also `Auftrag;Pos;Teiletyp`).
+
+Each named text object of a template maps to a value column (`tag`) or to a composed value
+(`=DN{dn} PN{pn} {material}`, with `{today} {date} {year} {yy} {month} {day} {week}`).
+On the **Queue** screen an entry is opened with the template chosen at the top, or the one
+assigned to its part type. Several entries selected together with one template are laid out
+side by side and marked in **one run**: the grid follows the template's plate size and gap,
+limited by the laser field (`field_width_mm`, `field_height_mm`) and an optional jig size;
+more entries than fit become several runs. Each plate keeps its own job and log entries.
+
 ### Source database
+
+The local order database is exchanged for the company database by configuration only:
 
 Set `source` to `sql:<connection string>`, `source_driver` to the Python DB-API module and
 `source_queries` to three queries (`search`, `get`, `order`) with `:name` placeholders; each
@@ -124,6 +141,9 @@ table names. Use a read-only database user.
 | Door check on top of the interlock | `Controller.mark` (`door_input_bit`) |
 | Rotating log of every DLL call | `agent/system.py` (`LoggingDriver`) |
 | DLL in a child process: a hang or crash is killed, Reset + Connect start a new one | `agent/driver_host.py` |
+| Template fields filled from the source: column or `=composed` value | `common/fill.py`, `Portal.fill_values` |
+| Several plates per run: grid layout, one log entry per plate, Stop ends the run | `Portal.create_batches`, `Controller.mark` |
+| Local order database, CSV import/export | `backend/source.py` (`LocalSource`) |
 
 ## Not done yet
 
