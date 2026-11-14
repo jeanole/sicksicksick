@@ -47,12 +47,14 @@ the header that belongs to it.
 
 ## The program for the laser PC
 
-The program is built on a Linux build machine, not on GitHub:
-`packaging/build_windows_with_wine.sh` builds `laserportal.exe` with 32-bit Windows Python 3.8
-under Wine, tests the exe against the stand-in DLL, and zips it as
-`release/LaserPortal-<version>-win32.zip`. GitHub only publishes it: the zip is attached to a
-GitHub Release (Releases page). It runs on Windows 7 SP1 (with update KB2999226) up to
-Windows 11, without installing Python. Windows 7 is not officially supported by the packaging tool, so the
+The program is built locally, not on GitHub:
+
+- **On Windows:** `packaging\build_windows.cmd` (needs 32-bit Python 3.8.10 from python.org)
+  builds `dist\LaserPortal\laserportal.exe` and `release\LaserPortal-<version>-win32.zip`.
+- **On Linux:** `packaging/build_windows_with_wine.sh` does the same under Wine and also tests
+  the exe against the stand-in DLL.
+
+It runs on Windows 7 SP1 (with update KB2999226) up to Windows 11, without installing Python. Windows 7 is not officially supported by the packaging tool, so the
 first start on the machine is the real test.
 
 Double-clicking `laserportal.exe` opens a numbered menu (German or English) with the same

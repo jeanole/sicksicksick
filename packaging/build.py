@@ -1,7 +1,10 @@
 """Build the laser PC program folder with PyInstaller.
 
-    pip install -e . pyinstaller
-    python packaging/build.py            -> dist/LaserPortal/ (laserportal.exe + docs)
+    pip install ".[backend]" pyinstaller
+    python packaging/build.py [--zip]    -> dist/LaserPortal/ (laserportal.exe + docs)
+                                            --zip: also release/LaserPortal-<version>-win32.zip + .sha256
+
+On Windows: packaging\build_windows.cmd does all of it. On Linux: packaging/build_windows_with_wine.sh.
 
 On the build server this runs in 32-bit Python 3.8 (MarkEzd.dll is 32-bit; 3.8 is the
 last Python for Windows 7).
@@ -46,6 +49,18 @@ def main() -> None:
         shutil.copy(os.path.join("docs", f), docs)
     shutil.copy(os.path.join("packaging", "LIESMICH.txt"), out)
     print("built: %s" % os.path.abspath(out))
+    if "--zip" in sys.argv:
+        import hashlib
+
+        from laserportal import __version__
+
+        os.makedirs("release", exist_ok=True)
+        base = os.path.join("release", "LaserPortal-%s-win32" % __version__)
+        zip_path = shutil.make_archive(base, "zip", "dist", "LaserPortal")
+        digest = hashlib.sha256(open(zip_path, "rb").read()).hexdigest()
+        with open(zip_path + ".sha256", "w") as f:
+            f.write("%s  %s\n" % (digest, os.path.basename(zip_path)))
+        print("zip: %s\nsha256: %s" % (os.path.abspath(zip_path), digest))
 
 
 if __name__ == "__main__":
