@@ -11,7 +11,10 @@ const T = {
     perRun: "Platten je Durchgang", composedHint: "Spalte, oder zusammengesetzt mit = z. B. =DN{dn} PN{pn}. Datum: {today} {date} {year} {yy} {month} {day} {week}",
     newOrder: "Neuer Auftrag", positions: "Positionen", firstPos: "erste Pos.", step: "Schritt", addColumn: "Spalte hinzufügen",
     showClosed: "erledigte zeigen", close: "Erledigt", reopen: "Wieder öffnen", del: "Löschen", importCsv: "CSV importieren", exportCsv: "CSV exportieren",
-    imported: "Importiert", readOnlySource: "Die Aufträge kommen aus der Firmendatenbank und sind hier nur lesbar.", columnName: "Spaltenname",
+    imported: "Importiert",
+    exportTpl: "Exportieren", importHint: ".ezd hochladen oder ein exportiertes Vorlagenpaket (.zip) laden.",
+    placeholderHint: "Tipp: In SIC Laser PC den Text eines benannten Objekts als Platzhalter schreiben, z. B. {tag} oder DN{dn} PN{pn} – beim Hochladen wird daraus die Zuordnung.",
+    takePartTypes: "Teiletypen aus dem Paket übernehmen", notInPackage: "nicht im Paket", notInEzd: "nicht in der .ezd", readOnlySource: "Die Aufträge kommen aus der Firmendatenbank und sind hier nur lesbar.", columnName: "Spaltenname",
     logout: "Abmelden", login: "Anmelden", user: "Benutzer", password: "Passwort",
     search: "Auftrag, Teil oder TAG suchen oder scannen", manual: "Manuelle Eingabe", order: "Auftrag", pos: "Pos.",
     part: "Teiletyp", status: "Status", values: "Werte", template: "Vorlage", noRecords: "Keine offenen Einträge.",
@@ -41,7 +44,10 @@ const T = {
     perRun: "plates per run", composedHint: "Column, or composed with = e.g. =DN{dn} PN{pn}. Date: {today} {date} {year} {yy} {month} {day} {week}",
     newOrder: "New order", positions: "Positions", firstPos: "first pos.", step: "step", addColumn: "Add column",
     showClosed: "show done", close: "Done", reopen: "Reopen", del: "Delete", importCsv: "Import CSV", exportCsv: "Export CSV",
-    imported: "Imported", readOnlySource: "Orders come from the company database and are read-only here.", columnName: "Column name",
+    imported: "Imported",
+    exportTpl: "Export", importHint: "Upload an .ezd, or load an exported template package (.zip).",
+    placeholderHint: "Tip: in SIC Laser PC, write a named object's text as a placeholder, e.g. {tag} or DN{dn} PN{pn} – uploading turns it into the mapping.",
+    takePartTypes: "Take over the package's part types", notInPackage: "not in the package", notInEzd: "not in the .ezd", readOnlySource: "Orders come from the company database and are read-only here.", columnName: "Column name",
     logout: "Sign out", login: "Sign in", user: "User", password: "Password",
     search: "Search or scan order, part or TAG", manual: "Manual entry", order: "Order", pos: "Pos.",
     part: "Part type", status: "Status", values: "Values", template: "Template", noRecords: "No open records.",
@@ -528,13 +534,16 @@ async function viewTemplates() {
   const data = await api("GET", "/api/templates");
   const src = await api("GET", "/api/source");
   const main = $("#main");
-  main.innerHTML = `<div class="card"><h2>${t("upload")}</h2><form id="uf" class="row">
-      <input name="name" placeholder="${t("name")}" required pattern="[A-Za-z0-9_\\-]+"><input type="file" name="file" accept=".ezd" required>
-      <button class="primary">${t("upload")}</button></form></div>
+  main.innerHTML = `<div class="card"><h2>${t("upload")}</h2><p class="muted">${t("importHint")}</p><form id="uf" class="row">
+      <input name="name" placeholder="${t("name")}" pattern="[A-Za-z0-9_\\-]+"><input type="file" name="file" accept=".ezd,.zip" required>
+      <label class="row" style="gap:6px"><input type="checkbox" name="assign_part_types" value="true">${t("takePartTypes")}</label>
+      <button class="primary">${t("upload")}</button></form>
+      <p class="muted">${esc(t("placeholderHint"))}</p></div>
     ${data.templates.map((tp) => `<div class="card" data-tid="${tp.id}"><h2>${esc(tp.name)} v${tp.version}
       ${tp.active ? `<span class="badge b-Marked">${t("active")}</span>` : ""}
       ${tp.changed_on_disk ? `<span class="badge b-Failed">${t("changedOnDisk")}</span>` : ""}</h2>
-      <p class="muted"><code>${esc(tp.ezd_file)}</code> · ${esc(tp.file_hash.slice(0, 12))}</p>
+      <p class="muted"><code>${esc(tp.ezd_file)}</code> · ${esc(tp.file_hash.slice(0, 12))}
+        · <a href="/api/templates/${tp.id}/export">${t("exportTpl")} (.zip)</a></p>
       <div class="row" style="margin-bottom:10px"><span class="muted">${t("layoutHint")}:</span>
         ${[["plate_width_mm", "plateW"], ["plate_height_mm", "plateH"], ["gap_mm", "gap"], ["max_cols", "maxCols"], ["max_rows", "maxRows"]].map(([k, l]) =>
           `<label>${t(l)} <input class="lay" name="${k}" type="number" min="0" step="any" style="width:90px" value="${tp[k] == null ? "" : tp[k]}"></label>`).join("")}
@@ -557,7 +566,11 @@ async function viewTemplates() {
 
   $("#uf").onsubmit = run(async (e) => {
     e.preventDefault();
-    await api("POST", "/api/templates", new FormData(e.target), true);
+    const out = await api("POST", "/api/templates", new FormData(e.target), true);
+    const r = out.import_report;
+    if (r) toast(`${t("imported")}: ${r.from} → ${out.name} v${out.version}`
+      + (r.objects_not_in_package.length ? ` · ${r.objects_not_in_package.join(", ")}: ${t("notInPackage")}` : "")
+      + (r.package_fields_not_in_ezd.length ? ` · ${r.package_fields_not_in_ezd.join(", ")}: ${t("notInEzd")}` : ""), 9000);
     viewTemplates();
   });
   main.querySelectorAll("[data-tid]").forEach((card) => {

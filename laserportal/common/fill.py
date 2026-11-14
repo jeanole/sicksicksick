@@ -74,3 +74,23 @@ def fill(source: Optional[str], record: Dict[str, str], now: Optional[dt.date] =
         if name is not None:
             out.append(values.get(name, ""))
     return "".join(out), missing
+
+
+def from_placeholder_text(text: Optional[str]) -> Optional[str]:
+    """Mapping taken from a text object designed with placeholders in SIC Laser PC.
+
+    "{tag}" -> "tag" (a plain column); "DN{dn} PN{pn}" -> "=DN{dn} PN{pn}"; text without
+    placeholders -> None (nothing to take over).
+    """
+    if not text or "{" not in text:
+        return None
+    try:
+        parts = list(string.Formatter().parse(text))
+    except ValueError:
+        return None
+    names = [name for _lit, name, _spec, _conv in parts if name]
+    if not names:
+        return None
+    if len(parts) == 1 and parts[0][0] == "" and parts[0][1] and not parts[0][2] and not parts[0][3]:
+        return parts[0][1]
+    return "=" + text

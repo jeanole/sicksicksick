@@ -372,12 +372,23 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.list_templates()
 
     @app.post("/api/templates")
-    async def template_upload(name: str = Form(...), file: UploadFile = File(...),
-                              user: Dict = Depends(role("admin"))):
-        if not file.filename.lower().endswith(".ezd"):
-            raise HTTPException(422, "expected an .ezd file")
+    async def template_upload(name: str = Form(""), file: UploadFile = File(...),
+                              assign_part_types: bool = Form(False), user: Dict = Depends(role("admin"))):
         data = await file.read()
+        fname = file.filename.lower()
+        if fname.endswith(".zip"):  # a template package exported from a portal
+            return portal.import_template(data, user, name or None, assign_part_types)
+        if not fname.endswith(".ezd"):
+            raise HTTPException(422, "expected an .ezd file or a template package (.zip)")
+        if not name:
+            raise HTTPException(422, "give the template a name")
         return portal.upload_template(name, data, user)
+
+    @app.get("/api/templates/{template_id}/export")
+    def template_export(template_id: int, _u: Dict = Depends(role("admin"))):
+        data, filename = portal.export_template(template_id)
+        return Response(content=data, media_type="application/zip",
+                        headers={"Content-Disposition": "attachment; filename=%s" % filename})
 
     @app.put("/api/templates/{template_id}/fields")
     def template_fields(template_id: int, body: List[FieldPatch], _u: Dict = Depends(role("admin"))):

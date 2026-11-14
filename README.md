@@ -113,6 +113,18 @@ side by side and marked in **one run**: the grid follows the template's plate si
 limited by the laser field (`field_width_mm`, `field_height_mm`) and an optional jig size;
 more entries than fit become several runs. Each plate keeps its own job and log entries.
 
+### Template files
+
+- **Placeholders in the design:** in SIC Laser PC, name a text object and write its text as a
+  placeholder, e.g. `{tag}` or `DN{dn} PN{pn}`. Uploading the `.ezd` turns that into the
+  mapping (`tag`, or the composed value `=DN{dn} PN{pn}`); a placeholder in a new version wins
+  over the mapping copied from the previous one. Objects without one are mapped by hand.
+  (Needs `lmc1_GetTextByName`, missing from the 2009 SDK.)
+- **Save / load:** *Export* on the Templates screen saves a template as one `.zip`
+  (`template.ezd` + `template.json` with mapping, plate layout and part types). Uploading such a
+  `.zip` loads it as a new, inactive version – on the same or another laser PC – optionally with
+  its part-type assignments. The `.ezd` is checked against the package's checksum.
+
 ### Source database
 
 The local order database is exchanged for the company database by configuration only:

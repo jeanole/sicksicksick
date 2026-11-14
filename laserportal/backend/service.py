@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import time
 import uuid
+import zipfile
 from typing import Dict, List, Optional
 
 from .. import __version__
@@ -121,13 +122,95 @@ class Portal:
             for o in objects:
                 p = prev_fields.get(o["name"], {})
                 variable = None if o.get("variable") is None else int(bool(o["variable"]))
+                # A placeholder designed into the text object ({tag}, DN{dn} PN{pn}) wins over the
+                # mapping of the previous version: the designer changed it on purpose.
+                source = fill_rules.from_placeholder_text(o.get("text")) or p.get("source_column")
                 conn.execute(
                     "INSERT INTO template_field (template_id, object_name, source_column, max_length, required,"
                     " example, kind, charset, variable) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (tid, o["name"], p.get("source_column"), p.get("max_length"), p.get("required", 1),
-                     p.get("example") or o.get("text"), p.get("kind", "text"), p.get("charset"), variable),
+                    (tid, o["name"], source, p.get("max_length"), p.get("required", 1),
+                     o.get("text") or p.get("example"), p.get("kind", "text"), p.get("charset"), variable),
                 )
             return self._template(conn, tid)
+
+    # -- template files: export / import ------------------------------------------------
+
+    PACKAGE_FORMAT = "laserportal-template"
+
+    def export_template(self, template_id: int) -> tuple:
+        """One .zip: template.ezd and template.json (field mapping, plate layout, part types)."""
+        with self.db.connect() as conn:
+            t = self._template(conn, template_id)
+            parts = [r["part_type"] for r in conn.execute(
+                "SELECT part_type FROM part_template WHERE template_name = ? ORDER BY part_type", (t["name"],))]
+        path = os.path.join(self.template_dir, t["ezd_file"])
+        if t["file_missing"]:
+            raise PortalError(409, "the .ezd file is missing from the template folder")
+        with open(path, "rb") as f:
+            ezd = f.read()
+        meta = {
+            "format": self.PACKAGE_FORMAT, "format_version": 1, "app_version": __version__,
+            "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "name": t["name"], "version": t["version"],
+            "ezd_file": "template.ezd", "ezd_sha256": hashlib.sha256(ezd).hexdigest(),
+            "fields": [{k: f[k] for k in ("object_name", "source_column", "max_length", "required", "example",
+                                          "kind", "charset", "variable")} for f in t["fields"]],
+            "layout": {k: t.get(k) for k in LAYOUT_KEYS},
+            "part_types": parts,
+        }
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("template.json", json.dumps(meta, ensure_ascii=False, indent=2))
+            z.writestr("template.ezd", ezd)
+        return buf.getvalue(), "%s_v%d.zip" % (t["name"], t["version"])
+
+    def import_template(self, data: bytes, user: Dict, name: Optional[str] = None,
+                        assign_part_types: bool = False) -> Dict:
+        """Load a template package as a new version (inactive), with its mapping and layout."""
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                meta = json.loads(z.read("template.json").decode("utf-8"))
+                ezd = z.read(meta.get("ezd_file") or "template.ezd")
+        except (zipfile.BadZipFile, KeyError, ValueError) as e:
+            raise PortalError(422, "not a template package (.zip with template.json and the .ezd): %s" % e)
+        if meta.get("format") != self.PACKAGE_FORMAT:
+            raise PortalError(422, "not a laserportal template package")
+        if meta.get("ezd_sha256") and hashlib.sha256(ezd).hexdigest() != meta["ezd_sha256"]:
+            raise PortalError(422, "the .ezd in the package does not match its checksum")
+        t = self.upload_template(name or meta["name"], ezd, user)
+        by_name = {f["object_name"]: f for f in meta.get("fields", [])}
+        here = {f["object_name"] for f in t["fields"]}
+        updates = []
+        for f in t["fields"]:
+            m = by_name.get(f["object_name"])
+            if m is None:
+                continue
+            u = {k: m.get(k) for k in ("max_length", "required", "kind", "charset") if k in m}
+            if not f["source_column"] and m.get("source_column"):  # a placeholder in the .ezd still wins
+                u["source_column"] = m["source_column"]
+            if f["variable"] is None and m.get("variable") is not None:
+                u["variable"] = m["variable"]
+            u["object_name"] = f["object_name"]
+            updates.append(u)
+        if updates:
+            self.update_fields(t["id"], updates)
+        layout = {k: v for k, v in (meta.get("layout") or {}).items() if k in LAYOUT_KEYS and v is not None}
+        if layout:
+            self.update_layout(t["id"], layout)
+        assigned = []
+        if assign_part_types:
+            for pt in meta.get("part_types", []):
+                self.assign_part_type(pt, t["name"])
+                assigned.append(pt)
+        with self.db.connect() as conn:
+            out = self._template(conn, t["id"])
+        out["import_report"] = {
+            "from": "%s v%s" % (meta.get("name"), meta.get("version")),
+            "objects_not_in_package": sorted(here - set(by_name)),
+            "package_fields_not_in_ezd": sorted(set(by_name) - here),
+            "part_types_in_package": meta.get("part_types", []),
+            "part_types_assigned": assigned,
+        }
+        return out
 
     def update_fields(self, template_id: int, fields: List[Dict]) -> Dict:
         allowed = ("source_column", "max_length", "required", "example", "kind", "charset", "variable")
