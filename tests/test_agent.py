@@ -322,10 +322,11 @@ def test_rotation_centre_is_the_plate_not_the_field(tdir):
     c = Controller(MockDriver(mark_seconds=0.05), str(tdir), input_poll_seconds=0, call_timeout=5)
     try:
         c.connect()
-        st = c.load_job("J", "boxed.ezd", {"SERIAL": "A1"}, FIELDS)
+        one = [{"name": "SERIAL", "max_length": 10}]
+        st = c.load_job("J", "boxed.ezd", {"SERIAL": "A1"}, one)
         assert (st["job"]["align"]["cx"], st["job"]["align"]["cy"]) == (40.0, 20.0)
         c.unload_job()
-        st = c.load_job("J", "boxed.ezd", {"SERIAL": "A1"}, FIELDS, align={"cx": 5, "cy": 5})
+        st = c.load_job("J", "boxed.ezd", {"SERIAL": "A1"}, one, align={"cx": 5, "cy": 5})
         assert (st["job"]["align"]["cx"], st["job"]["align"]["cy"]) == (5.0, 5.0)  # saved centre wins
     finally:
         c.shutdown()
