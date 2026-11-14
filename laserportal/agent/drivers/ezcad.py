@@ -65,7 +65,7 @@ C_SIGS = {
     "lmc1_ReadPort": ("int", ["WORD*"]),
 }
 # Not in every SDK version (see tools/smoke_test.py).
-OPTIONAL = {"lmc1_StopMark"}
+OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName"}  # both missing from the 2009 SDK
 
 
 class EzCadDriver(Driver):
@@ -106,7 +106,8 @@ class EzCadDriver(Driver):
                  "WORD*": ctypes.POINTER(ctypes.c_ushort)}
         for fname, (ret, args) in C_SIGS.items():
             if fname in OPTIONAL and not hasattr(dll, fname):
-                self.stop_supported = False
+                if fname == "lmc1_StopMark":
+                    self.stop_supported = False
                 continue
             fn = getattr(dll, fname)
             fn.argtypes = [types[a] for a in args]
@@ -156,6 +157,9 @@ class EzCadDriver(Driver):
             if dll.lmc1_GetEntityName(idx, name_buf) != 0 or not self._text(name_buf):
                 continue  # unnamed objects cannot be filled by name
             name = self._text(name_buf)
+            if not hasattr(dll, "lmc1_GetTextByName"):  # 2009 SDK: cannot tell text objects apart
+                objects.append(TextObject(name, None, None))
+                continue
             text_buf = self._buf()
             if dll.lmc1_GetTextByName(self._s(name), text_buf) != 0:
                 continue  # named, but not a text object (NOTTEXT)

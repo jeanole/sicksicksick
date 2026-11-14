@@ -57,7 +57,7 @@ C_SIGS = {
 }
 # Not in every SDK version. Older MarkEzdDll.h copies have no lmc1_StopMark: there a running
 # mark is stopped through messages to the owner window passed to lmc1_Initial.
-OPTIONAL = {"lmc1_StopMark"}
+OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName"}  # both missing from the 2009 SDK
 
 # ============================================================================ header check
 
@@ -138,9 +138,13 @@ def check_header(path: str) -> int:
     for fname, (ret, args) in C_SIGS.items():
         d = decls.get(re.sub(r"[^a-z0-9]", "", fname.lower()))
         if d is None:
-            if fname in OPTIONAL:
+            if fname == "lmc1_StopMark":
                 print("WARNING   %s  -- not in this header: this SDK version cannot stop a mark from a second "
-                      "thread. Ask SIC Marking for a current SDK (EzCad 2.14.x); spec section 5 needs Stop." % fname)
+                      "thread. The 2018 SDK manual documents it (p. 6): ask SIC Marking for that SDK version; "
+                      "spec section 5 needs Stop." % fname)
+            elif fname in OPTIONAL:
+                print("WARNING   %s  -- not in this header (older SDK); the agent then treats every named "
+                      "object as a text object." % fname)
             else:
                 print("MISSING   %s  -- not in the header; the project calls it" % fname)
                 problems += 1
@@ -179,8 +183,8 @@ def check_header(path: str) -> int:
     elif strings == {"wide"}:
         print("Strings: wchar_t* -> default settings are right.")
     else:
-        print("Strings: TCHAR -> width depends on how the DLL was built. Default is Unicode; if loading the "
-              ".ezd file fails with code 12, try --ansi.")
+        print("Strings: TCHAR -> the SDK manual says MarkEzd.dll's TCHAR is UNICODE: default settings are right. "
+              "(If loading the .ezd file still fails with code 12, try --ansi.)")
     print("\n%s" % ("NO MISMATCH: go on to step B." if problems == 0 else
                     "%d PROBLEM(S): correct C_SIGS here AND in laserportal/agent/drivers/ezcad.py first." % problems))
     return problems
@@ -311,7 +315,7 @@ def smoke(args) -> None:
             if d.dll.lmc1_GetEntityName(i, b) == 0 and d.text(b):
                 names.append(d.text(b))
         log("%d objects, named: %s" % (count, names))
-        for n in names:
+        for n in names if hasattr(d.dll, "lmc1_GetTextByName") else []:
             b = d.buf()
             if d.dll.lmc1_GetTextByName(d.s(n), b) == 0:
                 log("  text object %r = %r" % (n, d.text(b)))

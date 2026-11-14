@@ -27,7 +27,8 @@ changes nothing above it.
 | 4 Database link and templates | Templates done; source database is a stand-in (`sqlite:`) until open question 1 is answered |
 | 5 Pilot | Not started |
 
-**The EzCad SDK signatures have been checked against one public copy of `MarkEzdDll.h`**
+**The EzCad SDK signatures match the 2018 EzCad2 SDK manual** (see `docs/sdk-notes.md`): Unicode strings,
+`lmc1_StopMark` documented (the 2009 manual lacks it). They were also checked against one public copy of `MarkEzdDll.h`
 ([9825145914/fop3d](https://github.com/9825145914/fop3d/blob/master/MarkEzdDll.h), undated, older SDK).
 That copy shows:
 
@@ -35,8 +36,8 @@ That copy shows:
   (now the default; a Stack Overflow answer also uses cdecl).
 - **No `lmc1_StopMark`.** In that SDK version a running mark is stopped through messages to
   the owner window passed to `lmc1_Initial`. Spec section 5 needs Stop, so ask SIC Marking
-  (+33 4 72 54 80 00) for the SDK that matches SIC Laser PC on this XLbox (built 2018); newer
-  EzCad2 SDKs document `lmc1_StopMark`. Without it the agent reports `stop_supported: false`
+  (+33 4 72 54 80 00) for the SDK that matches SIC Laser PC on this XLbox (built 2018); the
+  2018 SDK manual documents `lmc1_StopMark`. Without it the agent reports `stop_supported: false`
   and the Job screen tells the operator to use the emergency stop.
 - `lmc1_GetPrevBitmap` returns an MFC `CBitmap*`, which Python cannot use safely, so the
   preview shows the values to mark rather than the layout.

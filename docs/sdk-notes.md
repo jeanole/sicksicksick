@@ -1,0 +1,43 @@
+# EzCad2 SDK (MarkEzd.dll) – what the project relies on
+
+Sources (page numbers are PDF pages):
+- **2018 manual**: *Explain for SDK*, Beijing JCZ, 47 pages, created 23 Aug 2018 (circulates
+  as "Ezcad2 SDK Manual", Scribd document 642490283). The XLbox was built in 2018.
+- **2009 manual**: *Dynamic Link Library for developing software*, 23 pages, created 3 Apr 2009
+  (Scribd document 219503961). Has no `lmc1_StopMark` and no `lmc1_GetTextByName`.
+- A public copy of `MarkEzdDll.h`: [9825145914/fop3d](https://github.com/9825145914/fop3d/blob/master/MarkEzdDll.h),
+  undated, between the two: has `lmc1_GetTextByName`, no `lmc1_StopMark`.
+
+None is confirmed to be the version installed with SIC Laser PC on the XLbox; the header
+check in milestone 1 decides (`tools/smoke_test.py --check-header`). The agent copes with
+both optional functions missing, but without `lmc1_StopMark` the Stop button cannot work.
+
+| Function | Manual definition | Page | Used for |
+| --- | --- | --- | --- |
+| `lmc1_Initial` | `int lmc1_Initial(TCHAR* strEzCadPath, BOOL bTestMode, HWND hOwenWnd)` | 2 | connect |
+| `lmc1_Close` | `int lmc1_Close()` | 3 | release, reset |
+| `lmc1_LoadEzdFile` | `int lmc1_LoadEzdFile(TCHAR* strFileName)` | 7 | load job / inspect template |
+| `lmc1_GetEntityCount` | `int lmc1_GetEntityCount()` – returns the count | 10 | list text objects |
+| `lmc1_GetEntityName` | `int lmc1_GetEntityName(int nEntityIndex, TCHAR szEntName[256])` | 10 | list text objects |
+| `lmc1_ChangeTextByName` | `int lmc1_ChangeTextByName(TCHAR* strTextName, TCHAR* strTextNew)` | 15 | fill fields |
+| `lmc1_GetTextByName` | `int lmc1_GetTextByName(TCHAR* strTextName, TCHAR* strEntText[256])` | 15 | tell text objects apart (not in 2009) |
+| `lmc1_RedLightMark` | `int lmc1_RedLightMark()` | 6 | red-light preview |
+| `lmc1_Mark` | `int lmc1_Mark(BOOL bFlyMark)` – "will not return back until marking complete" | 4 | mark |
+| `lmc1_StopMark` | `int lmc1_StopMark()` – "stop laser shoot or red light" | 6 | Stop (2018 manual only; not in 2009 or the header copy) |
+| `lmc1_ReadPort` | `int lmc1_ReadPort(WORD& data)` | 14 | door input |
+
+Facts taken from the manual:
+
+- **Strings:** "The entire TCHAR object in MarkEzd.dll must be UNICODE." (both manuals, p. 2) → `string_encoding: "unicode"`.
+- **Owner window:** `hOwenWnd` is "the window that has the focus. It is used to check the user's
+  stop messages." (both manuals, p. 2). The agent passes the desktop window; `--owner-window none` in the smoke
+  test tries NULL (error 13 `LMC1_ERR_OWENWNDNULL` if refused).
+- **Serial numbers:** `lmc1_TextResetSn(TCHAR* pTextName)` exists (2018, p. 15), so text objects can be
+  serial counters run by the DLL. Spec section 7: such objects block template activation.
+- **Preview:** `lmc1_GetPrevBitmap` returns an MFC `CBitmap*` (p. 7) – not used; the agent
+  previews the values instead.
+- **`lmc1_IsMarking`** returns C++ `bool` (2018, p. 6) – not used.
+- **Calling convention:** not stated. The manual's example (p. 41) loads functions through
+  function-pointer typedefs; the public header declares those without a convention, i.e. cdecl.
+  → `calling_convention: "cdecl"`; the header check confirms on site.
+- Error codes 0–19 (both manuals, p. 1–2) match `ERROR_NAMES` in `laserportal/agent/drivers/ezcad.py`.
