@@ -1,6 +1,6 @@
 """Demo: agent with a simulated laser and the portal with sample orders, in one process.
 
-    laserportal.exe demo        or        python scripts/run_demo.py
+    sickshitserver.exe demo        or        python scripts/run_demo.py
     then open http://127.0.0.1:8700 - users: admin / admin-demo, op / operator-demo
 """
 
@@ -80,13 +80,13 @@ def main(root: str = "demo-data", open_browser: bool = False) -> None:
     portal.assign_part_type("BLENDE", "blende_typenschild")
     portal.start_background()
 
+    from .launcher import serve
+
     app = create_app(portal, auth, ["127.0.0.1", "::1"])
     print("\nPortal: http://127.0.0.1:8700   users: admin / admin-demo, op / operator-demo\n")
-    if open_browser:
-        import webbrowser
-
-        threading.Timer(1.5, webbrowser.open, args=("http://127.0.0.1:8700",)).start()
-    uvicorn.run(app, host="127.0.0.1", port=8700, log_level="warning")
+    restart = serve(app, "127.0.0.1", 8700, "http://127.0.0.1:8700", log_level="warning", open_browser=open_browser)
+    driver.close()  # the mock DLL's child process ends with the demo
+    return restart
 
 
 if __name__ == "__main__":

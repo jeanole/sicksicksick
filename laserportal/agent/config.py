@@ -2,7 +2,7 @@
 
 Example JSON (pass with --config):
     {"driver": "ezcad", "ezcad_dir": "C:/Program Files (x86)/SIC Laser PC",
-     "template_dir": "D:/laserportal/templates", "api_key": "...", "door_input_bit": 3}
+     "template_dir": "D:/sickshitserver/templates", "api_key": "...", "door_input_bit": 3}
 """
 
 from __future__ import annotations

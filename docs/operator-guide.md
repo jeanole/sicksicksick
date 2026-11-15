@@ -67,7 +67,7 @@ und der **Verlauf** (mit CSV-Export) ansehen.
 
 ---
 
-# Laser marking portal – operator quick guide
+# SickShitServer – operator quick guide
 
 **Safety first:** door, emergency stop and laser enable work as before. **STOP** in the portal
 is a convenience – in an emergency always press the **emergency stop**.

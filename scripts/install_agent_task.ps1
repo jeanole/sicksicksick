@@ -1,11 +1,11 @@
 # Starts the agent at logon of the station's Windows account (spec section 9).
 # Not a Windows service: EzCad DLLs can open message boxes, which hang a service.
 # Run once, as the station account, from the repository folder:
-#   powershell -ExecutionPolicy Bypass -File scripts\install_agent_task.ps1 -Python "C:\Python38-32\pythonw.exe" -Config "D:\laserportal\agent.json"
+#   powershell -ExecutionPolicy Bypass -File scripts\install_agent_task.ps1 -Python "C:\Python38-32\pythonw.exe" -Config "D:\sickshitserver\agent.json"
 param(
     [Parameter(Mandatory=$true)][string]$Python,   # 32-bit pythonw.exe
     [Parameter(Mandatory=$true)][string]$Config,
-    [string]$TaskName = "LaserPortal Agent"
+    [string]$TaskName = "SickShitServer Agent"
 )
 $repo = Split-Path -Parent $PSScriptRoot
 $action = New-ScheduledTaskAction -Execute $Python -Argument "-m laserportal.agent --config `"$Config`"" -WorkingDirectory $repo

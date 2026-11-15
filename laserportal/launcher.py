@@ -1,18 +1,18 @@
-"""laserportal.exe: everything the laser PC needs, in one program.
+"""sickshitserver.exe: everything the laser PC needs, in one program.
 
-    laserportal.exe init           first start: settings file, data folder, admin user
-    laserportal.exe check          what is set up, what is found, what is still unclear
-    laserportal.exe run            agent + portal, opens the browser (what the station starts at logon)
-    laserportal.exe install        start at logon (Startup folder) and nightly backup (scheduled task)
-    laserportal.exe uninstall      remove both again
-    laserportal.exe smoke-test ... milestone 1 smoke test (tools/smoke_test.py; --ezcad-dir from the settings)
-    laserportal.exe check-header F compare the SDK header with what the agent calls
-    laserportal.exe demo           simulated laser with sample orders, to try the portal
-    laserportal.exe create-user NAME --role operator
-    laserportal.exe backup         copy database and templates to backup.dir now
-    laserportal.exe agent | portal one part only (run starts both)
+    sickshitserver.exe init           first start: settings file, data folder, admin user
+    sickshitserver.exe check          what is set up, what is found, what is still unclear
+    sickshitserver.exe run            agent + portal, opens the browser (what the station starts at logon)
+    sickshitserver.exe install        start at logon (Startup folder) and nightly backup (scheduled task)
+    sickshitserver.exe uninstall      remove both again
+    sickshitserver.exe smoke-test ... milestone 1 smoke test (tools/smoke_test.py; --ezcad-dir from the settings)
+    sickshitserver.exe check-header F compare the SDK header with what the agent calls
+    sickshitserver.exe demo           simulated laser with sample orders, to try the portal
+    sickshitserver.exe create-user NAME --role operator
+    sickshitserver.exe backup         copy database and templates to backup.dir now
+    sickshitserver.exe agent | portal one part only (run starts both)
 
-All commands read laserportal.json next to the program (or --config FILE).
+All commands read sickshitserver.json next to the program (or --config FILE).
 """
 
 from __future__ import annotations
@@ -41,7 +41,9 @@ def program_dir() -> str:
 
 
 def default_config_path() -> str:
-    return os.path.join(program_dir(), "laserportal.json")
+    path = os.path.join(program_dir(), "sickshitserver.json")
+    old = os.path.join(program_dir(), "laserportal.json")  # written by 0.1.0, before the rename
+    return old if not os.path.isfile(path) and os.path.isfile(old) else path
 
 
 def self_command(*args: str) -> List[str]:
@@ -55,7 +57,7 @@ def load(path: str):
     from .app_config import AppConfig
 
     if not os.path.isfile(path):
-        sys.exit("No settings file at %s.\nRun 'laserportal.exe init' first." % path)
+        sys.exit("No settings file at %s.\nRun 'sickshitserver.exe init' first." % path)
     try:
         cfg = AppConfig.load(path)
     except ValueError as e:
@@ -103,95 +105,29 @@ def cmd_init(path: str, admin_user: Optional[str] = None, admin_password: Option
                 print("Too short, or the two did not match.")
         Auth(db, 12).create_user(name, pw, "admin")
         print("Admin %s created." % name)
-    print("\nNext: edit %s (values marked UNCLEAR), then run 'laserportal.exe check'." % path)
-
-
-def _dll_bits(path: str) -> Optional[int]:
-    try:
-        with open(path, "rb") as f:
-            head = f.read(4096)
-        pe = struct.unpack_from("<I", head, 0x3C)[0]
-        machine = struct.unpack_from("<H", head, pe + 4)[0]
-        return {0x14C: 32, 0x8664: 64}.get(machine)
-    except (OSError, struct.error):
-        return None
-
-
-def _port_free(port: int) -> bool:
-    s = socket.socket()
-    try:
-        s.bind(("127.0.0.1", port))
-        return True
-    except OSError:
-        return False
-    finally:
-        s.close()
+    print("\nNext: edit %s (values marked UNCLEAR), then run 'sickshitserver.exe check'." % path)
 
 
 def cmd_check(path: str) -> int:
-    from .agent.system import make_board_owner_check
-    from .backend.db import Database
+    """What is set up, what is found, what is still unclear (the same checks as the Settings screen)."""
+    from .station_setup import checks
 
     cfg = load(path)
-    problems = 0
-
-    def line(ok, text):
-        nonlocal problems
-        mark = {True: "ok  ", False: "FAIL", None: "note"}[ok]
-        if ok is False:
+    print("sickshitserver %s, Python %s %d-bit, settings %s\n" % (__version__, sys.version.split()[0],
+                                                                 struct.calcsize("P") * 8, cfg.path))
+    problems, group = 0, None
+    for c in checks(cfg):
+        if c["group"] != group:
+            group = c["group"]
+            title = "Still to confirm on site (docs/milestone1-record.md)" if group == "To confirm on site" else group
+            print(title if group == "Laser" else "\n" + title)
+        if group == "To confirm on site":
+            print("  -     %s" % c["text"])
+            continue
+        if c["ok"] is False:
             problems += 1
-        print("  %s  %s" % (mark, text))
-
-    print("laserportal %s, Python %s %d-bit, settings %s\n" % (__version__, sys.version.split()[0],
-                                                              struct.calcsize("P") * 8, cfg.path))
-    laser = cfg.v["laser"]
-    print("Laser")
-    line(True if laser["driver"] in ("ezcad", "mock") else False, "driver: %s" % laser["driver"])
-    if laser["driver"] == "ezcad":
-        d = cfg.find_ezcad_dir()
-        dll = os.path.join(d, laser["dll_name"]) if d else ""
-        if not d:
-            line(False, "MarkEzd.dll not found: set laser.ezcad_dir to the SIC Laser PC folder")
-        else:
-            bits = _dll_bits(dll)
-            line(True, "DLL: %s%s" % (dll, "" if laser["ezcad_dir"] else " (found automatically)"))
-            line(bits == 32 if bits else None, "DLL is %s-bit" % (bits or "?"))
-            line(struct.calcsize("P") == 4, "this program is %d-bit (the DLL needs 32-bit)" % (struct.calcsize("P") * 8))
-            headers = [os.path.join(d, n) for n in ("MarkEzdDll.h", "MarkEzd.h") if os.path.isfile(os.path.join(d, n))]
-            line(None, "SDK header: %s" % (headers[0] + " -> run 'laserportal.exe check-header'" if headers
-                                          else "not in that folder (ask SIC Marking for the SDK)"))
-        owner = make_board_owner_check(laser["board_owner_processes"])()
-        line(None if owner else True, "SIC Laser PC is %s" % ("running (%s): the agent will not connect" % owner
-                                                               if owner else "not running"))
-    print("\nProgram")
-    for mod in ("laserportal.agent.api", "laserportal.agent.driver_host", "laserportal.backend.app",
-                "laserportal.backend.agent_client", "laserportal.demo"):
-        try:
-            importlib.import_module(mod)
-        except Exception as e:  # noqa: BLE001 - a broken build must show here, not at start
-            line(False, "%s cannot be loaded: %s" % (mod, e))
-            break
-    else:
-        line(True, "all parts load")
-    print("\nStation")
-    st = cfg.v["station"]
-    for p in (st["port"], st["agent_port"]):
-        line(True if _port_free(int(p)) else None, "port %s %s" % (p, "free" if _port_free(int(p))
-                                                                   else "in use (laserportal already running?)"))
-    db = Database(cfg.portal().db_path)
-    with db.connect() as conn:
-        admins = conn.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1").fetchone()[0]
-        users = conn.execute("SELECT COUNT(*) FROM users WHERE active = 1").fetchone()[0]
-    line(admins > 0, "%d user(s), %d admin(s)%s" % (users, admins, "" if admins else ": run 'laserportal.exe init'"))
-    line(bool(cfg.v["security"]["api_key"]), "API key %s" % ("set" if cfg.v["security"]["api_key"] else
-                                                            "missing: run 'laserportal.exe init' or set security.api_key"))
+        print("  %s  %s" % ({True: "ok  ", False: "FAIL", None: "note"}[c["ok"]], c["text"]))
     print("  data: %s" % cfg.data_dir)
-    unclear = cfg.unclear()
-    print("\nStill to confirm on site (docs/milestone1-record.md)")
-    for key, value, why in unclear:
-        print("  -     %-28s %s" % (key, why))
-    if not unclear:
-        print("  nothing")
     print("\n%s" % ("Ready." if problems == 0 else "%d problem(s) above." % problems))
     return 1 if problems else 0
 
@@ -218,7 +154,7 @@ def _process_alive(pid: int) -> bool:
 
 
 def _exit_with_parent() -> None:
-    """The agent must not outlive 'laserportal.exe run': it would keep the laser board."""
+    """The agent must not outlive 'sickshitserver.exe run': it would keep the laser board."""
     pid = int(os.environ.get("LASERPORTAL_PARENT_PID", "0") or 0)
     if not pid:
         return
@@ -239,31 +175,167 @@ def run_agent(cfg) -> None:
     agent_run(cfg.agent())
 
 
-def run_portal(cfg, open_browser: bool = False) -> None:
+def web_url(host: str, port: int, scheme: str = "http") -> str:
+    """http://host, with :port only when it is not the standard one (80, or 443 for https)."""
+    standard = 443 if scheme == "https" else 80
+    return "%s://%s%s" % (scheme, host, "" if int(port) == standard else ":%d" % int(port))
+
+
+def lan_urls(host: str, port: int, mdns_name: str = "", scheme: str = "http") -> List[str]:
+    """Addresses office PCs use; none when the portal only listens on this PC."""
+    if host in ("127.0.0.1", "::1", "localhost"):
+        return []
+    urls = []
+    if mdns_name:
+        urls.append(web_url(mdns_name.lower() + ".local", port, scheme))
+    urls.append(web_url(socket.gethostname(), port, scheme))
+    return urls
+
+
+def port_taken_message(port: int, error: Exception) -> str:
+    return ("Port %d is already in use by another program on this PC (%s).\n"
+            "Either end that program, or give the portal another port: station.port in %s.json "
+            "or on the Settings screen, e.g. 8700 (addresses then end in :8700)." % (port, error, APP_NAME.lower()))
+
+
+def listen_sockets(port: int, v4: str = "0.0.0.0", v6: Optional[str] = "::") -> List[socket.socket]:
+    """The portal on the LAN: IPv4 and, where the PC has it, IPv6 as well.
+
+    Windows resolves a PC's name (http://LASERPC) to its IPv6 addresses first; with IPv4
+    only, a client would wait for IPv6 to time out before trying IPv4 (some never do).
+    """
+    s4 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s4.bind((v4, port))
+    except OSError:
+        s4.close()
+        raise
+    socks = [s4]
+    if v6 and socket.has_ipv6:
+        s6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        try:
+            s6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)  # IPv4 has its own socket
+            s6.bind((v6, port))
+            socks.append(s6)
+        except OSError as e:  # no IPv6 on this PC: IPv4 alone is fine
+            log.info("portal on IPv4 only: %s", e)
+            s6.close()
+    return socks
+
+
+def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=None,
+          log_level: str = "info", open_browser: bool = False, mdns_name: str = "") -> bool:
+    """Run the portal until it is stopped, with a tray icon on Windows (open / restart / end).
+
+    URL is this PC's own address (127.0.0.1: the only one that may fire the laser). When the portal
+    listens on the LAN and MDNS_NAME is set, the name is announced as MDNS_NAME.local.
+    Returns True when "restart" was chosen in the tray; the caller restarts once it has cleaned up.
+    """
+    import webbrowser
+
     import uvicorn
 
+    # timeout_graceful_shutdown: an open portal page keeps a live event stream; without a limit
+    # End / Restart would wait for it forever.
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, ssl_certfile=ssl_certfile,
+                                           ssl_keyfile=ssl_keyfile, log_level=log_level,
+                                           timeout_graceful_shutdown=3))
+    wanted = {"restart": False}
+
+    def stop(restart: bool) -> None:
+        wanted["restart"] = restart
+        server.should_exit = True
+
+    if hasattr(app, "state"):
+        app.state.request_restart = lambda: stop(True)  # the Settings screen's "Restart now"
+    lan = lan_urls(host, port, mdns_name, url.split(":", 1)[0])
+    responder = None
+    if lan and mdns_name:
+        from .mdns import Responder
+
+        try:
+            responder = Responder(mdns_name).start()
+        except Exception as e:  # the portal stays reachable by the PC's name and IP
+            log.warning("name %s.local not announced: %s", mdns_name, e)
+            lan = lan[1:]
+    if lan:
+        print("Office PCs: %s" % "  or  ".join(lan), flush=True)
+    tray = None
+    if sys.platform == "win32":
+        from .tray import TrayIcon
+
+        try:
+            tray = TrayIcon(APP_NAME, "%s %s – %s" % (APP_NAME, __version__, lan[0] if lan else url),
+                            lambda: webbrowser.open(url), lambda: stop(True), lambda: stop(False)).start()
+        except Exception as e:  # the server runs without it
+            log.warning("no tray icon: %s", e)
+    if open_browser and not os.environ.get(RESTARTED_ENV):  # a restart does not open a second tab
+        threading.Timer(2.0, webbrowser.open, args=(url,)).start()
+    try:
+        try:
+            if host == "0.0.0.0":
+                sockets = listen_sockets(port)  # LAN: IPv4 and IPv6
+            elif host == "127.0.0.1":
+                sockets = listen_sockets(port, v4=host, v6=None)
+            else:
+                sockets = None  # an unusual setting: uvicorn binds it itself
+        except OSError as e:
+            sys.exit(port_taken_message(port, e))
+        if sockets:
+            server.run(sockets=sockets)
+        else:
+            server.run()
+    finally:
+        if tray:
+            tray.close()
+        if responder:
+            responder.stop()
+    return wanted["restart"]
+
+
+def run_portal(cfg, open_browser: bool = False) -> bool:
+    """The portal in this process; True when a restart was asked for in the tray."""
     from .backend.__main__ import build
     from .backend.app import create_app
 
     pc = cfg.portal()
     _db, auth, portal = build(pc)
     portal.start_background()
-    app = create_app(portal, auth, pc.station_hosts, secure_cookie=bool(pc.ssl_certfile))
-    if open_browser:
-        import webbrowser
-
-        scheme = "https" if pc.ssl_certfile else "http"
-        threading.Timer(2.0, webbrowser.open, args=("%s://127.0.0.1:%d" % (scheme, pc.port),)).start()
-    uvicorn.run(app, host=pc.host, port=pc.port, ssl_certfile=pc.ssl_certfile, ssl_keyfile=pc.ssl_keyfile,
-                log_level="info")
+    app = create_app(portal, auth, pc.station_hosts, secure_cookie=bool(pc.ssl_certfile), settings_path=cfg.path)
+    url = web_url("127.0.0.1", pc.port, "https" if pc.ssl_certfile else "http")
+    return serve(app, pc.host, pc.port, url, ssl_certfile=pc.ssl_certfile, ssl_keyfile=pc.ssl_keyfile,
+                 open_browser=open_browser, mdns_name=pc.mdns_name)
 
 
-def cmd_run(path: str) -> None:
-    """Agent as a child process (32-bit DLL side), portal in this process; restarts the agent if it ends."""
+RESTARTED_ENV = "LASERPORTAL_RESTARTED"  # set for the new process: wait for the old one, no new browser tab
+WAIT_PID_ENV = "LASERPORTAL_WAIT_PID"
+
+
+def _restart_self(*args: str) -> None:
+    """Start this program again with ARGS (same console); it waits until this process has ended."""
+    env = dict(os.environ, **{RESTARTED_ENV: "1", WAIT_PID_ENV: str(os.getpid())})
+    env.pop("LASERPORTAL_PARENT_PID", None)
+    log.warning("restarting")
+    subprocess.Popen(self_command(*args), env=env, cwd=os.getcwd())
+
+
+def _wait_for_old_process(timeout: float = 30.0) -> None:
+    """After a restart: the old process must have released the port and the laser board."""
+    pid = int(os.environ.pop(WAIT_PID_ENV, "0") or 0)
+    end = time.time() + timeout
+    while pid and _process_alive(pid) and time.time() < end:
+        time.sleep(0.2)
+
+
+def cmd_run(path: str) -> bool:
+    """Agent as a child process (32-bit DLL side), portal in this process; restarts the agent if it ends.
+
+    Returns True when "restart" was chosen in the tray: everything is stopped, the caller starts anew.
+    """
     cfg = load(path)
     setup_logging(cfg, "portal")
     if not cfg.v["security"]["api_key"]:
-        sys.exit("security.api_key is empty: run 'laserportal.exe init'.")
+        sys.exit("security.api_key is empty: run 'sickshitserver.exe init'.")
     stop = threading.Event()
     state = {"proc": None}
 
@@ -288,8 +360,9 @@ def cmd_run(path: str) -> None:
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), on_signal)
     threading.Thread(target=supervise, name="agent-supervisor", daemon=True).start()
+    restart = False
     try:
-        run_portal(cfg, open_browser=bool(cfg.v["station"]["open_browser"]))
+        restart = run_portal(cfg, open_browser=bool(cfg.v["station"]["open_browser"]))
     finally:
         stop.set()
         p = state["proc"]
@@ -299,13 +372,26 @@ def cmd_run(path: str) -> None:
                 p.wait(10)
             except subprocess.TimeoutExpired:
                 p.kill()
+    return restart
 
 
 # ------------------------------------------------------------------------------------ install
 
-def _startup_file() -> str:
+APP_NAME = "SickShitServer"
+OLD_APP_NAME = "LaserPortal"  # name of 0.1.0; install/uninstall clean up what it left behind
+
+
+def _startup_file(name: str = APP_NAME) -> str:
     appdata = os.environ.get("APPDATA", "")
-    return os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "LaserPortal.cmd")
+    return os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", name + ".cmd")
+
+
+def _remove_old_install() -> None:
+    if os.path.isfile(_startup_file(OLD_APP_NAME)):
+        os.remove(_startup_file(OLD_APP_NAME))
+        print("Removed %s" % _startup_file(OLD_APP_NAME))
+    if sys.platform == "win32":
+        subprocess.run(["schtasks", "/Delete", "/F", "/TN", OLD_APP_NAME + " Backup"], capture_output=True)
 
 
 def cmd_install(path: str) -> int:
@@ -313,29 +399,58 @@ def cmd_install(path: str) -> int:
     if sys.platform != "win32":
         sys.exit("install only works on the laser PC (Windows)")
     cfg = load(path)
+    _remove_old_install()
     cmd = subprocess.list2cmdline(self_command("run", "--config", cfg.path))
     with open(_startup_file(), "w", encoding="utf-8") as f:
-        f.write('@echo off\r\ncd /d "%s"\r\nstart "LaserPortal" %s\r\n' % (program_dir(), cmd))
+        f.write('@echo off\r\ncd /d "%s"\r\nstart "%s" %s\r\n' % (program_dir(), APP_NAME, cmd))
     print("Starts at logon of %s: %s" % (os.environ.get("USERNAME", "this user"), _startup_file()))
     b = cfg.v["backup"]
     if b["dir"]:
         tr = subprocess.list2cmdline(self_command("backup", "--config", cfg.path))
-        r = subprocess.run(["schtasks", "/Create", "/F", "/TN", "LaserPortal Backup", "/SC", "DAILY",
+        r = subprocess.run(["schtasks", "/Create", "/F", "/TN", APP_NAME + " Backup", "/SC", "DAILY",
                             "/ST", b["time"], "/TR", tr], capture_output=True, text=True)
         print(("Nightly backup at %s to %s" % (b["time"], b["dir"])) if r.returncode == 0
               else "Backup task not created: %s" % (r.stderr or r.stdout).strip())
     else:
         print("No nightly backup: backup.dir is empty in the settings.")
+    _install_firewall(cfg)
     return 0
+
+
+def _install_firewall(cfg) -> None:
+    """Let office PCs in (portal port, and mDNS for NAME.local); Windows asks for admin rights once."""
+    from . import winfw
+
+    pc = cfg.portal()
+    lan = lan_urls(pc.host, pc.port, pc.mdns_name)
+    if not lan:
+        print("Firewall: nothing to open, the portal only listens on this PC (station.listen).")
+        return
+    print("Firewall: allowing office PCs in - Windows asks for admin rights ...")
+    lines = winfw.rule_commands(pc.port, bool(pc.mdns_name), winfw.program_path())
+    winfw.run_elevated(lines)
+    rules = [winfw.PORTAL_RULE] + ([winfw.MDNS_RULE] if pc.mdns_name else [])
+    missing = [r for r in rules if not winfw.rule_exists(r)]
+    if missing:
+        print("Firewall rule(s) not created: %s. Run install again and confirm the admin prompt,\n"
+              "or click 'Allow' when Windows asks on the first start." % ", ".join(missing))
+    else:
+        print("Firewall: office PCs can open %s" % "  or  ".join(lan))
 
 
 def cmd_uninstall() -> int:
     if os.path.isfile(_startup_file()):
         os.remove(_startup_file())
         print("Removed %s" % _startup_file())
+    _remove_old_install()
     if sys.platform == "win32":
-        subprocess.run(["schtasks", "/Delete", "/F", "/TN", "LaserPortal Backup"], capture_output=True)
+        subprocess.run(["schtasks", "/Delete", "/F", "/TN", APP_NAME + " Backup"], capture_output=True)
         print("Removed the backup task (if there was one).")
+        from . import winfw
+
+        if any(winfw.rule_exists(r) for r in (winfw.PORTAL_RULE, winfw.MDNS_RULE)):
+            print("Removing the firewall rules - Windows asks for admin rights ...")
+            winfw.run_elevated(winfw.delete_commands())
     return 0
 
 
@@ -370,7 +485,7 @@ def cmd_smoke(path: str, args: List[str]) -> None:
 # ------------------------------------------------------------------------------------ menu (double-click)
 
 MENU_TEXT = {
-    "de": {"title": "LaserPortal %s – Laser-Markierportal SIC XLbox", "setup": "Ersteinrichtung (Einstellungen, Admin)",
+    "de": {"title": "SickShitServer %s – Laser-Markierportal SIC XLbox", "setup": "Ersteinrichtung (Einstellungen, Admin)",
            "start": "Portal starten", "check": "Prüfen: DLL, Einstellungen, was noch unklar ist",
            "edit": "Einstellungen in Notepad öffnen", "smoke": "Meilenstein 1: Smoke-Test (geführt)",
            "header": "Meilenstein 1: SDK-Header prüfen", "install": "Beim Anmelden automatisch starten + nächtliche Sicherung",
@@ -380,7 +495,7 @@ MENU_TEXT = {
            "ezd": "Pfad zu einer .ezd-Datei für ein PROBETEIL (leer = nur Initialisieren)",
            "obj": "Name eines Textobjekts darin (leer = Text nicht ändern)", "text": "Text zum Markieren [SMOKE-01]",
            "lang": "Sprache / Language: d = Deutsch, e = English [d]"},
-    "en": {"title": "LaserPortal %s – laser marking portal SIC XLbox", "setup": "First-time setup (settings, admin)",
+    "en": {"title": "SickShitServer %s – laser marking portal SIC XLbox", "setup": "First-time setup (settings, admin)",
            "start": "Start the portal", "check": "Check: DLL, settings, what is still unclear",
            "edit": "Open the settings in Notepad", "smoke": "Milestone 1: smoke test (guided)",
            "header": "Milestone 1: check the SDK header", "install": "Start at logon + nightly backup",
@@ -401,7 +516,7 @@ def _ask(prompt: str) -> str:
 
 
 def menu(path: str) -> None:
-    """What a double-click on laserportal.exe shows: no command line needed."""
+    """What a double-click on sickshitserver.exe shows: no command line needed."""
     lang = "en" if _ask(MENU_TEXT["de"]["lang"]).lower().startswith("e") else "de"
     t = MENU_TEXT[lang]
     items = [("1", "setup"), ("2", "start"), ("3", "check"), ("4", "edit"), ("5", "header"), ("6", "smoke"),
@@ -423,8 +538,10 @@ def menu(path: str) -> None:
             if choice == "1":
                 cmd_init(path)
             elif choice == "2":
-                print("http://127.0.0.1:%s  (Ctrl+C / Fenster schließen = stop)" % load(path).v["station"]["port"])
-                cmd_run(path)
+                print("%s  (Ctrl+C / Fenster schließen = stop)" % web_url("127.0.0.1", load(path).v["station"]["port"]))
+                if cmd_run(path):
+                    _restart_self("run", "--config", path)
+                    return
             elif choice == "3":
                 cmd_check(path)
             elif choice == "4":
@@ -449,7 +566,10 @@ def menu(path: str) -> None:
             elif choice == "9":
                 from .demo import main as demo_main
 
-                demo_main(os.path.join(program_dir(), "demo-data"), open_browser=True)
+                demo_dir = os.path.join(program_dir(), "demo-data")
+                if demo_main(demo_dir, open_browser=True):
+                    _restart_self("demo", "--dir", demo_dir)
+                    return
         except SystemExit as e:  # a command that stops with a message must not close the window
             if e.code not in (None, 0):
                 print(e.code if isinstance(e.code, str) else "")
@@ -462,10 +582,11 @@ def main(argv: Optional[List[str]] = None) -> None:
     import multiprocessing
 
     multiprocessing.freeze_support()  # the DLL's child process starts this program again
-    p = argparse.ArgumentParser(prog="laserportal", description=__doc__,
+    _wait_for_old_process()  # only after a restart from the tray
+    p = argparse.ArgumentParser(prog="sickshitserver", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", default=None, help="settings file (default: laserportal.json next to the program)")
-    p.add_argument("--version", action="version", version="laserportal %s" % __version__)
+    p.add_argument("--config", default=None, help="settings file (default: sickshitserver.json next to the program)")
+    p.add_argument("--version", action="version", version="sickshitserver %s" % __version__)
     sub = p.add_subparsers(dest="cmd")
     for name in ("init", "check", "run", "agent", "portal", "install", "uninstall", "backup"):
         sp = sub.add_parser(name)
@@ -501,14 +622,16 @@ def main(argv: Optional[List[str]] = None) -> None:
         code = cmd_check(path)
         sys.exit(code)
     elif args.cmd == "run":
-        cmd_run(path)
+        if cmd_run(path):
+            _restart_self("run", "--config", path)
     elif args.cmd == "agent":
         cfg = load(path)
         run_agent(cfg)
     elif args.cmd == "portal":
         cfg = load(path)
         setup_logging(cfg, "portal")
-        run_portal(cfg)
+        if run_portal(cfg):
+            _restart_self("portal", "--config", path)
     elif args.cmd == "install":
         sys.exit(cmd_install(path))
     elif args.cmd == "uninstall":
@@ -527,7 +650,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     elif args.cmd == "demo":
         from .demo import main as demo_main
 
-        demo_main(args.dir, open_browser=True)
+        if demo_main(args.dir, open_browser=True):
+            _restart_self("demo", "--dir", args.dir)
     elif args.cmd == "check-header":
         mod = _smoke_module()
         sys.exit(1 if mod.check_header(args.header) else 0)

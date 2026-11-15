@@ -47,7 +47,7 @@ def env(tmp_path):
     station = TestClient(create_app(portal, auth, ["testclient"]))
     office = TestClient(create_app(portal, auth, []))
     ctl.connect()
-    yield {"ctl": ctl, "portal": portal, "db": db, "station": station, "office": office, "driver": driver}
+    yield {"ctl": ctl, "portal": portal, "db": db, "station": station, "office": office, "driver": driver, "auth": auth}
     portal.stop_background()
     ctl.shutdown()
 
@@ -243,3 +243,44 @@ def test_new_version_keeps_mapping_and_old_log(env):
 def test_requires_login(env):
     assert env["station"].get("/api/queue").status_code == 401
     assert env["station"].post("/api/login", json={"username": "op", "password": "nope"}).status_code == 401
+
+
+def test_page_title_and_favicon_without_login(env):
+    """SickShitServer in the tab, the FCK AFD icon for the browser, no login needed for either."""
+    office = env["office"]
+    page = office.get("/")
+    assert "<title>SickShitServer</title>" in page.text
+    assert 'href="/favicon.ico"' in page.text and 'href="/static/favicon.svg"' in page.text
+    ico = office.get("/favicon.ico")
+    assert ico.status_code == 200 and ico.headers["content-type"] == "image/x-icon"
+    assert ico.content[:4] == b"\x00\x00\x01\x00"  # ICO header
+    svg = office.get("/static/favicon.svg")
+    assert svg.status_code == 200 and "FCK" in svg.text and "AFD" in svg.text
+
+
+def test_template_preview_shows_open_entries_or_examples(env):
+    """Templates screen: the portal draws a run of plates itself; the laser is not touched."""
+    t = setup_template(env)
+    v = login(env["office"], "view", "viewer-pass")  # any signed-in user may look
+    state_before = env["ctl"].state
+    # No plate size yet: one plate, the first open PLATE entry filled through the mapping.
+    svg = v.get("/api/templates/%d/preview" % t["id"])
+    assert svg.status_code == 200 and svg.headers["content-type"].startswith("image/svg+xml")
+    assert "SN0001" in svg.text and "FT-101" in svg.text and "V26-1" in svg.text
+    assert "keine Plattengröße" in svg.text
+    # With a plate size: one run laid out, both open entries side by side, the rest empty.
+    a = login(env["station"], "admin", "admin-pass")
+    assert a.put("/api/templates/%d/layout" % t["id"],
+                 json={"plate_width_mm": 40, "plate_height_mm": 15, "gap_mm": 5}).status_code == 200
+    svg = v.get("/api/templates/%d/preview" % t["id"]).text
+    for text in ("SN0001", "FT-101", "SN0002", "FT-102"):
+        assert text in svg
+    assert svg.count("<rect") > 3 and "je Lauf" in svg
+    # Without entries for its part types: the example texts from the .ezd.
+    r = a.post("/api/templates", data={"name": "other"}, files={"file": ("other.ezd", PLATE + b" ")})
+    assert r.status_code == 200, r.text
+    r = a.put("/api/part-types/PLATE", json={"template_name": "other"})
+    assert r.status_code == 200, r.text
+    svg = v.get("/api/templates/%d/preview" % t["id"]).text
+    assert "SN0001" not in svg and "Beispieltexte" in svg
+    assert env["ctl"].state == state_before  # nothing was loaded into the laser

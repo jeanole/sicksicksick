@@ -1,22 +1,27 @@
-LaserPortal - Laser-Markierportal für die SIC XLbox
+SickShitServer - Laser-Markierportal für die SIC XLbox
 ====================================================
 
-Ordner irgendwohin kopieren, z. B. C:\LaserPortal. Kein Python nötig.
+Ordner irgendwohin kopieren, z. B. C:\SickShitServer. Kein Python nötig.
 
-laserportal.exe DOPPELKLICKEN - es öffnet sich ein Menü:
+sickshitserver.exe DOPPELKLICKEN - es öffnet sich ein Menü:
 
-  1  Ersteinrichtung        Einstellungen (laserportal.json) und ersten Admin anlegen
+  1  Ersteinrichtung        Einstellungen (sickshitserver.json) und ersten Admin anlegen
   4  Einstellungen öffnen   Werte mit "UNCLEAR" vor Ort klären (docs\milestone1-record.md),
                             v. a. laser.ezcad_dir, door_input_bit, field_*_mm
   3  Prüfen                 zeigt, was gefunden wurde und was noch fehlt
   5  SDK-Header prüfen      Meilenstein 1, Schritt A
   6  Smoke-Test             Meilenstein 1, Schritt B (SIC Laser PC zu, Tür zu, Probeteil)
-  2  Portal starten         Browser öffnet http://127.0.0.1:8700
+  2  Portal starten         Browser öffnet http://127.0.0.1
   7  Autostart              danach startet das Portal bei jeder Anmeldung von selbst
   9  Demo                   ausprobieren ohne Laser (Benutzer op / operator-demo)
 
 Im Alltag ist nichts davon nötig: nach 7 läuft alles im Browser.
-(Wer lieber tippt: "laserportal.exe --help" zeigt dieselben Befehle.)
+
+Andere PCs im Netz öffnen http://sickshitserver.local (Windows 7: http://<PC-Name>).
+Warteschlange und Verlauf gehen von überall, markieren nur am Laser-PC selbst.
+Ist Port 80 auf diesem PC schon belegt, in den Einstellungen station.port ändern,
+z. B. 8700 - die Adressen enden dann auf :8700.
+(Wer lieber tippt: "sickshitserver.exe --help" zeigt dieselben Befehle.)
 
 Windows 7: braucht SP1 und das Update KB2999226 (Universal C Runtime). Fehlt eine
 api-ms-win-*.dll, dieses Update installieren.
@@ -24,9 +29,11 @@ api-ms-win-*.dll, dieses Update installieren.
 Anleitung für Bediener: docs\operator-guide.md
 
 
-LaserPortal (English)
+SickShitServer (English)
 ---------------------
-Copy the folder anywhere; no Python needed. Double-click laserportal.exe for a menu:
+Copy the folder anywhere; no Python needed. Double-click sickshitserver.exe for a menu:
 1 setup, 4 edit settings (values marked UNCLEAR), 3 check, 5/6 milestone 1, 2 start,
 7 start at logon, 9 demo. Day to day nothing else is needed: after 7 it runs in the browser.
+Other PCs on the network open http://sickshitserver.local (Windows 7: http://<PC name>);
+marking only works at the laser PC itself. Port 80 taken? Set station.port, e.g. 8700.
 Windows 7 needs SP1 and update KB2999226.

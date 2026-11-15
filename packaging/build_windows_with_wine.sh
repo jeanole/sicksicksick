@@ -1,7 +1,7 @@
 #!/bin/bash
-# Build laserportal.exe on Linux (no GitHub build): 32-bit Windows Python 3.8 under Wine.
+# Build sickshitserver.exe on Linux (no GitHub build): 32-bit Windows Python 3.8 under Wine.
 #
-#   packaging/build_windows_with_wine.sh            build + test -> release/LaserPortal-<version>-win32.zip
+#   packaging/build_windows_with_wine.sh            build + test -> release/SickShitServer-<version>-win32.zip
 #
 # Needs: wine (32-bit), xvfb, curl; i686-w64-mingw32-gcc for the stand-in DLL used by the test.
 # Python 3.8 is the last version for Windows 7; MarkEzd.dll is 32-bit.
@@ -32,22 +32,22 @@ VERSION=$(wpy -c "import laserportal; print(laserportal.__version__)" | tr -d '\
 echo "== build $VERSION"
 rm -rf "$ROOT/dist" "$ROOT/build"
 wpy "$WROOT\\packaging\\build.py" | grep -E "Build complete|built:|ERROR" || true
-test -f "$ROOT/dist/LaserPortal/laserportal.exe"
+test -f "$ROOT/dist/SickShitServer/sickshitserver.exe"
 rm -rf "$ROOT/release" && mkdir -p "$ROOT/release"
-cp -r "$ROOT/dist/LaserPortal" "$ROOT/release/LaserPortal"     # clean copy, before the test touches dist
+cp -r "$ROOT/dist/SickShitServer" "$ROOT/release/SickShitServer"     # clean copy, before the test touches dist
 
 echo "== test the exe against the stand-in DLL"
 fake="$ROOT/build/fake"
 mkdir -p "$fake"
 i686-w64-mingw32-gcc -O2 -Wall -Wextra -Werror -shared -static-libgcc -o "$fake/MarkEzd.dll" \
   "$ROOT/tests/fake_markezd/MarkEzd.c"
-wpy "$WROOT\\packaging\\ci_exe_test.py" "$WROOT\\dist\\LaserPortal" "Z:${fake//\//\\}" | tee "$ROOT/release/exe-test.log" \
+wpy "$WROOT\\packaging\\ci_exe_test.py" "$WROOT\\dist\\SickShitServer" "Z:${fake//\//\\}" | tee "$ROOT/release/exe-test.log" \
   | grep -E "^===|PASSED|FAILED"
 grep -q "ALL EXE CHECKS PASSED" "$ROOT/release/exe-test.log"
 
 echo "== zip"
-ZIP="LaserPortal-$VERSION-win32.zip"
+ZIP="SickShitServer-$VERSION-win32.zip"
 (cd "$ROOT/release" && python3 -c "
-import shutil; shutil.make_archive('LaserPortal-$VERSION-win32', 'zip', '.', 'LaserPortal')" \
+import shutil; shutil.make_archive('SickShitServer-$VERSION-win32', 'zip', '.', 'SickShitServer')" \
   && sha256sum "$ZIP" > "$ZIP.sha256")
 echo "release/$ZIP"; cat "$ROOT/release/$ZIP.sha256"

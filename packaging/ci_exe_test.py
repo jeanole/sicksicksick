@@ -1,6 +1,6 @@
-"""Test the built laserportal.exe on Windows against the stand-in MarkEzd.dll (CI only).
+"""Test the built sickshitserver.exe on Windows against the stand-in MarkEzd.dll (CI only).
 
-    python packaging/ci_exe_test.py dist/LaserPortal fake/cdecl
+    python packaging/ci_exe_test.py dist/SickShitServer fake/cdecl
 
 Runs the frozen program the way the laser PC will: init, check, run; then marks one order
 through the portal's HTTP API and checks what reached the DLL; then kills the program and
@@ -17,7 +17,7 @@ import urllib.request
 from http.cookiejar import CookieJar
 
 DIST, DLL_DIR = (os.path.abspath(a) for a in sys.argv[1:3])
-EXE = os.path.join(DIST, "laserportal.exe")
+EXE = os.path.join(DIST, "sickshitserver.exe")
 BASE = "http://127.0.0.1:8700"
 MARKS = os.path.join(tempfile.gettempdir(), "lp_marks.log")
 
@@ -30,7 +30,7 @@ def call(*args, check=True, env=None):
     r = subprocess.run([EXE] + list(args), cwd=DIST, capture_output=True, text=True, timeout=120, env=env)
     print(r.stdout[-3000:], r.stderr[-3000:])
     if check and r.returncode != 0:
-        sys.exit("FAILED: laserportal.exe %s -> %s" % (" ".join(args), r.returncode))
+        sys.exit("FAILED: sickshitserver.exe %s -> %s" % (" ".join(args), r.returncode))
     return r
 
 
@@ -58,19 +58,41 @@ class Api:
 
 
 def laser_processes():
-    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq laserportal.exe", "/FO", "CSV", "/NH"],
-                         capture_output=True, text=True).stdout
-    return [line for line in out.splitlines() if "laserportal.exe" in line.lower()]
+    """Running sickshitserver.exe processes from the folder under test (an installed copy may run too)."""
+    import ctypes
+    from ctypes import wintypes as W
+
+    psapi, k32 = ctypes.WinDLL("psapi"), ctypes.WinDLL("kernel32")
+    k32.OpenProcess.restype = W.HANDLE
+    k32.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+    k32.QueryFullProcessImageNameW.argtypes = [W.HANDLE, W.DWORD, W.LPWSTR, ctypes.POINTER(W.DWORD)]
+    k32.CloseHandle.argtypes = [W.HANDLE]
+    pids, got = (W.DWORD * 4096)(), W.DWORD()
+    psapi.EnumProcesses(ctypes.byref(pids), ctypes.sizeof(pids), ctypes.byref(got))
+    mine = os.path.normcase(os.path.abspath(EXE))
+    found = []
+    for pid in pids[:got.value // ctypes.sizeof(W.DWORD)]:
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            continue
+        buf, size = ctypes.create_unicode_buffer(1024), W.DWORD(1024)
+        if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) and os.path.normcase(buf.value) == mine:
+            found.append("pid %d %s" % (pid, buf.value))
+        k32.CloseHandle(h)
+    return found
 
 
 def main():
     step("version, init, settings")
     call("--version")
     call("init", "--admin-user", "admin", "--admin-password", "admin-pass1")
-    cfg_path = os.path.join(DIST, "laserportal.json")
+    cfg_path = os.path.join(DIST, "sickshitserver.json")
     cfg = json.load(open(cfg_path, encoding="utf-8"))
     cfg["laser"]["ezcad_dir"] = DLL_DIR
     cfg["station"]["open_browser"] = False
+    cfg["station"]["port"] = 8700  # the default 80 may be taken on a build machine
+    cfg["station"]["agent_port"] = 8721  # not 8701: an installed copy may be running on this PC
+    cfg["station"]["listen"] = "127.0.0.1"  # no firewall prompt for the test exe
     json.dump(cfg, open(cfg_path, "w", encoding="utf-8"), indent=2)
 
     step("check")
@@ -86,7 +108,7 @@ def main():
     st = None
     for _ in range(60):
         if proc.poll() is not None:
-            sys.exit("FAILED: laserportal.exe run ended with code %s (see its output above)" % proc.returncode)
+            sys.exit("FAILED: sickshitserver.exe run ended with code %s (see its output above)" % proc.returncode)
         try:
             api.req("POST", "/api/login", {"username": "admin", "password": "admin-pass1"})
             st = api.req("GET", "/api/station")

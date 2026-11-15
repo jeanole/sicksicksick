@@ -1,4 +1,4 @@
-"""Entry point of laserportal.exe (PyInstaller)."""
+"""Entry point of sickshitserver.exe (PyInstaller)."""
 
 import multiprocessing
 

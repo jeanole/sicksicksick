@@ -19,6 +19,7 @@ from typing import Dict, List, Optional
 from .. import __version__
 from ..common import states as S
 from ..common import fill as fill_rules
+from ..common.preview import layout_svg, values_svg
 from ..common.validation import FieldSpec, validate_fields
 from .agent_client import AgentClient, AgentRefused, AgentUnavailable
 from .db import Database
@@ -176,7 +177,7 @@ class Portal:
         except (zipfile.BadZipFile, KeyError, ValueError) as e:
             raise PortalError(422, "not a template package (.zip with template.json and the .ezd): %s" % e)
         if meta.get("format") != self.PACKAGE_FORMAT:
-            raise PortalError(422, "not a laserportal template package")
+            raise PortalError(422, "not a SickShitServer template package")
         if meta.get("ezd_sha256") and hashlib.sha256(ezd).hexdigest() != meta["ezd_sha256"]:
             raise PortalError(422, "the .ezd in the package does not match its checksum")
         t = self.upload_template(name or meta["name"], ezd, user)
@@ -585,6 +586,50 @@ class Portal:
     def template_layout(self, template_id: int) -> Dict:
         with self.db.connect() as conn:
             return self._layout(self._template(conn, template_id))
+
+    def template_preview(self, template_id: int, lang: str = "de") -> bytes:
+        """SVG of one run with this template, drawn here (the laser is not touched).
+
+        The plates carry the values of open entries whose part type uses this template, filled
+        exactly as a mark would; without such entries the example texts from the .ezd.
+        """
+        with self.db.connect() as conn:
+            t = self._template(conn, template_id)
+            part_types = [r["part_type"] for r in conn.execute(
+                "SELECT part_type FROM part_template WHERE template_name = ?", (t["name"],))]
+        try:
+            layout = self._layout(t)
+        except PortalError:
+            layout = None
+        capacity = layout["capacity"] if layout else 1
+        records = []
+        if part_types:
+            try:
+                records = [r for r in self.source.search("", limit=500) if r.part_type in part_types][:capacity]
+            except SourceUnavailable:
+                records = []
+        de = lang != "en"
+        if records:
+            samples = [self.fill_values(t["fields"], r.values) for r in records]
+            orders = sorted({r.order_no for r in records if r.order_no})
+            caption = ("%s v%d · Werte aus %s" if de else "%s v%d · values from %s") % (
+                t["name"], t["version"], ", ".join(orders) or ("offenen Einträgen" if de else "open entries"))
+        else:
+            samples = [{f["object_name"]: f.get("example") or "" for f in t["fields"]}]
+            caption = ("%s v%d · Beispieltexte aus der .ezd (keine offenen Einträge)" if de
+                       else "%s v%d · example texts from the .ezd (no open entries)") % (t["name"], t["version"])
+        if not layout:
+            return values_svg(samples[0], caption=caption + (" · keine Plattengröße" if de else " · no plate size"))
+        slots = []
+        for slot in range(layout["capacity"]):
+            dx, dy = self._slot_offset(layout, slot)
+            if not records:
+                values = samples[0]  # example texts on every plate
+            else:
+                values = samples[slot] if slot < len(samples) else {}  # empty plate: no more entries
+            slots.append({"dx": dx, "dy": dy, "values": values})
+        caption += " · %d × %d %s" % (layout["cols"], layout["rows"], "je Lauf" if de else "per run")
+        return layout_svg(slots, layout["plate"], caption=caption)
 
     def create_batches(self, refs: List[str], template_id: int, user: Dict) -> Dict:
         """Jobs for the selected entries, laid out side by side; split into runs if they do not all fit."""

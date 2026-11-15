@@ -1,11 +1,11 @@
 {
-  "db_path": "D:/laserportal/data/portal.sqlite",
-  "template_dir": "D:/laserportal/data/templates",
+  "db_path": "D:/sickshitserver/data/portal.sqlite",
+  "template_dir": "D:/sickshitserver/data/templates",
   "agent_url": "http://127.0.0.1:8701",
   "agent_api_key": "CHANGE-ME-long-random-string",
   "station_hosts": ["127.0.0.1", "::1"],
   "port": 8700,
-  "backup_dir": "\\\\fileserver\\backup\\laserportal",
+  "backup_dir": "\\\\fileserver\\backup\\sickshitserver",
 
   "source": "sql:DRIVER={ODBC Driver 18 for SQL Server};SERVER=erp-sql01;DATABASE=ERP;Trusted_Connection=yes;TrustServerCertificate=yes;ApplicationIntent=ReadOnly",
   "source_driver": "pyodbc",

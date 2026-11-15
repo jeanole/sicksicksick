@@ -27,7 +27,8 @@ class PortalConfig:
     source_queries: Dict[str, str] = field(default_factory=dict)   # search, get, order
     source_connect_kwargs: Dict = field(default_factory=dict)      # e.g. {"readonly": true, "timeout": 5}
     host: str = "0.0.0.0"                     # company LAN; office PCs read queue and history
-    port: int = 8700
+    port: int = 80                            # 80: addresses without a port number
+    mdns_name: str = ""                       # e.g. "sickshitserver": announced as sickshitserver.local
     ssl_certfile: Optional[str] = None        # internal certificate, if office logins are used
     ssl_keyfile: Optional[str] = None
     session_hours: float = 12.0

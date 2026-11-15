@@ -1,4 +1,4 @@
-"""python -m laserportal ...  (the same commands as laserportal.exe)"""
+"""python -m laserportal ...  (the same commands as sickshitserver.exe)"""
 
 from .launcher import main
 

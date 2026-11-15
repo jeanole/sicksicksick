@@ -1,4 +1,4 @@
-/* Laser marking portal front-end: Queue, Job, History, Templates, Station (spec section 6). */
+/* SickShitServer front-end: Queue, Job, History, Templates, Station (spec section 6). */
 "use strict";
 
 const T = {
@@ -14,7 +14,7 @@ const T = {
     imported: "Importiert",
     align: "Ausrichten", alignHint: "Rotlicht zeigt die Lage. Pfeile/Tasten verschieben, ⟲ ⟳ drehen.",
     stepMm: "Schritt mm", stepDeg: "Schritt °", alignReset: "Zurücksetzen", alignSave: "Für Vorlage speichern", alignSaved: "Ausrichtung für die Vorlage gespeichert.",
-    exportTpl: "Exportieren", importHint: ".ezd hochladen oder ein exportiertes Vorlagenpaket (.zip) laden.",
+    preview: "Vorschau", exportTpl: "Exportieren", importHint: ".ezd hochladen oder ein exportiertes Vorlagenpaket (.zip) laden.",
     placeholderHint: "Tipp: In SIC Laser PC den Text eines benannten Objekts als Platzhalter schreiben, z. B. {tag} oder DN{dn} PN{pn} – beim Hochladen wird daraus die Zuordnung.",
     takePartTypes: "Teiletypen aus dem Paket übernehmen", notInPackage: "nicht im Paket", notInEzd: "nicht in der .ezd", readOnlySource: "Die Aufträge kommen aus der Firmendatenbank und sind hier nur lesbar.", columnName: "Spaltenname",
     logout: "Abmelden", login: "Anmelden", user: "Benutzer", password: "Passwort",
@@ -49,7 +49,7 @@ const T = {
     imported: "Imported",
     align: "Align", alignHint: "The red light shows the position. Arrows/keys move, ⟲ ⟳ rotate.",
     stepMm: "Step mm", stepDeg: "Step °", alignReset: "Reset", alignSave: "Save for template", alignSaved: "Alignment saved for the template.",
-    exportTpl: "Export", importHint: "Upload an .ezd, or load an exported template package (.zip).",
+    preview: "Preview", exportTpl: "Export", importHint: "Upload an .ezd, or load an exported template package (.zip).",
     placeholderHint: "Tip: in SIC Laser PC, write a named object's text as a placeholder, e.g. {tag} or DN{dn} PN{pn} – uploading turns it into the mapping.",
     takePartTypes: "Take over the package's part types", notInPackage: "not in the package", notInEzd: "not in the .ezd", readOnlySource: "Orders come from the company database and are read-only here.", columnName: "Column name",
     logout: "Sign out", login: "Sign in", user: "User", password: "Password",
@@ -617,6 +617,7 @@ async function viewTemplates() {
       ${tp.changed_on_disk ? `<span class="badge b-Failed">${t("changedOnDisk")}</span>` : ""}</h2>
       <p class="muted"><code>${esc(tp.ezd_file)}</code> · ${esc(tp.file_hash.slice(0, 12))}
         · <a href="/api/templates/${tp.id}/export">${t("exportTpl")} (.zip)</a></p>
+      <img class="preview tplPreview" src="/api/templates/${tp.id}/preview?ts=${Date.now()}" alt="${t("preview")}">
       <div class="row" style="margin-bottom:10px"><span class="muted">${t("layoutHint")}:</span>
         ${[["plate_width_mm", "plateW"], ["plate_height_mm", "plateH"], ["gap_mm", "gap"], ["max_cols", "maxCols"], ["max_rows", "maxRows"]].map(([k, l]) =>
           `<label>${t(l)} <input class="lay" name="${k}" type="number" min="0" step="any" style="width:90px" value="${tp[k] == null ? "" : tp[k]}"></label>`).join("")}
@@ -657,8 +658,9 @@ async function viewTemplates() {
       if (!nv.disabled) out.variable = nv.checked ? false : null;
       return out;
     });
+    const refreshPreview = () => { card.querySelector(".tplPreview").src = `/api/templates/${tid}/preview?ts=${Date.now()}`; };
     const save = () => api("PUT", `/api/templates/${tid}/fields`, collect());
-    card.querySelector(".save").onclick = run(async () => { await save(); toast("OK"); });
+    card.querySelector(".save").onclick = run(async () => { await save(); refreshPreview(); toast("OK"); });
     card.querySelector(".laySave").onclick = run(async () => {
       const body = {};
       card.querySelectorAll(".lay").forEach((i) => (body[i.name] = i.value === "" ? null : Number(i.value)));
@@ -708,6 +710,160 @@ async function viewStation() {
 }
 T.de.version = "Version"; T.en.version = "Version";
 
+/* ------------------------------------------------------------ settings */
+
+Object.assign(T.de, {
+  "nav.settings": "Einstellungen", setChecks: "Prüfungen", setRecheck: "Neu prüfen", setSearch: "Automatisch einrichten",
+  setSearchHint: "Sucht MarkEzd.dll auf diesem PC (laufendes SIC Laser PC, Programmordner, C: und D:) und liest Aufrufkonvention und Zeichensatz aus dem SDK-Header. Es ändert sich nichts, bis Sie übernehmen und speichern.",
+  setSearchBtn: "Suchen", setSearching: "Suche läuft …", setFound: "Gefundene Ordner", setNone: "MarkEzd.dll wurde auf diesem PC nicht gefunden.",
+  setNoSuggest: "Die Einstellungen passen schon zum besten Fund.", setApply: "Übernehmen", setApplyAll: "Alle übernehmen", setSave: "Speichern",
+  setSaved: "Gespeichert – wirkt nach dem Neustart.", setNothing: "Nichts geändert.", setRestart: "Jetzt neu starten", setRestarting: "Startet neu …",
+  setOnlyStation: "Ändern geht nur am Laser-PC selbst (Adresse 127.0.0.1).", setUnclear: "noch zu klären",
+  setNoFile: "Die Demo hat keine Einstellungsdatei. Einstellungen gibt es im Normalbetrieb (sickshitserver.exe run).", setFile: "Datei",
+  setRunning: "läuft gerade", setBest: "bester Fund",
+  setOk: "in Ordnung", setReadOnly: "nur lesbar", setUnclearMarked: "Einstellungen noch zu klären (unten markiert)",
+  setSearchShort: "Findet MarkEzd.dll und liest den SDK-Header – übernommen wird erst beim Speichern.",
+});
+Object.assign(T.en, {
+  "nav.settings": "Settings", setChecks: "Checks", setRecheck: "Check again", setSearch: "Set up automatically",
+  setSearchHint: "Looks for MarkEzd.dll on this PC (running SIC Laser PC, program folders, C: and D:) and reads the calling convention and string type from the SDK header. Nothing changes until you apply and save.",
+  setSearchBtn: "Search", setSearching: "Searching …", setFound: "Folders found", setNone: "MarkEzd.dll was not found on this PC.",
+  setNoSuggest: "The settings already match the best find.", setApply: "Apply", setApplyAll: "Apply all", setSave: "Save",
+  setSaved: "Saved – takes effect after the restart.", setNothing: "Nothing changed.", setRestart: "Restart now", setRestarting: "Restarting …",
+  setOnlyStation: "Settings can only be changed at the laser PC itself (address 127.0.0.1).", setUnclear: "to confirm",
+  setNoFile: "The demo has no settings file. Settings exist in normal operation (sickshitserver.exe run).", setFile: "File",
+  setRunning: "running now", setBest: "best find",
+  setOk: "OK", setReadOnly: "read-only", setUnclearMarked: "settings still to confirm (marked below)",
+  setSearchShort: "Finds MarkEzd.dll and reads the SDK header – nothing changes until you save.",
+});
+
+const shown = (v) => (Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v));
+
+function settingInput(it, disabled) {
+  const dis = disabled || !it.editable ? "disabled" : "";
+  const v = it.value;
+  if (it.type === "bool") return `<input type="checkbox" data-key="${esc(it.key)}" ${v ? "checked" : ""} ${dis}>`;
+  if (it.choices) return `<select data-key="${esc(it.key)}" ${dis}>${it.choices.map((c) => `<option ${c === v ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`;
+  if (it.type === "dict") return `<code>${esc(JSON.stringify(v))}</code>`;
+  const num = ["int", "float", "int?"].includes(it.type);
+  return `<input data-key="${esc(it.key)}" ${num ? `type="number" step="any"` : ""} value="${esc(shown(v))}" ${dis}>`;
+}
+
+// "UNCLEAR: folder of SIC Laser PC that holds MarkEzd.dll. Empty = ..." -> "folder of SIC Laser PC that holds MarkEzd.dll"
+const gist = (help) => {
+  const s = String(help || "").replace(/^UNCLEAR( \([^)]*\))?:\s*/, "");
+  const cut = s.search(/\.\s|\.$|;|\s\(/);  // end of the first sentence, not the dot in "MarkEzd.dll"
+  return (cut > 0 ? s.slice(0, cut) : s).slice(0, 90).trim();
+};
+
+function readInput(el, it) {
+  if (it.type === "bool") return el.checked;
+  if (it.type === "list") return el.value.split(",").map((s) => s.trim()).filter(Boolean);
+  if (it.type === "int?" || it.type === "str?") return el.value.trim() === "" ? null : el.value.trim();
+  return el.value;
+}
+
+async function viewSettings() {
+  const s = await api("GET", "/api/settings");
+  const main = $("#main");
+  if (!s.available) { main.innerHTML = `<div class="card"><p class="muted">${t("setNoFile")}</p></div>`; return; }
+  const items = {};
+  s.sections.forEach((sec) => sec.items.forEach((it) => (items[it.key] = it)));
+  const name = (it) => it.key.split(".").pop();
+  // Paths, the connection string and lists get a whole row; short values share one.
+  const wide = (it) => it.type === "list" || /(^|_)dir$|file$|connection$/.test(name(it));
+  const item = (it) => `<div class="sitem${wide(it) ? " wide" : ""}">
+      <label title="${esc(it.help)}">${it.unclear ? `<span class="todo">●</span>` : ""}${esc(name(it))}</label>
+      ${settingInput(it, !s.can_save)}
+      ${it.unclear ? `<div class="note">${esc(gist(it.help))}</div>` : ""}</div>`;
+  const section = (sec) => {
+    const edit = sec.items.filter((it) => it.editable), ro = sec.items.filter((it) => !it.editable);
+    const todo = sec.items.filter((it) => it.unclear).length;
+    return `<div class="card"><details ${sec.section === "laser" ? "open" : ""}><summary><h2>${esc(sec.section)}</h2>
+        ${todo ? `<span class="count">● ${todo} ${t("setUnclear")}</span>` : ""}</summary>
+      ${edit.length ? `<div class="sgrid">${edit.map(item).join("")}</div>` : ""}
+      ${ro.length ? `<div class="ro">${t("setReadOnly")}: ${ro.map((it) => `<code title="${esc(it.help)}">${esc(name(it))}</code> = ${esc(
+        it.type === "dict" ? JSON.stringify(it.value) : shown(it.value))}`).join(" · ")}</div>` : ""}
+    </details></div>`;
+  };
+  main.innerHTML = `<div class="settings">
+    <div class="card"><div class="head"><h2>${t("setChecks")}</h2><span class="muted" id="todoCount"></span>
+      <button id="recheck">${t("setRecheck")}</button></div><div id="checks" class="checks"></div></div>
+    <div class="card"><div class="head"><h2>${t("setSearch")}</h2><span class="muted">${t("setSearchShort")}</span>
+      <button id="search" class="primary" title="${esc(t("setSearchHint"))}">${t("setSearchBtn")}</button></div><div id="found" class="found"></div></div>
+    ${s.sections.map(section).join("")}
+    <div class="savebar"><button id="save" class="primary" ${s.can_save ? "" : "disabled"}>${t("setSave")}</button>
+      <button id="restart" ${s.can_restart ? "" : "disabled"}>${t("setRestart")}</button>
+      ${s.can_save ? `<span class="muted" title="${esc(s.path)}">${t("setFile")}: ${esc(s.path)}</span>` : `<span class="err">${t("setOnlyStation")}</span>`}</div>
+  </div>`;
+
+  const loadChecks = run(async () => {
+    const r = await api("GET", "/api/settings/checks");
+    const icon = (c) => (c.ok === true ? `<span class="b-Marked">✓</span>` : c.ok === false ? `<span class="b-Failed">✗</span>` : `<span class="muted">ⓘ</span>`);
+    const line = (c) => `<div>${icon(c)} <span class="muted">${esc(c.group)}:</span> ${esc(c.text)}</div>`;
+    const todo = r.checks.filter((c) => c.group === "To confirm on site").length;  // marked ● on the settings below
+    const rest = r.checks.filter((c) => c.group !== "To confirm on site");
+    const ok = rest.filter((c) => c.ok === true), other = rest.filter((c) => c.ok !== true);
+    $("#checks").innerHTML = other.map(line).join("")
+      + (ok.length ? `<details><summary>✓ ${ok.length} ${t("setOk")}</summary>${ok.map(line).join("")}</details>` : "");
+    $("#todoCount").textContent = todo ? `● ${todo} ${t("setUnclearMarked")}` : "";
+  });
+  loadChecks();
+  $("#recheck").onclick = loadChecks;
+
+  const setField = (key, value) => {
+    const el = main.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    if (!el) return;
+    if (el.type === "checkbox") el.checked = !!value; else el.value = shown(value);
+    el.style.outline = "2px solid var(--accent)";
+    const d = el.closest("details");
+    if (d) d.open = true;  // show what was filled in
+  };
+  $("#search").onclick = run(async () => {
+    $("#found").innerHTML = `<p class="muted">${t("setSearching")}</p>`;
+    const r = await api("POST", "/api/settings/search");
+    const cands = r.candidates.map((c, i) => `<tr><td><code>${esc(c.dir)}</code>
+        ${i === 0 ? `<span class="badge b-Marked">${t("setBest")}</span>` : ""}${c.running ? ` <span class="badge b-Open">${t("setRunning")}</span>` : ""}</td>
+        <td>${esc(c.bits || "?")}-bit</td><td class="muted">${esc(c.sources.join(", "))}</td>
+        <td class="muted">${esc(Object.entries(c.hints).map(([k, v]) => k + ": " + v).join(", "))}</td></tr>`).join("");
+    const sugg = r.suggestions.map((g, i) => `<tr><td><code>${esc(g.key)}</code></td><td><code>${esc(shown(g.value))}</code></td>
+        <td class="muted">${esc(g.why)}</td><td><button class="small apply" data-i="${i}">${t("setApply")}</button></td></tr>`).join("");
+    $("#found").innerHTML = !r.candidates.length ? `<p class="err">${t("setNone")}</p>`
+      : `<div class="muted" style="margin:8px 0 4px">${t("setFound")}</div><table>${cands}</table>`
+        + (r.suggestions.length ? `<table style="margin-top:10px">${sugg}</table><button id="applyAll" class="small" style="margin-top:8px">${t("setApplyAll")}</button>`
+          : `<p class="muted">${t("setNoSuggest")}</p>`);
+    main.querySelectorAll(".apply").forEach((b) => (b.onclick = () => { const g = r.suggestions[b.dataset.i]; setField(g.key, g.value); }));
+    const all = $("#applyAll");
+    if (all) all.onclick = () => r.suggestions.forEach((g) => setField(g.key, g.value));
+  });
+
+  $("#save").onclick = run(async () => {
+    const changes = {};
+    main.querySelectorAll("[data-key]").forEach((el) => {
+      const it = items[el.dataset.key];
+      if (!it || !it.editable) return;
+      const v = readInput(el, it);
+      if (shown(v) !== shown(it.value)) changes[it.key] = v;
+    });
+    if (!Object.keys(changes).length) { toast(t("setNothing")); return; }
+    await api("PUT", "/api/settings", { changes });
+    toast(`${t("setSaved")} (${Object.keys(changes).join(", ")})`, 7000);
+    await viewSettings();
+    const r = $("#restart");
+    if (r && !r.disabled) r.classList.add("primary");
+  });
+  $("#restart").onclick = run(async () => {
+    await api("POST", "/api/restart");
+    main.innerHTML = `<div class="card"><p>${t("setRestarting")}</p></div>`;
+    const t0 = Date.now();
+    const wait = async () => {
+      try { await fetch("/api/me"); if (Date.now() - t0 > 3000) { location.reload(); return; } } catch (e) { /* still down */ }
+      setTimeout(wait, 1000);
+    };
+    setTimeout(wait, 2500);
+  });
+}
+
 /* ------------------------------------------------------------ router */
 
 let current = {};
@@ -722,6 +878,7 @@ const route = run(async () => {
   else if (view === "history") await viewHistory();
   else if (view === "templates" && isAdmin()) await viewTemplates();
   else if (view === "station" && isAdmin()) await viewStation();
+  else if (view === "settings" && isAdmin()) await viewSettings();
   else await viewQueue();
   renderAgent();
 });

@@ -10,7 +10,17 @@ from html import escape
 from typing import Dict, List, Optional
 
 
-def values_svg(values: Dict[str, str], width: int = 600, height: int = 400) -> bytes:
+CAPTION_H = 22
+
+
+def _caption(caption: Optional[str], y: float) -> str:
+    if not caption:
+        return ""
+    return ('<text x="10" y="%.1f" font-family="sans-serif" font-size="12" fill="#666">%s</text>'
+            % (y + 15, escape(caption)))
+
+
+def values_svg(values: Dict[str, str], width: int = 600, height: int = 400, caption: Optional[str] = None) -> bytes:
     lines = []
     y = 40
     for name, text in values.items():
@@ -20,15 +30,17 @@ def values_svg(values: Dict[str, str], width: int = 600, height: int = 400) -> b
             % (y, escape(text), y + 16, escape(name))
         )
         y += 50
+    total = height + (CAPTION_H if caption else 0)
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">'
-        '<rect width="100%%" height="100%%" fill="#fff" stroke="#ccc"/>%s</svg>'
-        % (width, height, width, height, "".join(lines))
+        '<rect width="%d" height="%d" fill="#fff" stroke="#ccc"/>%s%s</svg>'
+        % (width, total, width, total, width, height, "".join(lines), _caption(caption, height))
     )
     return svg.encode("utf-8")
 
 
-def layout_svg(slots: List[Dict], plate: Optional[Dict] = None, width: int = 600) -> bytes:
+def layout_svg(slots: List[Dict], plate: Optional[Dict] = None, width: int = 600,
+               caption: Optional[str] = None) -> bytes:
     """Plates of one run as laid out in the field: each slot's rectangle at its offset (mm).
 
     Offsets follow EzCad's axes (y up); the drawing has y down, so rows go downwards.
@@ -55,6 +67,8 @@ def layout_svg(slots: List[Dict], plate: Optional[Dict] = None, width: int = 600
         parts.append('<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="#fff" stroke="#888" rx="3"/>'
                      '<text x="%.1f" y="%.1f" font-family="sans-serif" font-size="10" fill="#1857b8">%d</text>%s'
                      % (x, y, w, h, x + w - 12, y + h - 4, i + 1, texts))
+    total = height + (CAPTION_H if caption else 0)
     svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">'
-           '<rect width="100%%" height="100%%" fill="#f6f6f8"/>%s</svg>' % (width, height, width, height, "".join(parts)))
+           '<rect width="100%%" height="100%%" fill="#f6f6f8"/>%s%s</svg>'
+           % (width, total, width, total, "".join(parts), _caption(caption, height)))
     return svg.encode("utf-8")

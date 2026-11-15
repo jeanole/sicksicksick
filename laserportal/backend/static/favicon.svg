@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" fill="#000"/>
+  <g fill="#e30613" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="900" text-anchor="middle">
+    <text x="16" y="14.5">FCK</text>
+    <text x="16" y="28">AFD</text>
+  </g>
+</svg>

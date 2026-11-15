@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -132,9 +133,15 @@ def _day(s: Optional[str], end: bool = False) -> Optional[float]:
     return time.mktime(d.timetuple())
 
 
-def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cookie: bool = False) -> FastAPI:
-    app = FastAPI(title="Laser marking portal", version=__version__)
+def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cookie: bool = False,
+               settings_path: Optional[str] = None) -> FastAPI:
+    """SETTINGS_PATH: the settings file the Settings screen shows and edits (none in the demo).
+
+    The launcher sets app.state.request_restart once the server runs (restart after a change).
+    """
+    app = FastAPI(title="SickShitServer", version=__version__)
     app.state.portal = portal
+    app.state.request_restart = None
 
     @app.exception_handler(PortalError)
     def portal_error(_r: Request, exc: PortalError):
@@ -163,6 +170,12 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         # Section 8: the laser can only be started from the station at the machine.
         if not is_station(request):
             raise HTTPException(403, "only the station at the machine can do this")
+        return user
+
+    def station_admin(request: Request, user: Dict = Depends(role("admin"))) -> Dict:
+        # Settings change how the laser is driven: like firing it, only at the machine.
+        if not is_station(request):
+            raise HTTPException(403, "settings can only be changed at the laser PC")
         return user
 
     # -------------------------------------------------------------- session
@@ -419,6 +432,12 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
             fields.append(d)
         return portal.update_fields(template_id, fields)
 
+    @app.get("/api/templates/{template_id}/preview")
+    def template_preview(template_id: int, user: Dict = Depends(current_user)):
+        """Drawn by the portal; the laser is not touched."""
+        return Response(content=portal.template_preview(template_id, user.get("language") or "de"),
+                        media_type="image/svg+xml; charset=utf-8", headers={"Cache-Control": "no-store"})
+
     @app.put("/api/templates/{template_id}/layout")
     def template_layout(template_id: int, body: LayoutBody, _u: Dict = Depends(role("admin"))):
         return portal.update_layout(template_id, _dump(body))
@@ -467,6 +486,61 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
         return StreamingResponse(stream(), media_type="text/event-stream")
 
+    # -------------------------------------------------------------- settings (laser PC setup)
+
+    def settings_cfg():
+        from ..app_config import AppConfig
+
+        if not settings_path:
+            raise HTTPException(409, "no settings file: the demo has none (start with 'run')")
+        try:
+            return AppConfig.load(settings_path)
+        except (OSError, ValueError) as e:
+            raise HTTPException(500, "settings file cannot be read: %s" % e)
+
+    @app.get("/api/settings")
+    def settings_get(request: Request, _u: Dict = Depends(role("admin"))):
+        from .. import station_setup
+
+        if not settings_path:
+            return {"available": False}
+        return {"available": True, "path": settings_path, "sections": station_setup.view(settings_cfg()),
+                "can_save": is_station(request), "can_restart": is_station(request) and bool(app.state.request_restart)}
+
+    @app.get("/api/settings/checks")
+    def settings_checks(_u: Dict = Depends(role("admin"))):
+        from .. import station_setup
+
+        return {"checks": station_setup.checks(settings_cfg(), running=True)}
+
+    @app.post("/api/settings/search")
+    def settings_search(_u: Dict = Depends(role("admin"))):
+        """Looks for MarkEzd.dll on this PC (a few seconds); changes nothing."""
+        from .. import station_setup
+
+        cfg = settings_cfg()
+        candidates = station_setup.find_ezcad(cfg)
+        return {"candidates": candidates, "suggestions": station_setup.suggestions(cfg, candidates)}
+
+    @app.put("/api/settings")
+    def settings_save(body: Dict[str, Any], _u: Dict = Depends(station_admin)):
+        from .. import station_setup
+
+        settings_cfg()
+        changes = body.get("changes") or {}
+        try:
+            station_setup.save_settings(settings_path, changes)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return {"saved": sorted(changes), "restart_needed": bool(changes)}
+
+    @app.post("/api/restart")
+    def restart(_u: Dict = Depends(station_admin)):
+        if not app.state.request_restart:
+            raise HTTPException(409, "restart from here is not available (use the tray icon)")
+        threading.Timer(0.5, app.state.request_restart).start()  # answer first, then stop
+        return {"restarting": True}
+
     # -------------------------------------------------------------- front-end
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -474,5 +548,9 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     @app.get("/")
     def index():
         return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():  # browsers ask for it at the root, whatever the page links
+        return FileResponse(os.path.join(STATIC_DIR, "favicon.ico"), media_type="image/x-icon")
 
     return app

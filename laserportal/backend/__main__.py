@@ -68,7 +68,7 @@ def cmd_backup(cfg: PortalConfig, args) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Laser marking portal back-end")
+    parser = argparse.ArgumentParser(description="SickShitServer back-end")
     parser.add_argument("--config", help="JSON settings file")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("serve")

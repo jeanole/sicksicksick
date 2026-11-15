@@ -1,4 +1,4 @@
-# Laser marking portal for the SIC XLbox
+# SickShitServer – laser marking portal for the SIC XLbox
 
 Browser-based marking for the SIC Marking XLbox (serial no. 92252), replacing SIC Laser PC
 for daily work. Built to the specification *Laser Marking Portal for SIC XLbox* (Claude Docs).
@@ -50,26 +50,26 @@ the header that belongs to it.
 The program is built locally, not on GitHub:
 
 - **On Windows:** `packaging\build_windows.cmd` (needs 32-bit Python 3.8.10 from python.org)
-  builds `dist\LaserPortal\laserportal.exe` and `release\LaserPortal-<version>-win32.zip`.
+  builds `dist\SickShitServer\sickshitserver.exe` and `release\SickShitServer-<version>-win32.zip`.
 - **On Linux:** `packaging/build_windows_with_wine.sh` does the same under Wine and also tests
   the exe against the stand-in DLL.
 
 It runs on Windows 7 SP1 (with update KB2999226) up to Windows 11, without installing Python. Windows 7 is not officially supported by the packaging tool, so the
 first start on the machine is the real test.
 
-Double-clicking `laserportal.exe` opens a numbered menu (German or English) with the same
+Double-clicking `sickshitserver.exe` opens a numbered menu (German or English) with the same
 steps; the smoke test asks for its inputs. No command line needed.
 
 | Command | Does |
 | --- | --- |
-| `laserportal.exe init` | writes `laserportal.json`, generates the API key, creates the first admin |
-| `laserportal.exe check` | finds `MarkEzd.dll`, checks it is 32-bit, ports, users; lists what is still unclear |
-| `laserportal.exe check-header F` / `smoke-test …` | milestone 1 (DLL folder taken from the settings) |
-| `laserportal.exe run` | agent + portal; restarts the agent if it ends; opens the browser |
-| `laserportal.exe install` / `uninstall` | start at logon (Startup folder, no admin rights) and nightly backup |
-| `laserportal.exe demo` | simulated laser with sample orders |
+| `sickshitserver.exe init` | writes `sickshitserver.json`, generates the API key, creates the first admin |
+| `sickshitserver.exe check` | finds `MarkEzd.dll`, checks it is 32-bit, ports, users; lists what is still unclear |
+| `sickshitserver.exe check-header F` / `smoke-test …` | milestone 1 (DLL folder taken from the settings) |
+| `sickshitserver.exe run` | agent + portal; restarts the agent if it ends; opens the browser |
+| `sickshitserver.exe install` / `uninstall` | start at logon (Startup folder, no admin rights) and nightly backup |
+| `sickshitserver.exe demo` | simulated laser with sample orders |
 
-**Everything still unclear about the machine is a setting in `laserportal.json`**, each with a
+**Everything still unclear about the machine is a setting in `sickshitserver.json`**, each with a
 comment saying where the value comes from: DLL folder, calling convention, string type, door
 input, start-button input (a press marks the job on the station screen), lens field size,
 SIC Laser PC's program name, timeouts, backup share. `check` lists those still at their

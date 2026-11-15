@@ -1,8 +1,8 @@
 """Build the laser PC program folder with PyInstaller.
 
     pip install ".[backend]" pyinstaller
-    python packaging/build.py [--zip]    -> dist/LaserPortal/ (laserportal.exe + docs)
-                                            --zip: also release/LaserPortal-<version>-win32.zip + .sha256
+    python packaging/build.py [--zip]    -> dist/SickShitServer/ (sickshitserver.exe + docs)
+                                            --zip: also release/SickShitServer-<version>-win32.zip + .sha256
 
 On Windows: packaging\build_windows.cmd does all of it. On Linux: packaging/build_windows_with_wine.sh.
 
@@ -25,9 +25,21 @@ def main() -> None:
     for mod in ("fastapi", "uvicorn", "httpx", "multipart"):
         __import__(mod)
     os.chdir(ROOT)
+    out = os.path.join("dist", "SickShitServer")
+    exe = os.path.join(out, "sickshitserver.exe")
+    if os.path.exists(exe):
+        # A running exe cannot be deleted (renaming its folder still works, so that is no test).
+        # Check first: deleting the folder around a running program leaves a broken mix behind.
+        try:
+            os.remove(exe)
+        except OSError:
+            sys.exit("%s is running: end it (tray icon > End), then build again." % exe)
+    if os.path.exists(out):
+        shutil.rmtree(out)
     PyInstaller.__main__.run([
         "--noconfirm", "--clean", "--console",
-        "--name", "laserportal",
+        "--name", "sickshitserver",
+        "--icon", os.path.join(ROOT, "laserportal", "backend", "static", "favicon.ico"),  # packaging/make_icon.py
         "--paths", ROOT,                          # find the package source, also with an editable install
         "--distpath", os.path.join("build", "dist"),
         "--workpath", os.path.join("build", "pyinstaller"),
@@ -40,9 +52,7 @@ def main() -> None:
         "--add-data", os.path.join(ROOT, "tools", "smoke_test.py") + SEP + "tools",
         os.path.join(ROOT, "packaging", "entry.py"),
     ])
-    out = os.path.join("dist", "LaserPortal")
-    shutil.rmtree(out, ignore_errors=True)
-    shutil.move(os.path.join("build", "dist", "laserportal"), out)  # laserportal.exe directly in LaserPortal\
+    shutil.move(os.path.join("build", "dist", "sickshitserver"), out)  # sickshitserver.exe directly in SickShitServer\
     docs = os.path.join(out, "docs")
     os.makedirs(docs, exist_ok=True)
     for f in ("operator-guide.md", "milestone1-record.md", "sdk-notes.md"):
@@ -55,8 +65,8 @@ def main() -> None:
         from laserportal import __version__
 
         os.makedirs("release", exist_ok=True)
-        base = os.path.join("release", "LaserPortal-%s-win32" % __version__)
-        zip_path = shutil.make_archive(base, "zip", "dist", "LaserPortal")
+        base = os.path.join("release", "SickShitServer-%s-win32" % __version__)
+        zip_path = shutil.make_archive(base, "zip", "dist", "SickShitServer")
         digest = hashlib.sha256(open(zip_path, "rb").read()).hexdigest()
         with open(zip_path + ".sha256", "w") as f:
             f.write("%s  %s\n" % (digest, os.path.basename(zip_path)))

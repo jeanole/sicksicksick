@@ -34,3 +34,31 @@ input[type=checkbox] { min-height:auto; width:24px; height:24px; }
 code { font-family: ui-monospace, Consolas, monospace; }
 #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1d1d1f; color:#fff; padding:14px 20px; border-radius:10px; max-width:90vw; z-index:10; }
 .login { max-width:380px; margin:60px auto; } .login input { width:100%; margin-bottom:12px; }
+.tplPreview { max-height:300px; margin-bottom:10px; }
+/* Settings: an admin screen at a desk, not the touch station - smaller and denser. */
+.settings .card { padding:10px 14px; margin-bottom:10px; }
+.settings h2 { font-size:17px; margin:0; }
+.settings button { min-height:34px; padding:0 14px; font-size:15px; }
+.settings input, .settings select { min-height:32px; padding:0 8px; font-size:15px; width:100%; }
+.settings input[type=checkbox] { width:18px; height:18px; justify-self:start; }
+.settings .head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.settings .head .muted { font-size:13px; flex:1 1 300px; }
+.settings details > summary { cursor:pointer; list-style:none; display:flex; gap:8px; align-items:baseline; }
+.settings details > summary::-webkit-details-marker { display:none; }
+.settings details > summary::before { content:"▸"; color:var(--muted); width:12px; }
+.settings details[open] > summary::before { content:"▾"; }
+.settings .count { font-size:13px; color:var(--accent); font-weight:600; }
+.settings .sgrid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:4px 22px; margin-top:8px; }
+@media (max-width: 900px) { .settings .sgrid { grid-template-columns:1fr; } }
+.settings .sitem { display:grid; grid-template-columns:170px minmax(0, 1fr); align-items:center; gap:8px; }
+.settings .sitem.wide { grid-column:1 / -1; }
+.settings .sitem label { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:help; }
+.settings .sitem label .todo { color:var(--accent); margin-right:4px; }
+.settings .sitem .note { grid-column:2; font-size:12px; color:var(--muted); margin-top:-2px; }
+.settings .ro { font-size:13px; color:var(--muted); margin-top:6px; }
+.settings .checks > div { font-size:15px; padding:1px 0; }
+.settings .checks summary { font-size:15px; color:var(--ok); }
+.settings .found table th, .settings .found table td { padding:4px 6px; font-size:14px; }
+.settings .savebar { position:sticky; bottom:0; z-index:4; display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+  background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 12px; box-shadow:0 -2px 10px rgba(0,0,0,.07); }
+.settings .savebar .muted { font-size:12px; flex:1 1 260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
