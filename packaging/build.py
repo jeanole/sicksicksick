@@ -68,7 +68,7 @@ def main() -> None:
         base = os.path.join("release", "SickShitServer-%s-win32" % __version__)
         zip_path = shutil.make_archive(base, "zip", "dist", "SickShitServer")
         digest = hashlib.sha256(open(zip_path, "rb").read()).hexdigest()
-        with open(zip_path + ".sha256", "w") as f:
+        with open(zip_path + ".sha256", "w", newline="\n") as f:  # LF: 'sha256sum -c' reads CR as part of the name
             f.write("%s  %s\n" % (digest, os.path.basename(zip_path)))
         print("zip: %s\nsha256: %s" % (os.path.abspath(zip_path), digest))
 
