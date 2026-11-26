@@ -294,6 +294,39 @@ API(int) lmc1_ReadPort(WORD *data)
     return 0;
 }
 
+/* Outputs (2018 manual p. 14). FAKE_OUTPUT_LOG gets one line per write: the value in decimal. */
+static WORD g_out = 0;
+
+API(int) lmc1_WritePort(WORD data)
+{
+    wchar_t path[MAX_PATH];
+    char line[16];
+    HANDLE h;
+    DWORD put;
+    int n;
+
+    if (!g_init)
+        return 11;
+    g_out = data;
+    if (GetEnvironmentVariableW(L"FAKE_OUTPUT_LOG", path, MAX_PATH)) {
+        h = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            n = sprintf(line, "%u\n", (unsigned)data);
+            WriteFile(h, line, (DWORD)n, &put, NULL);
+            CloseHandle(h);
+        }
+    }
+    return 0;
+}
+
+API(int) lmc1_GetOutPort(WORD *data)
+{
+    if (!g_init)
+        return 11;
+    *data = g_out;
+    return 0;
+}
+
 /* Building a test file (2018 manual p. 4, 37, 38). */
 API(int) lmc1_ClearEntLib(void)
 {

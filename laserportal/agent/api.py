@@ -83,6 +83,14 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     def reset():
         return c.reset()
 
+    @app.post("/door/close", dependencies=auth)
+    def close_door():
+        return c.close_door()
+
+    @app.post("/outputs/{bit}/pulse", dependencies=auth)
+    def pulse_output(bit: int, ms: int = 500):
+        return c.pulse_output(bit, ms)
+
     @app.get("/templates", dependencies=auth)
     def templates(objects: bool = False):
         files = c.list_template_files()

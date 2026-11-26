@@ -40,6 +40,8 @@ def build(cfg: AgentConfig) -> Controller:
         door_input_bit=cfg.door_input_bit,
         door_open_level=cfg.door_open_level,
         start_input_bit=cfg.start_input_bit,
+        door_close_output_bit=cfg.door_close_output_bit,
+        door_close_pulse_ms=cfg.door_close_pulse_ms,
         start_active_level=cfg.start_active_level,
         board_owner_check=make_board_owner_check(cfg.board_owner_processes),
         call_timeout=controller_timeout,

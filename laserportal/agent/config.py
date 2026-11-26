@@ -31,6 +31,9 @@ class AgentConfig:
     # Input bit of a start button / foot switch, if one is wired. None = no start button.
     start_input_bit: Optional[int] = None
     start_active_level: int = 1
+    # Output bit that closes the motorized door, and how long it is switched on (0 = left on).
+    door_close_output_bit: Optional[int] = None
+    door_close_pulse_ms: int = 500
     # Image names of SIC Laser PC. TODO: confirm the real .exe name on site.
     board_owner_processes: List[str] = field(default_factory=lambda: ["SIC Laser PC.exe", "EzCad2.exe", "EzCad.exe"])
     auto_connect: bool = True
@@ -60,7 +63,7 @@ class AgentConfig:
             current = getattr(cfg, f_.name)
             if isinstance(current, bool):
                 value = env.lower() in ("1", "true", "yes")
-            elif isinstance(current, int) or f_.name in ("door_input_bit", "start_input_bit"):
+            elif isinstance(current, int) or f_.name in ("door_input_bit", "start_input_bit", "door_close_output_bit"):
                 value = int(env) if env != "" else None
             elif isinstance(current, float):
                 value = float(env)

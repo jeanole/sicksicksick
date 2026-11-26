@@ -47,6 +47,11 @@ DEFAULTS: Dict = {
         "_start_input_bit": "UNCLEAR: input bit of a start button / foot switch, if one is wired. When set, "
                             "pressing it marks the job loaded on the station screen. null = off.",
         "start_active_level": 1,
+        "door_close_output_bit": None,
+        "_door_close_output_bit": "UNCLEAR: output bit that closes the motorized door (Station → Laser testen → "
+                                  "Ausgang finden). null = no 'Close door' button.",
+        "door_close_pulse_ms": 500,
+        "_door_close_pulse_ms": "How long that output is switched on, in ms; 0 = leave it on.",
         "field_width_mm": 100.0,
         "field_height_mm": 100.0,
         "_field_mm": "UNCLEAR: marking field of the lens in mm (SIC Laser PC lens settings). Limits the plates "
@@ -104,6 +109,7 @@ UNCLEAR: List[Tuple[str, str]] = [
     ("laser.ezcad_dir", "empty: searched automatically"),
     ("laser.door_input_bit", "null: no door check in software"),
     ("laser.start_input_bit", "null: no start button"),
+    ("laser.door_close_output_bit", "null: no 'Close door' button"),
     ("laser.field_width_mm", "default 100 mm"),
     ("laser.field_height_mm", "default 100 mm"),
     ("laser.board_owner_processes", "default program names"),
@@ -216,6 +222,8 @@ class AppConfig:
         c.door_open_level = int(laser["door_open_level"])
         c.start_input_bit = laser["start_input_bit"]
         c.start_active_level = int(laser["start_active_level"])
+        c.door_close_output_bit = laser["door_close_output_bit"]
+        c.door_close_pulse_ms = int(laser["door_close_pulse_ms"])
         c.board_owner_processes = list(laser["board_owner_processes"])
         c.auto_connect = bool(laser["auto_connect"])
         c.call_timeout = float(laser["call_timeout_s"])

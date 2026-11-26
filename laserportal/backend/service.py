@@ -81,6 +81,7 @@ class Portal:
         path = os.path.join(self.template_dir, t["ezd_file"])
         t["file_missing"] = not os.path.isfile(path)
         t["changed_on_disk"] = (not t["file_missing"]) and file_hash(path) != t["file_hash"]
+        t["problems"] = self._activation_problems(t)
         return t
 
     def list_templates(self) -> Dict:
@@ -153,8 +154,10 @@ class Portal:
                 self._store_fields(conn, tid, objects, prev["id"] if prev else None)
             return self._template(conn, tid)
 
-    def _store_fields(self, conn, template_id: int, objects: List[Dict], prev_id: Optional[int]) -> None:
-        prev_fields = {f["object_name"]: f for f in self._fields(conn, prev_id)} if prev_id else {}
+    def _store_fields(self, conn, template_id: int, objects: List[Dict], prev_id: Optional[int],
+                      prev_fields: Optional[Dict[str, Dict]] = None) -> None:
+        if prev_fields is None:
+            prev_fields = {f["object_name"]: f for f in self._fields(conn, prev_id)} if prev_id else {}
         for o in objects:
             p = prev_fields.get(o["name"], {})
             variable = None if o.get("variable") is None else int(bool(o["variable"]))
@@ -167,6 +170,32 @@ class Portal:
                 (template_id, o["name"], source, p.get("max_length"), p.get("required", 1),
                  o.get("text") or p.get("example"), p.get("kind", "text"), p.get("charset"), variable),
             )
+
+    def reread_template_fields(self, template_id: int) -> Dict:
+        """Read the text objects of this version's .ezd again; the mapping of objects still there is kept.
+
+        If an active version then has open problems it is deactivated (the queue must not use it).
+        """
+        with self.db.connect() as conn:
+            t = self._template(conn, template_id)
+        if t["file_missing"] or t["changed_on_disk"]:
+            raise PortalError(409, "the .ezd file is missing or was changed outside the portal: upload it as a new version")
+        try:
+            objects = self.agent.inspect_template(t["ezd_file"])["objects"]
+        except (AgentUnavailable, AgentRefused) as e:
+            raise PortalError(409, "the laser must be connected and Idle to read the fields (Station → Verbinden)", str(e))
+        with self._fields_lock, self.db.connect() as conn:
+            keep = {f["object_name"]: f for f in self._fields(conn, template_id)}
+            conn.execute("DELETE FROM template_field WHERE template_id = ?", (template_id,))
+            self._store_fields(conn, template_id, objects, None, keep)
+            conn.execute("UPDATE template SET fields_read = 1 WHERE id = ?", (template_id,))
+            t = self._template(conn, template_id)
+            if t["active"] and t["problems"]:
+                conn.execute("UPDATE template SET active = 0 WHERE id = ?", (template_id,))
+                t = self._template(conn, template_id)
+        before, after = set(keep), {o["name"] for o in objects}
+        t["reread"] = {"added": sorted(after - before), "removed": sorted(before - after)}
+        return t
 
     def read_template_fields(self, template_id: Optional[int] = None) -> Dict:
         """Read the fields of templates uploaded while the laser was not connected.
@@ -358,30 +387,37 @@ class Portal:
         """Nudge the alignment of the job loaded on the station (red light shows it)."""
         return self._agent(self.agent.align, values)
 
+    @staticmethod
+    def _activation_problems(t: Dict) -> Dict[str, str]:
+        """What stops this template version from being activated (empty = ready). Keys: "file",
+        "fields" or a text object's name."""
+        problems: Dict[str, str] = {}
+        if t["file_missing"]:
+            problems["file"] = "the .ezd file is missing from the template folder"
+        elif t["changed_on_disk"]:
+            problems["file"] = "the .ezd file was changed outside the portal; upload it as a new version"
+        if not t["fields_read"]:
+            problems["fields"] = ("the fields have not been read from the .ezd yet: connect the laser "
+                                  "(Station → Verbinden), they are then read automatically")
+        elif not t["fields"]:
+            problems["fields"] = ("the template has no named text objects: name the texts in SIC Laser PC "
+                                  "(object name) and upload the file again")
+        for f in t["fields"]:
+            if not f["source_column"]:
+                problems[f["object_name"]] = "needs a source column or a =composed value"
+            elif fill_rules.check(f["source_column"]):
+                problems[f["object_name"]] = fill_rules.check(f["source_column"])
+            elif f["variable"] is None:
+                problems[f["object_name"]] = "confirm this is not a serial/date object filled by SIC Laser PC"
+            elif f["variable"]:
+                problems[f["object_name"]] = ("filled by SIC Laser PC itself (serial/date); change it to plain "
+                                              "named text in SIC Laser PC first")
+        return problems
+
     def activate_template(self, template_id: int) -> Dict:
         with self.db.connect() as conn:
             t = self._template(conn, template_id)
-            problems = {}
-            if t["file_missing"]:
-                problems["file"] = "the .ezd file is missing from the template folder"
-            elif t["changed_on_disk"]:
-                problems["file"] = "the .ezd file was changed outside the portal; upload it as a new version"
-            if not t["fields_read"]:
-                problems["fields"] = ("the fields have not been read from the .ezd yet: connect the laser "
-                                      "(Station → Verbinden), they are then read automatically")
-            elif not t["fields"]:
-                problems["fields"] = ("the template has no named text objects: name the texts in SIC Laser PC "
-                                      "(object name) and upload the file again")
-            for f in t["fields"]:
-                if not f["source_column"]:
-                    problems[f["object_name"]] = "needs a source column or a =composed value"
-                elif fill_rules.check(f["source_column"]):
-                    problems[f["object_name"]] = fill_rules.check(f["source_column"])
-                elif f["variable"] is None:
-                    problems[f["object_name"]] = "confirm this is not a serial/date object filled by SIC Laser PC"
-                elif f["variable"]:
-                    problems[f["object_name"]] = ("filled by SIC Laser PC itself (serial/date); change it to plain "
-                                                  "named text in SIC Laser PC first")
+            problems = self._activation_problems(t)
             if problems:
                 raise PortalError(422, "template cannot be activated", problems)
             conn.execute("UPDATE template SET active = 0 WHERE name = ?", (t["name"],))
@@ -481,6 +517,28 @@ class Portal:
                 "INSERT INTO job (source_ref, order_no, position, part_type, template_id, field_values, status,"
                 " manual, created_by, created_at) VALUES (NULL, ?, NULL, NULL, ?, ?, 'Open', 1, ?, ?)",
                 (order_no or None, template_id, json.dumps(values), user["username"], time.time()),
+            ).lastrowid
+        return self.get_job(job_id)
+
+    TEST_VALUES = {"TAG": "TEST", "DN": "DN50 PN40"}
+
+    def test_job(self, user: Dict) -> Dict:
+        """A logged job on the test template (made by the DLL if missing), for trying the laser.
+
+        The test template need not be active: it never appears in the queue.
+        """
+        with self.db.connect() as conn:
+            ids = [r["id"] for r in conn.execute("SELECT id FROM template WHERE name = 'test' AND fields_read = 1"
+                                                 " ORDER BY version DESC")]
+            usable = [t for t in (self._template(conn, i) for i in ids)
+                      if t["fields"] and not t["file_missing"] and not t["changed_on_disk"]]
+        t = usable[0] if usable else self.create_test_template(user)
+        values = {f["object_name"]: self.TEST_VALUES.get(f["object_name"], "TEST") for f in t["fields"]}
+        with self.db.connect() as conn:
+            job_id = conn.execute(
+                "INSERT INTO job (source_ref, order_no, position, part_type, template_id, field_values, status,"
+                " manual, created_by, created_at) VALUES (NULL, 'TEST', NULL, NULL, ?, ?, 'Open', 1, ?, ?)",
+                (t["id"], json.dumps(values), user["username"], time.time()),
             ).lastrowid
         return self.get_job(job_id)
 
@@ -1163,3 +1221,18 @@ class Portal:
 
     def reset(self) -> Dict:
         return self._agent(self.agent.reset)
+
+    def reconnect(self) -> Dict:
+        """After an error: release the board, then connect again (one button for the operator)."""
+        st = self._agent(self.agent.status)
+        if st.get("state") == "Error":
+            self._agent(self.agent.reset)
+        elif st.get("state") not in ("Offline",):
+            self._agent(self.agent.disconnect)
+        return self.connect()
+
+    def close_door(self) -> Dict:
+        return self._agent(self.agent.close_door)
+
+    def pulse_output(self, bit: int, ms: int) -> Dict:
+        return self._agent(self.agent.pulse_output, bit, ms)

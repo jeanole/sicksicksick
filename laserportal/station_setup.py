@@ -24,7 +24,7 @@ from .app_config import COMMON_EZCAD_DIRS, DEFAULTS, UNCLEAR, AppConfig, _strip_
 
 # Not changed from a browser: secrets, who may fire the laser, where the data lives, nested queries.
 READ_ONLY = {"security.api_key", "station.station_hosts", "data_dir", "source.sql_queries"}
-NULLABLE = {"laser.door_input_bit": int, "laser.start_input_bit": int,
+NULLABLE = {"laser.door_input_bit": int, "laser.start_input_bit": int, "laser.door_close_output_bit": int,
             "station.ssl_certfile": str, "station.ssl_keyfile": str}
 HELP_ALIAS = {"laser.field_width_mm": "_field_mm", "laser.field_height_mm": "_field_mm",
               "laser.call_timeout_s": "_timeouts", "laser.mark_timeout_s": "_timeouts",

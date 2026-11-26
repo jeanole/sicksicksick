@@ -52,6 +52,12 @@ class AgentClient:
     def reset(self) -> Dict:
         return self._req("POST", "/reset").json()
 
+    def close_door(self) -> Dict:
+        return self._req("POST", "/door/close").json()
+
+    def pulse_output(self, bit: int, ms: int = 500) -> Dict:
+        return self._req("POST", "/outputs/%d/pulse" % int(bit), params={"ms": int(ms)}).json()
+
     def inspect_template(self, template_file: str) -> Dict:
         return self._req("GET", "/templates/" + template_file).json()
 

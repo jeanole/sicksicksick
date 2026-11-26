@@ -6,10 +6,16 @@
 <title>SickShitServer</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="preload" href="/static/fonts/barlow-semi-condensed-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header>
+  <div id="agentbar" hidden>
+    <div class="tower" aria-hidden="true"><i class="r"></i><i class="y"></i><i class="g"></i></div>
+    <div class="status" role="status" aria-live="polite"><b id="agentstate">…</b><span id="agentsub"></span></div>
+    <button id="statusAct" class="small" hidden></button>
+  </div>
   <nav id="nav" hidden>
     <a href="#/queue" data-t="nav.queue">Queue</a>
     <a href="#/orders" data-t="nav.orders" data-role="operator">Orders</a>
@@ -18,7 +24,6 @@
     <a href="#/station" data-t="nav.station" data-role="admin">Station</a>
     <a href="#/settings" data-t="nav.settings" data-role="admin">Settings</a>
   </nav>
-  <div id="agentbar" hidden><span id="agentstate">…</span><span id="door"></span><span id="where"></span></div>
   <div id="userbox" hidden>
     <span id="username"></span>
     <button id="lang" class="small"></button>
@@ -26,7 +31,8 @@
   </div>
 </header>
 <main id="main"></main>
-<div id="toast" hidden></div>
+<dialog id="dlg"></dialog>
+<div id="toast" hidden role="status" aria-live="polite"></div>
 <script src="/static/app.js"></script>
 </body>
 </html>

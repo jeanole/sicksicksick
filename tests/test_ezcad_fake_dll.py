@@ -90,6 +90,18 @@ def test_test_file_written_and_read_back(env):
     d.close()
 
 
+def test_outputs_reach_the_dll(env, tmp_path, monkeypatch):
+    log = tmp_path / "out.log"
+    monkeypatch.setenv("FAKE_OUTPUT_LOG", str(log))
+    d = driver()
+    d.initialise()
+    d.write_outputs(0b1)
+    d.write_outputs(d.read_outputs() | 0b1000)  # WORD passed by value, read back through WORD&
+    assert d.read_outputs() == 0b1001
+    assert log.read_text().split() == ["1", "9"]
+    d.close()
+
+
 def test_dll_error_codes(env):
     from laserportal.agent.drivers.base import DriverError
 

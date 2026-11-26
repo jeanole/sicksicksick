@@ -95,3 +95,5 @@ class LoggingDriver(Driver):
     def mark(self): return self._wrap("mark")
     def stop_mark(self): return self._wrap("stop_mark")
     def read_inputs(self): return self._wrap("read_inputs")
+    def read_outputs(self): return self._wrap("read_outputs")
+    def write_outputs(self, value): return self._wrap("write_outputs", value)

@@ -69,6 +69,13 @@ class Driver(abc.ABC):
     @abc.abstractmethod
     def load_ezd(self, path: str) -> None: ...
 
+    def read_outputs(self) -> int:
+        """The 16 output bits as last written."""
+        raise DriverError("read_outputs", -3, "this driver has no outputs")
+
+    def write_outputs(self, value: int) -> None:
+        raise DriverError("write_outputs", -3, "this driver has no outputs")
+
     def make_test_file(self, path: str, objects: List[TestText]) -> None:
         """Write a new .ezd with these named text objects. Replaces what is loaded."""
         raise DriverError("make_test_file", -3, "this driver cannot create .ezd files")

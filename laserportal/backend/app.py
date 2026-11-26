@@ -425,6 +425,11 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         """Read the fields of templates uploaded while the laser was not connected."""
         return portal.read_template_fields(template_id)
 
+    @app.post("/api/templates/{template_id}/reread")
+    def template_reread(template_id: int, _u: Dict = Depends(role("admin"))):
+        """Read this version's text objects from its .ezd again (keeps the mapping)."""
+        return portal.reread_template_fields(template_id)
+
     @app.get("/api/templates/{template_id}/export")
     def template_export(template_id: int, _u: Dict = Depends(role("admin"))):
         data, filename = portal.export_template(template_id)
@@ -478,6 +483,25 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     @app.post("/api/station/reset")
     def reset(_u: Dict = Depends(role("admin"))):
         return portal.reset()
+
+    @app.post("/api/station/reconnect")
+    def reconnect(_u: Dict = Depends(station_operator)):
+        """Error or offline -> connected, in one step; operators may do it at the machine."""
+        return portal.reconnect()
+
+    @app.post("/api/station/test-job")
+    def test_job(user: Dict = Depends(station_operator)):
+        """Open a test job (template "test", values TEST / DN50 PN40): load, red light, mark as usual, logged."""
+        return portal.test_job(user)
+
+    @app.post("/api/door/close")
+    def close_door(_u: Dict = Depends(station_operator)):
+        return portal.close_door()
+
+    @app.post("/api/station/outputs/{bit}/pulse")
+    def pulse_output(bit: int, ms: int = 500, _u: Dict = Depends(station_admin)):
+        """Switches one output briefly, to find out on site which one closes the door."""
+        return portal.pulse_output(bit, ms)
 
     @app.get("/api/events")
     def events(_u: Dict = Depends(current_user)):

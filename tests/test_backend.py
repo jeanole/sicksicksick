@@ -332,3 +332,55 @@ def test_test_template_is_written_through_the_driver(env):
     r = a.post("/api/templates/test")
     assert r.status_code == 409 and "Verbinden" in r.text
     assert env["ctl"].state == "Offline"
+
+
+def test_reconnect_from_error_in_one_step(env):
+    a = login(env["station"], "admin", "admin-pass")
+    env["ctl"].disconnect()
+    env["driver"].disconnected = True  # simulated USB unplug: connect fails, agent in Error
+    with pytest.raises(Exception):
+        env["ctl"].connect()
+    assert env["ctl"].state == "Error"
+    env["driver"].disconnected = False
+    r = a.post("/api/station/reconnect")
+    assert r.status_code == 200, r.text
+    assert env["ctl"].state == "Idle"
+    # Operators may reconnect at the machine, not from the office.
+    op = login(env["office"], "op", "operator-pass")
+    assert op.post("/api/station/reconnect").status_code == 403
+
+
+def test_door_close_and_output_test_need_the_station(env):
+    a = login(env["station"], "admin", "admin-pass")
+    r = a.post("/api/door/close")
+    assert r.status_code == 409 and "door_close_output_bit" in r.text
+    assert a.post("/api/station/outputs/4/pulse", params={"ms": 60}).status_code == 200
+    office = login(env["office"], "admin", "admin-pass")
+    assert office.post("/api/station/outputs/4/pulse").status_code == 403
+
+
+def test_test_job_uses_or_creates_the_test_template(env):
+    a = login(env["station"], "admin", "admin-pass")
+    r = a.post("/api/station/test-job")
+    assert r.status_code == 200, r.text
+    job = r.json()
+    assert job["order_no"] == "TEST" and job["values"] == {"TAG": "TEST", "DN": "DN50 PN40"}
+    assert job["template"]["name"] == "test" and not job["template"]["active"]
+    assert a.post("/api/jobs/%d/load" % job["id"]).status_code == 200
+    job2 = a.post("/api/station/test-job").json()
+    assert job2["template"]["id"] == job["template"]["id"]  # reused, not a new version
+    assert login(env["office"], "op", "operator-pass").post("/api/station/test-job").status_code == 403
+
+
+def test_reread_keeps_mapping_and_reports_changes(env):
+    setup_template(env)
+    a = login(env["station"], "admin", "admin-pass")
+    t = [x for x in a.get("/api/templates").json()["templates"] if x["name"] == "plate"][0]
+    assert t["active"] and t["problems"] == {}
+    r = a.post("/api/templates/%d/reread" % t["id"])
+    assert r.status_code == 200, r.text
+    t2 = r.json()
+    assert t2["reread"] == {"added": [], "removed": []} and t2["active"]
+    assert {f["object_name"]: f["source_column"] for f in t2["fields"]} == {"SERIAL": "serial", "TAG": "tag"}
+    a.post("/api/station/disconnect")
+    assert a.post("/api/templates/%d/reread" % t["id"]).status_code == 409

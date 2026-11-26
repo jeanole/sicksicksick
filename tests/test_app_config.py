@@ -24,7 +24,8 @@ def test_default_file_maps_to_both_processes(tmp_path):
 def test_values_set_on_site_are_no_longer_unclear(tmp_path):
     p = tmp_path / "laserportal.json"
     raw = AppConfig.write_default(str(p))
-    raw["laser"].update({"door_input_bit": 3, "start_input_bit": 5, "field_width_mm": 110, "field_height_mm": 110})
+    raw["laser"].update({"door_input_bit": 3, "start_input_bit": 5, "field_width_mm": 110, "field_height_mm": 110,
+                         "door_close_output_bit": 2})
     raw["backup"]["dir"] = r"\\srv\backup"
     p.write_text(json.dumps(raw), encoding="utf-8")
     cfg = AppConfig.load(str(p))

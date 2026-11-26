@@ -245,3 +245,9 @@ class ProcessDriver(Driver):
 
     def read_inputs(self) -> int:
         return self._call("read_inputs")
+
+    def read_outputs(self) -> int:
+        return self._call("read_outputs")
+
+    def write_outputs(self, value: int) -> None:
+        self._call("write_outputs", value)

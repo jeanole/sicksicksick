@@ -156,6 +156,8 @@ class Controller:
         door_open_level: int = 1,
         start_input_bit: Optional[int] = None,
         start_active_level: int = 1,
+        door_close_output_bit: Optional[int] = None,
+        door_close_pulse_ms: int = 500,
         board_owner_check: Optional[Callable[[], Optional[str]]] = None,
         call_timeout: float = DEFAULT_CALL_TIMEOUT,
         input_poll_seconds: float = 1.0,
@@ -167,6 +169,9 @@ class Controller:
         self.door_open_level = door_open_level
         self.start_input_bit = start_input_bit
         self.start_active_level = start_active_level
+        self.door_close_output_bit = door_close_output_bit
+        self.door_close_pulse_ms = door_close_pulse_ms
+        self.outputs: Optional[int] = None
         self.board_owner_check = board_owner_check
         self.call_timeout = call_timeout
         self.keep_attempts = keep_attempts
@@ -297,6 +302,9 @@ class Controller:
             "unacked_attempt": unacked.attempt_id if unacked else None,
             "inputs": self.inputs,
             "door_open": self.door_open(),
+            "door_input_bit": self.door_input_bit,
+            "door_close_supported": self.door_close_output_bit is not None,
+            "outputs": self.outputs,
             "start_pressed": self.start_pressed(),
             "stop_supported": getattr(self.driver, "stop_supported", True),
             "driver_process": ({"pid": getattr(self.driver, "pid", None), "starts": getattr(self.driver, "starts", 0)}
@@ -316,6 +324,10 @@ class Controller:
         self._dll(self.driver.initialise)
         self._set_state(S.IDLE)
         self.inputs = self._dll(self.driver.read_inputs)
+        try:
+            self.outputs = self.worker.run(self.driver.read_outputs, timeout=self.call_timeout)
+        except Exception:  # noqa: BLE001 - optional (older DLLs)
+            self.outputs = None
         return self.status()
 
     def disconnect(self) -> Dict:
@@ -349,6 +361,46 @@ class Controller:
         self._set_state(S.OFFLINE)
         return self.status()
 
+    # -- outputs: motorized door, finding an output on site -------------------------
+
+    def _pulse(self, bit: int, ms: int, what: str) -> Dict:
+        """Switch output BIT on, and off again after MS (0 = leave it on). Other outputs keep their state."""
+        if not 0 <= int(bit) <= 15:
+            raise AgentError(422, "output bit must be 0..15")
+        with self._lock:
+            self._require(S.IDLE, S.LOADED, S.PREVIEW)
+        mask = 1 << int(bit)
+
+        def work():
+            try:
+                before = self.driver.read_outputs()
+                self.driver.write_outputs(before | mask)
+                if ms > 0:
+                    time.sleep(ms / 1000.0)
+                    self.driver.write_outputs(self.driver.read_outputs() & ~mask)
+                return self.driver.read_outputs()
+            except DriverError as e:
+                if e.code in (-2, -3):  # not supported: no fault, the board is fine
+                    return e
+                raise
+
+        out = self._dll(work)
+        if isinstance(out, DriverError):
+            raise AgentError(501, str(out))
+        log.info("%s: output %d on%s", what, bit, " for %d ms" % ms if ms > 0 else " (left on)")
+        self.outputs = out
+        self._emit({"type": "state", **self.status()})
+        return self.status()
+
+    def close_door(self) -> Dict:
+        if self.door_close_output_bit is None:
+            raise AgentError(409, "no door output set (laser.door_close_output_bit)")
+        return self._pulse(self.door_close_output_bit, int(self.door_close_pulse_ms), "close door")
+
+    def pulse_output(self, bit: int, ms: int = 500) -> Dict:
+        """For finding which output does what, on site."""
+        return self._pulse(bit, max(50, min(int(ms), 5000)), "output test")
+
     # -- templates ----------------------------------------------------------------
 
     def list_template_files(self) -> List[str]:
@@ -356,39 +408,61 @@ class Controller:
             return []
         return sorted(f for f in os.listdir(self.template_dir) if f.lower().endswith(".ezd"))
 
-    def inspect_template(self, template: str) -> Dict:
-        """Load an .ezd file and list its named text objects. Only in Idle."""
-        path = self._template_path(template)
+    def _keep_loaded_job(self):
+        """In Loaded, reading another .ezd replaces the job in the DLL: returns a function that puts
+        the job's file and texts back (run in the same worker call), or None in Idle."""
         with self._lock:
-            self._require(S.IDLE)
+            self._require(S.IDLE, S.LOADED)
+            job = self.job if self.state == S.LOADED else None
+        if job is None:
+            return None
+        path = self._template_path(job.template)
+
+        def restore():
+            self.driver.load_ezd(path)
+            for name, value in job.slots[0]["values"].items():
+                self.driver.set_text(name, value)
+        return restore
+
+    def inspect_template(self, template: str) -> Dict:
+        """Load an .ezd file and list its named text objects. In Idle, or Loaded (the job is put back)."""
+        path = self._template_path(template)
+        restore = self._keep_loaded_job()
 
         def work():
-            self.driver.load_ezd(path)
-            return self.driver.text_objects()
+            try:
+                self.driver.load_ezd(path)
+                return self.driver.text_objects()
+            finally:
+                if restore:
+                    restore()
 
         objects = self._dll(work)
         return {"template": template, "objects": [asdict(o) for o in objects]}
 
     def make_test_template(self, template: str) -> Dict:
-        """Create a test .ezd in the template folder through the DLL, then list its objects. Only in Idle."""
+        """Create a test .ezd in the template folder through the DLL, then list its objects (Idle or Loaded)."""
         if not re.fullmatch(r"[A-Za-z0-9_\-]{1,80}\.ezd", template):
             raise AgentError(422, "file name: letters, digits, - and _ only, ending in .ezd")
         path = os.path.join(self.template_dir, template)
         if os.path.exists(path):
             raise AgentError(409, "%s already exists in the template folder" % template)
-        with self._lock:
-            self._require(S.IDLE)
+        restore = self._keep_loaded_job()
         os.makedirs(self.template_dir, exist_ok=True)
 
         def work():
             try:
-                self.driver.make_test_file(path, list(TEST_TEXTS))
-            except DriverError as e:
-                if e.code in (-2, -3):  # not supported by this DLL/driver: no fault, the board is fine
-                    return e
-                raise
-            self.driver.load_ezd(path)
-            return self.driver.text_objects()
+                try:
+                    self.driver.make_test_file(path, list(TEST_TEXTS))
+                except DriverError as e:
+                    if e.code in (-2, -3):  # not supported by this DLL/driver: no fault, the board is fine
+                        return e
+                    raise
+                self.driver.load_ezd(path)
+                return self.driver.text_objects()
+            finally:
+                if restore:
+                    restore()
 
         objects = self._dll(work)
         if isinstance(objects, DriverError):

@@ -330,3 +330,46 @@ def test_rotation_centre_is_the_plate_not_the_field(tdir):
         assert (st["job"]["align"]["cx"], st["job"]["align"]["cy"]) == (5.0, 5.0)  # saved centre wins
     finally:
         c.shutdown()
+
+
+def test_close_door_pulses_only_its_output(tdir):
+    driver = MockDriver(mark_seconds=0.1, red_light_seconds=0.05)
+    driver.door_output_bit, driver.door_bit = 3, 2
+    c = Controller(driver, str(tdir), door_input_bit=2, door_close_output_bit=3, door_close_pulse_ms=50,
+                   input_poll_seconds=0, call_timeout=5)
+    try:
+        with pytest.raises(AgentError):
+            c.close_door()  # Offline
+        c.connect()
+        driver.inputs = 0b100  # door open
+        driver.outputs = 0b1  # another output already on: must stay on
+        st = c.close_door()
+        assert st["door_close_supported"] is True and st["outputs"] == 0b1
+        assert driver.inputs & 0b100 == 0  # the simulated door closed
+        st = c.pulse_output(5, 60)
+        assert st["outputs"] == 0b1
+        with pytest.raises(AgentError):
+            c.pulse_output(16)
+    finally:
+        c.shutdown()
+
+
+def test_close_door_without_output_configured(ctl):
+    ctl.connect()
+    with pytest.raises(AgentError) as e:
+        ctl.close_door()
+    assert e.value.status_code == 409 and ctl.state == "Idle"
+    assert ctl.status()["door_close_supported"] is False
+
+
+def test_reading_another_template_keeps_the_loaded_job(ctl, tdir):
+    ctl.connect()
+    (tdir / "other.ezd").write_text(json.dumps({"objects": [{"name": "X", "text": "x"}]}))
+    load(ctl, "J1", {"SERIAL": "SN1"})
+    assert ctl.state == S.LOADED
+    objs = ctl.inspect_template("other.ezd")["objects"]
+    assert [o["name"] for o in objs] == ["X"]
+    assert ctl.state == S.LOADED and ctl.job.job_id == "J1"
+    assert ctl.driver._texts["SERIAL"] == "SN1" and "X" not in ctl.driver._texts  # the job's file and texts are back
+    ctl.make_test_template("test_v1.ezd")
+    assert ctl.driver._texts["SERIAL"] == "SN1" and "TAG" not in ctl.driver._texts

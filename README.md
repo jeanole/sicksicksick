@@ -149,6 +149,24 @@ side by side and marked in **one run**: the grid follows the template's plate si
 limited by the laser field (`field_width_mm`, `field_height_mm`) and an optional jig size;
 more entries than fit become several runs. Each plate keeps its own job and log entries.
 
+### Screens
+
+- The header shows the laser like a signal tower: green = ready, yellow = red light / marking
+  (blinks while marking), red = error. Next to it the state in words and the one useful action
+  (*Connect* / *Reconnect* after an error, *Stop* while the laser is active).
+- **Job / run:** numbered steps *Load*, *Close door* (button when `laser.door_close_output_bit` is
+  set, else a reminder; the dot shows the door input), *Red light*, then *Mark* and *Stop*.
+- **Templates:** an overview (active and newest version, state, part types) and an editor per
+  version: 1 file (*Read fields again* keeps the mapping), 2 field mapping, 3 plates per run,
+  4 part types, 5 what still stops activation. New versions are uploaded from the editor.
+- **Station → Test the laser:** open a logged test job (template `test`, made by the DLL), live
+  door state and *Close door*, the 16 inputs (the one that changes when the door moves can be
+  saved as `door_input_bit`), and *Find an output*: switches one output briefly (confirmation
+  first) and saves it as `door_close_output_bit` if it closed the door. Saved settings take effect
+  after a restart.
+- Font: Barlow Semi Condensed (SIL OFL, `static/fonts/OFL.txt`), bundled so it works offline;
+  Bahnschrift is the fallback.
+
 ### Template files
 
 - **Upload without the laser:** an uploaded `.ezd` is always kept. Its named text objects can

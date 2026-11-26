@@ -19,7 +19,11 @@ class MockDriver(Driver):
     name = "mock"
     layout_supported = True
 
-    def __init__(self, mark_seconds: float = 2.0, red_light_seconds: float = 0.3, **_ignored):
+    def __init__(self, mark_seconds: float = 2.0, red_light_seconds: float = 0.3,
+                 door_output_bit: Optional[int] = None, door_bit: int = 0, **_ignored):
+        self.door_output_bit = door_output_bit
+        self.door_bit = door_bit
+        self.outputs = 0
         self.mark_seconds = float(mark_seconds)
         self.red_light_seconds = float(red_light_seconds)
         self.initialised = False
@@ -145,3 +149,14 @@ class MockDriver(Driver):
     def read_inputs(self) -> int:
         self._check("read_inputs")
         return self.inputs
+
+    # Demo: switching output door_output_bit on closes the simulated door (input door_bit -> 0).
+    def read_outputs(self) -> int:
+        self._check("read_outputs")
+        return self.outputs
+
+    def write_outputs(self, value: int) -> None:
+        self._check("write_outputs")
+        self.outputs = int(value) & 0xFFFF
+        if self.door_output_bit is not None and self.outputs >> self.door_output_bit & 1:
+            self.inputs &= ~(1 << self.door_bit)

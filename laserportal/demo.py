@@ -34,8 +34,8 @@ def main(root: str = "demo-data", open_browser: bool = False) -> None:
     os.makedirs(tdir)
 
     # Like production: the (mock) DLL runs in a child process the agent can kill.
-    driver = ProcessDriver("mock", {"mark_seconds": 3, "red_light_seconds": 0.3})
-    ctl = Controller(driver, tdir, door_input_bit=0, call_timeout=40)
+    driver = ProcessDriver("mock", {"mark_seconds": 3, "red_light_seconds": 0.3, "door_output_bit": 1, "door_bit": 0})
+    ctl = Controller(driver, tdir, door_input_bit=0, door_close_output_bit=1, door_close_pulse_ms=400, call_timeout=40)
     threading.Thread(target=uvicorn.run, args=(create_agent_app(ctl, KEY),),
                      kwargs={"host": "127.0.0.1", "port": 8701, "log_level": "warning"}, daemon=True).start()
     time.sleep(1)

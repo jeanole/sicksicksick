@@ -54,6 +54,9 @@ C_SIGS = {
     "lmc1_Mark": ("int", ["BOOL"]),
     "lmc1_StopMark": ("int", []),
     "lmc1_ReadPort": ("int", ["WORD*"]),
+    # Outputs, e.g. a motorized door (2018 manual p. 14).
+    "lmc1_WritePort": ("int", ["WORD"]),
+    "lmc1_GetOutPort": ("int", ["WORD*"]),
     # Moves the whole layout before marking (2018 manual p. 3): several plates in one run.
     "lmc1_SetRotateMoveParam": ("void", ["double", "double", "double", "double", "double"]),
     # Bounding box of a named object (2018 manual p. 8): the plate's centre for rotating.
@@ -68,7 +71,7 @@ C_SIGS = {
 OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam",
             "lmc1_GetEntSize"}  # all missing from the 2009 SDK
 TEST_FILE_CALLS = ("lmc1_ClearEntLib", "lmc1_AddTextToLib", "lmc1_SaveEntLibToFile")
-OPTIONAL |= set(TEST_FILE_CALLS)  # only needed to create a test .ezd
+OPTIONAL |= set(TEST_FILE_CALLS) | {"lmc1_WritePort", "lmc1_GetOutPort"}  # only needed to create a test .ezd
 
 # ============================================================================ header check
 
@@ -243,7 +246,8 @@ class Dll:
         string = ctypes.c_char_p if ansi else ctypes.c_wchar_p
         types = {"int": ctypes.c_int, "void": None, "double": ctypes.c_double,
                  "double*": ctypes.POINTER(ctypes.c_double),
-                 "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort)}
+                 "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort),
+                 "WORD": ctypes.c_ushort}
         for name, (ret, args) in C_SIGS.items():
             try:
                 fn = getattr(self.dll, name)
