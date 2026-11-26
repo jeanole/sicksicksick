@@ -35,7 +35,7 @@ version = {attr = "laserportal.__version__"}
 include = ["laserportal*"]
 
 [tool.setuptools.package-data]
-"laserportal.backend" = ["static/*"]
+"laserportal.backend" = ["static/*", "static/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

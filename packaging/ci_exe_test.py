@@ -121,6 +121,9 @@ def main():
     print(json.dumps(st["agent"], indent=1))
     assert st["agent"]["driver"] == "ezcad" and st["agent"]["state"] == "Idle", "agent did not connect"
     assert st["agent"]["driver_process"]["pid"], "DLL not in a child process"
+    for f in ("/static/app.js", "/static/style.css", "/static/fonts/barlow-semi-condensed-latin-600-normal.woff2"):
+        with api.o.open(BASE + f, timeout=30) as r:  # the front-end and its bundled font are in the exe
+            assert r.status == 200 and len(r.read()) > 1000, "missing from the build: " + f
 
     step("template with a {tag} placeholder, order, mark")
     ezd = "TAG={tag}\nDN=DN{dn}\nLOGO\n".encode("utf-8")  # the stand-in's .ezd format
