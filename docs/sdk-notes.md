@@ -8,6 +8,9 @@ Sources (page numbers are PDF pages):
 - A public copy of `MarkEzdDll.h`: [9825145914/fop3d](https://github.com/9825145914/fop3d/blob/master/MarkEzdDll.h),
   undated, between the two: has `lmc1_GetTextByName`, no `lmc1_StopMark`.
 
+- A real `MarkEzd.dll` (built 2016-03-01): [`vendor/ezcad/`](../vendor/ezcad/README.md). It exports all functions
+  below including `lmc1_StopMark`, is cdecl and Unicode (checked from the binary, not on the board).
+
 None is confirmed to be the version installed with SIC Laser PC on the XLbox; the header
 check in milestone 1 decides (`tools/smoke_test.py --check-header`). The agent copes with
 both optional functions missing, but without `lmc1_StopMark` the Stop button cannot work.

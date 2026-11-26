@@ -42,6 +42,10 @@ That copy shows:
 - `lmc1_GetPrevBitmap` returns an MFC `CBitmap*`, which Python cannot use safely, so the
   preview shows the values to mark rather than the layout.
 
+**A real `MarkEzd.dll` is in [`vendor/ezcad/`](vendor/ezcad/README.md)** (built 2016): it exports `lmc1_StopMark`
+and every other function used here, and is cdecl and Unicode, i.e. the defaults. Compare its SHA-256 with the
+copy in the SIC Laser PC folder.
+
 The DLL on the machine may differ from that copy: run `smoke_test.py --check-header` against
 the header that belongs to it.
 
