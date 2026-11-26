@@ -293,3 +293,53 @@ API(int) lmc1_ReadPort(WORD *data)
     *data = (WORD)env_int(L"FAKE_INPUTS", 0);
     return 0;
 }
+
+/* Building a test file (2018 manual p. 4, 37, 38). */
+API(int) lmc1_ClearEntLib(void)
+{
+    if (!g_init)
+        return 11;
+    g_count = 0;
+    return 0;
+}
+
+API(int) lmc1_AddTextToLib(wchar_t *pStr, wchar_t *pEntName, double dPosX, double dPosY, double dPosZ, int nAlign,
+                           double dTextRotateAngle, int nPenNo, BOOL bHatchText)
+{
+    (void)dPosX; (void)dPosY; (void)dPosZ; (void)nAlign; (void)dTextRotateAngle; (void)nPenNo; (void)bHatchText;
+    if (!g_init)
+        return 11;
+    if (g_count >= MAXE)
+        return 1;
+    copy_out(g_names[g_count], pEntName);
+    copy_out(g_texts[g_count], pStr);
+    g_is_text[g_count] = 1;
+    g_count++;
+    return 0;
+}
+
+/* Writes the stand-in's own format (NAME=TEXT lines, UTF-8), as lmc1_LoadEzdFile reads it. */
+API(int) lmc1_SaveEntLibToFile(wchar_t *strFileName)
+{
+    HANDLE h;
+    DWORD put;
+    char line[4 * NAMELEN * 2 + 4];
+    int i, n;
+
+    if (!g_init)
+        return 11;
+    h = CreateFileW(strFileName, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return 17; /* LMC1_ERR_SAVEFILE */
+    for (i = 0; i < g_count; i++) {
+        n = WideCharToMultiByte(CP_UTF8, 0, g_names[i], -1, line, (int)sizeof(line), NULL, NULL) - 1;
+        if (g_is_text[i]) {
+            line[n++] = '=';
+            n += WideCharToMultiByte(CP_UTF8, 0, g_texts[i], -1, line + n, (int)sizeof(line) - n, NULL, NULL) - 1;
+        }
+        line[n++] = '\n';
+        WriteFile(h, line, (DWORD)n, &put, NULL);
+    }
+    CloseHandle(h);
+    return 0;
+}

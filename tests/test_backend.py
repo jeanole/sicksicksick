@@ -284,3 +284,51 @@ def test_template_preview_shows_open_entries_or_examples(env):
     svg = v.get("/api/templates/%d/preview" % t["id"]).text
     assert "SN0001" not in svg and "Beispieltexte" in svg
     assert env["ctl"].state == state_before  # nothing was loaded into the laser
+
+
+def test_upload_without_laser_keeps_the_file_and_reads_fields_on_connect(env):
+    a = login(env["station"], "admin", "admin-pass")
+    assert a.post("/api/station/disconnect").status_code == 200
+    r = a.post("/api/templates", data={"name": "plate"}, files={"file": ("plate.ezd", PLATE)})
+    assert r.status_code == 200, r.text
+    t = r.json()
+    assert t["fields_read"] == 0 and t["fields"] == [] and not t["file_missing"]
+    r = a.post("/api/templates/%d/activate" % t["id"])
+    assert r.status_code == 422 and "not been read" in r.text
+    r = a.post("/api/templates/read-fields", params={"template_id": t["id"]})
+    assert r.status_code == 409 and "Verbinden" in r.text
+    # Connecting reads them.
+    assert a.post("/api/station/connect").status_code == 200
+    t = [x for x in a.get("/api/templates").json()["templates"] if x["id"] == t["id"]][0]
+    assert t["fields_read"] == 1 and [f["object_name"] for f in t["fields"]] == ["SERIAL", "TAG"]
+    assert a.post("/api/templates/read-fields").json() == {"read": [], "pending": 0}
+
+
+def test_pending_fields_keep_the_mapping_of_the_previous_version(env):
+    setup_template(env)
+    a = login(env["station"], "admin", "admin-pass")
+    a.post("/api/station/disconnect")
+    t = a.post("/api/templates", data={"name": "plate"}, files={"file": ("plate.ezd", PLATE)}).json()
+    assert t["version"] == 2 and t["fields_read"] == 0
+    a.post("/api/station/connect")
+    r = env["portal"].read_template_fields()
+    t = [x for x in a.get("/api/templates").json()["templates"] if x["id"] == t["id"]][0]
+    assert {f["object_name"]: f["source_column"] for f in t["fields"]} == {"SERIAL": "serial", "TAG": "tag"}
+    assert r["pending"] == 0
+
+
+def test_test_template_is_written_through_the_driver(env):
+    a = login(env["station"], "admin", "admin-pass")
+    r = a.post("/api/templates/test")
+    assert r.status_code == 200, r.text
+    t = r.json()
+    assert t["name"] == "test" and t["version"] == 1 and t["fields_read"] == 1
+    fields = {f["object_name"]: f for f in t["fields"]}
+    assert set(fields) == {"TAG", "DN"} and fields["TAG"]["source_column"] == "tag"
+    assert fields["DN"]["example"] == "DN{dn} PN{pn}"
+    assert a.post("/api/templates/test").json()["version"] == 2
+    # Needs the laser.
+    a.post("/api/station/disconnect")
+    r = a.post("/api/templates/test")
+    assert r.status_code == 409 and "Verbinden" in r.text
+    assert env["ctl"].state == "Offline"

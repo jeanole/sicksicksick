@@ -17,6 +17,7 @@ import concurrent.futures
 import logging
 import os
 import queue
+import re
 import threading
 import time
 from dataclasses import asdict, dataclass, field
@@ -25,7 +26,7 @@ from typing import Callable, Dict, List, Optional
 from ..common import states as S
 from ..common.preview import layout_svg, values_svg
 from ..common.validation import FieldSpec, validate_fields
-from .drivers.base import Driver, DriverError
+from .drivers.base import TEST_TEXTS, Driver, DriverError
 
 log = logging.getLogger("laserportal.agent")
 
@@ -366,6 +367,32 @@ class Controller:
             return self.driver.text_objects()
 
         objects = self._dll(work)
+        return {"template": template, "objects": [asdict(o) for o in objects]}
+
+    def make_test_template(self, template: str) -> Dict:
+        """Create a test .ezd in the template folder through the DLL, then list its objects. Only in Idle."""
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{1,80}\.ezd", template):
+            raise AgentError(422, "file name: letters, digits, - and _ only, ending in .ezd")
+        path = os.path.join(self.template_dir, template)
+        if os.path.exists(path):
+            raise AgentError(409, "%s already exists in the template folder" % template)
+        with self._lock:
+            self._require(S.IDLE)
+        os.makedirs(self.template_dir, exist_ok=True)
+
+        def work():
+            try:
+                self.driver.make_test_file(path, list(TEST_TEXTS))
+            except DriverError as e:
+                if e.code in (-2, -3):  # not supported by this DLL/driver: no fault, the board is fine
+                    return e
+                raise
+            self.driver.load_ezd(path)
+            return self.driver.text_objects()
+
+        objects = self._dll(work)
+        if isinstance(objects, DriverError):
+            raise AgentError(501, str(objects))
         return {"template": template, "objects": [asdict(o) for o in objects]}
 
     # -- jobs ---------------------------------------------------------------------

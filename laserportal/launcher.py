@@ -492,7 +492,7 @@ MENU_TEXT = {
            "uninstall": "Autostart und Sicherung entfernen", "demo": "Ausprobieren ohne Laser (Demo)",
            "quit": "Beenden", "choice": "Auswahl", "enter": "Weiter mit Enter …",
            "need_setup": "Noch nicht eingerichtet: zuerst 1 wählen.", "header_path": "Pfad zu MarkEzdDll.h oder MarkEzd.h",
-           "ezd": "Pfad zu einer .ezd-Datei für ein PROBETEIL (leer = nur Initialisieren)",
+           "ezd": "Pfad zu einer .ezd-Datei für ein PROBETEIL (leer = Testdatei erzeugen lassen)",
            "obj": "Name eines Textobjekts darin (leer = Text nicht ändern)", "text": "Text zum Markieren [SMOKE-01]",
            "lang": "Sprache / Language: d = Deutsch, e = English [d]"},
     "en": {"title": "SickShitServer %s – laser marking portal SIC XLbox", "setup": "First-time setup (settings, admin)",
@@ -502,7 +502,7 @@ MENU_TEXT = {
            "uninstall": "Remove autostart and backup", "demo": "Try it without the laser (demo)",
            "quit": "Quit", "choice": "Choice", "enter": "Press Enter to go on …",
            "need_setup": "Not set up yet: choose 1 first.", "header_path": "Path to MarkEzdDll.h or MarkEzd.h",
-           "ezd": "Path to an .ezd file for a SCRAP PART (empty = only initialise)",
+           "ezd": "Path to an .ezd file for a SCRAP PART (empty = let it create a test file)",
            "obj": "Name of a text object in it (empty = do not change text)", "text": "Text to mark [SMOKE-01]",
            "lang": "Language: d = Deutsch, e = English [d]"},
 }

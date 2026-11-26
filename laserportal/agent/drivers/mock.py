@@ -12,7 +12,7 @@ import threading
 from typing import Dict, List, Optional, Tuple
 
 from ...common.preview import values_svg
-from .base import Driver, DriverError, TextObject
+from .base import Driver, DriverError, TestText, TextObject
 
 
 class MockDriver(Driver):
@@ -85,6 +85,14 @@ class MockDriver(Driver):
         self._texts = {o.name: o.text or "" for o in self._objects}
         if objects is None:
             self._box = None
+
+    def make_test_file(self, path: str, objects: List[TestText]) -> None:
+        """The mock's own .ezd format (JSON), as load_ezd reads it."""
+        self._check("make_test_file")
+        data = {"objects": [{"name": o.name, "text": o.text} for o in objects]}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        self.load_ezd(path)
 
     def text_objects(self) -> List[TextObject]:
         self._check("text_objects")

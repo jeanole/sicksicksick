@@ -55,6 +55,9 @@ class AgentClient:
     def inspect_template(self, template_file: str) -> Dict:
         return self._req("GET", "/templates/" + template_file).json()
 
+    def make_test_template(self, template_file: str) -> Dict:
+        return self._req("POST", "/templates/%s/test" % template_file).json()
+
     def load_job(self, job_id: str, template_file: str, fields: List[Dict], slots: List[Dict],
                  plate: Optional[Dict] = None, align: Optional[Dict] = None) -> Dict:
         return self._req("POST", "/job", json={"job_id": job_id, "template": template_file, "fields": fields,

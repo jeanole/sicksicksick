@@ -77,6 +77,19 @@ def test_signatures_unicode_and_mark(env):
     d.close()
 
 
+def test_test_file_written_and_read_back(env):
+    from laserportal.agent.drivers.base import TEST_TEXTS
+
+    d = driver()
+    d.initialise()
+    path = env["tdir"] / "test_v1.ezd"
+    d.make_test_file(str(path), TEST_TEXTS)
+    assert path.read_text(encoding="utf-8") == "TAG={tag}\nDN=DN{dn} PN{pn}\n"
+    d.load_ezd(str(path))
+    assert [(o.name, o.text) for o in d.text_objects()] == [("TAG", "{tag}"), ("DN", "DN{dn} PN{pn}")]
+    d.close()
+
+
 def test_dll_error_codes(env):
     from laserportal.agent.drivers.base import DriverError
 
@@ -215,6 +228,16 @@ def test_smoke_test_unattended(tmp_path):
     assert out.returncode == 0, out.stdout + out.stderr
     assert "unattended initialisation worked" in out.stdout
     assert "inputs after init: 0000000000000101" in out.stdout
+
+
+def test_smoke_test_creates_its_own_test_file(tmp_path):
+    child_env = dict(os.environ, SMOKE_LOG_DIR=str(tmp_path), FAKE_MARK_MS="50")
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "smoke_test.py"), "--ezcad-dir", CDECL_DIR,
+                          "--owner-window", "none"], input="y\n" + "n\n" * 10,
+                         capture_output=True, text=True, timeout=60, cwd=str(tmp_path), env=child_env)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert (tmp_path / "smoke_test.ezd").read_text(encoding="utf-8") == "SMOKE=SMOKE-01\n"
+    assert "1 objects, named: ['SMOKE']" in out.stdout
 
 
 def test_layout_offset_reaches_the_dll(env):

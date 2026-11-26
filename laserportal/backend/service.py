@@ -65,6 +65,7 @@ class Portal:
         self._watching = set()
         self._watch_lock = threading.Lock()
         self._stop_bg = threading.Event()
+        self._fields_lock = threading.Lock()
 
     # ================================================================ templates
 
@@ -95,7 +96,7 @@ class Portal:
             parts = [dict(r) for r in conn.execute("SELECT * FROM part_template ORDER BY part_type")]
         return {"templates": templates, "part_types": parts}
 
-    def upload_template(self, name: str, data: bytes, user: Dict) -> Dict:
+    def _next_version(self, name: str):
         name = name.strip()
         if not re.fullmatch(r"[A-Za-z0-9_\-]{1,60}", name):
             raise PortalError(422, "template name: letters, digits, - and _ only, up to 60 characters")
@@ -103,38 +104,102 @@ class Portal:
             prev = _row(conn.execute("SELECT * FROM template WHERE name = ? ORDER BY version DESC LIMIT 1",
                                      (name,)).fetchone())
         version = (prev["version"] + 1) if prev else 1
-        filename = "%s_v%d.ezd" % (name, version)
-        path = os.path.join(self.template_dir, filename)
-        with open(path, "wb") as f:
+        return name, prev, version, "%s_v%d.ezd" % (name, version)
+
+    def upload_template(self, name: str, data: bytes, user: Dict) -> Dict:
+        """Keep the file whatever the laser is doing; its fields are read now if the agent is
+        Idle, otherwise as soon as it is (read_template_fields)."""
+        name, prev, version, filename = self._next_version(name)
+        with open(os.path.join(self.template_dir, filename), "wb") as f:
             f.write(data)
         try:
             objects = self.agent.inspect_template(filename)["objects"]
         except (AgentUnavailable, AgentRefused) as e:
-            os.remove(path)
-            raise PortalError(409, "the agent must be connected and Idle to read the template", str(e))
+            log.info("fields of %s not read yet: %s", filename, e)
+            objects = None
+        return self._register_template(name, version, filename, prev, user, objects)
+
+    def create_test_template(self, user: Dict) -> Dict:
+        """A template "test" whose .ezd the DLL writes: named text objects TAG and DN."""
+        name, prev, version, filename = self._next_version("test")
+        try:
+            objects = self.agent.make_test_template(filename)["objects"]
+        except AgentUnavailable as e:
+            raise PortalError(503, "the agent is not running", str(e))
+        except AgentRefused as e:
+            if e.status_code in (409, 422, 501):
+                agent_msg = e.body.get("error") if isinstance(e.body, dict) else None
+                if e.status_code == 409 and "not allowed in state" in (agent_msg or ""):
+                    raise PortalError(409, "the laser must be connected and Idle (Station → Verbinden): "
+                                           "the DLL writes the test file", agent_msg)
+                raise PortalError(e.status_code, agent_msg or str(e))
+            raise PortalError(502, "the test file could not be created", str(e))
+        return self._register_template(name, version, filename, prev, user, objects)
+
+    def _register_template(self, name: str, version: int, filename: str, prev: Optional[Dict], user: Dict,
+                           objects: Optional[List[Dict]]) -> Dict:
+        """objects None: fields not read yet (laser not connected)."""
+        path = os.path.join(self.template_dir, filename)
         with self.db.connect() as conn:
-            prev_fields = {f["object_name"]: f for f in self._fields(conn, prev["id"])} if prev else {}
             cur = conn.execute(
-                "INSERT INTO template (name, ezd_file, file_hash, version, active, created_at, created_by, %s)"
-                " VALUES (?, ?, ?, ?, 0, ?, ?, %s)" % (", ".join(LAYOUT_KEYS + ALIGN_KEYS),
-                                                      ", ".join("?" * len(LAYOUT_KEYS + ALIGN_KEYS))),
-                (name, filename, file_hash(path), version, time.time(), user["username"],
+                "INSERT INTO template (name, ezd_file, file_hash, version, active, created_at, created_by,"
+                " fields_read, %s) VALUES (?, ?, ?, ?, 0, ?, ?, ?, %s)"
+                % (", ".join(LAYOUT_KEYS + ALIGN_KEYS), ", ".join("?" * len(LAYOUT_KEYS + ALIGN_KEYS))),
+                (name, filename, file_hash(path), version, time.time(), user["username"], int(objects is not None),
                  *(prev.get(k) if prev else None for k in LAYOUT_KEYS + ALIGN_KEYS)),
             )
             tid = cur.lastrowid
-            for o in objects:
-                p = prev_fields.get(o["name"], {})
-                variable = None if o.get("variable") is None else int(bool(o["variable"]))
-                # A placeholder designed into the text object ({tag}, DN{dn} PN{pn}) wins over the
-                # mapping of the previous version: the designer changed it on purpose.
-                source = fill_rules.from_placeholder_text(o.get("text")) or p.get("source_column")
-                conn.execute(
-                    "INSERT INTO template_field (template_id, object_name, source_column, max_length, required,"
-                    " example, kind, charset, variable) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (tid, o["name"], source, p.get("max_length"), p.get("required", 1),
-                     o.get("text") or p.get("example"), p.get("kind", "text"), p.get("charset"), variable),
-                )
+            if objects is not None:
+                self._store_fields(conn, tid, objects, prev["id"] if prev else None)
             return self._template(conn, tid)
+
+    def _store_fields(self, conn, template_id: int, objects: List[Dict], prev_id: Optional[int]) -> None:
+        prev_fields = {f["object_name"]: f for f in self._fields(conn, prev_id)} if prev_id else {}
+        for o in objects:
+            p = prev_fields.get(o["name"], {})
+            variable = None if o.get("variable") is None else int(bool(o["variable"]))
+            # A placeholder designed into the text object ({tag}, DN{dn} PN{pn}) wins over the
+            # mapping of the previous version: the designer changed it on purpose.
+            source = fill_rules.from_placeholder_text(o.get("text")) or p.get("source_column")
+            conn.execute(
+                "INSERT INTO template_field (template_id, object_name, source_column, max_length, required,"
+                " example, kind, charset, variable) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (template_id, o["name"], source, p.get("max_length"), p.get("required", 1),
+                 o.get("text") or p.get("example"), p.get("kind", "text"), p.get("charset"), variable),
+            )
+
+    def read_template_fields(self, template_id: Optional[int] = None) -> Dict:
+        """Read the fields of templates uploaded while the laser was not connected.
+
+        Runs on Connect, every 30 s in the background, and from the Templates screen. With a
+        template_id, a laser that is not ready is an error; otherwise it just waits for the next try.
+        """
+        with self._fields_lock:
+            with self.db.connect() as conn:
+                sql = "SELECT id, name, version, ezd_file FROM template WHERE fields_read = 0"
+                rows = [dict(r) for r in conn.execute(sql + (" AND id = ?" if template_id else "") + " ORDER BY id",
+                                                      (template_id,) if template_id else ())]
+            done = []
+            for t in rows:
+                if not os.path.isfile(os.path.join(self.template_dir, t["ezd_file"])):
+                    continue
+                try:
+                    objects = self.agent.inspect_template(t["ezd_file"])["objects"]
+                except (AgentUnavailable, AgentRefused) as e:
+                    if template_id:
+                        raise PortalError(409, "the laser must be connected and Idle to read the fields "
+                                               "(Station → Verbinden)", str(e))
+                    break
+                with self.db.connect() as conn:
+                    prev = conn.execute("SELECT id FROM template WHERE name = ? AND version < ? AND fields_read = 1"
+                                        " ORDER BY version DESC LIMIT 1", (t["name"], t["version"])).fetchone()
+                    self._store_fields(conn, t["id"], objects, prev["id"] if prev else None)
+                    conn.execute("UPDATE template SET fields_read = 1 WHERE id = ?", (t["id"],))
+                done.append(t["id"])
+                log.info("fields of %s read: %d object(s)", t["ezd_file"], len(objects))
+            with self.db.connect() as conn:
+                pending = conn.execute("SELECT COUNT(*) FROM template WHERE fields_read = 0").fetchone()[0]
+        return {"read": done, "pending": pending}
 
     # -- template files: export / import ------------------------------------------------
 
@@ -301,8 +366,12 @@ class Portal:
                 problems["file"] = "the .ezd file is missing from the template folder"
             elif t["changed_on_disk"]:
                 problems["file"] = "the .ezd file was changed outside the portal; upload it as a new version"
-            if not t["fields"]:
-                problems["fields"] = "the template has no named text objects"
+            if not t["fields_read"]:
+                problems["fields"] = ("the fields have not been read from the .ezd yet: connect the laser "
+                                      "(Station → Verbinden), they are then read automatically")
+            elif not t["fields"]:
+                problems["fields"] = ("the template has no named text objects: name the texts in SIC Laser PC "
+                                      "(object name) and upload the file again")
             for f in t["fields"]:
                 if not f["source_column"]:
                     problems[f["object_name"]] = "needs a source column or a =composed value"
@@ -889,6 +958,10 @@ class Portal:
                     self.recover()
                 except Exception:  # noqa: BLE001
                     log.exception("recovery failed")
+                try:
+                    self.read_template_fields()
+                except Exception:  # noqa: BLE001
+                    log.exception("reading pending template fields failed")
                 self._stop_bg.wait(interval)
 
         threading.Thread(target=loop, name="recovery", daemon=True).start()
@@ -1078,7 +1151,12 @@ class Portal:
                 "source": self.source.name, "dangling_attempts": len(self.dangling_attempts())}
 
     def connect(self) -> Dict:
-        return self._agent(self.agent.connect)
+        st = self._agent(self.agent.connect)
+        try:
+            self.read_template_fields()
+        except Exception:  # noqa: BLE001 - connecting must not fail because of this
+            log.exception("reading pending template fields failed")
+        return st
 
     def disconnect(self) -> Dict:
         return self._agent(self.agent.disconnect)

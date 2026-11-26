@@ -109,6 +109,8 @@ Use `docs/milestone1-record.md` as the sheet to fill in on site.
    ```
    py -3-32 smoke_test.py --ezcad-dir "C:\Program Files (x86)\SIC Laser PC" --ezd D:\jobs\scrap.ezd --text-object SERIAL --text SMOKE-01
    ```
+   Without `--ezd` it offers to write a test file `smoke_test.ezd` (one text object `SMOKE`)
+   through the DLL and use that.
    It initialises the DLL, loads the file, changes the text, runs red light, one mark,
    a mark stopped from a second thread (timed against the 0.5 s limit), and finds the door input.
 5. **Step C**: run once more as a scheduled task with no one signed in, with `--unattended`.
@@ -149,6 +151,14 @@ more entries than fit become several runs. Each plate keeps its own job and log 
 
 ### Template files
 
+- **Upload without the laser:** an uploaded `.ezd` is always kept. Its named text objects can
+  only be read through the DLL, so while the laser is not connected the template shows
+  *Fields not read yet*; they are read on *Connect*, every 30 s in the background, or with
+  *Read fields*. Such a template cannot be activated until then.
+- **Test template:** *Create test template* has the DLL write an `.ezd` (`lmc1_AddTextToLib`,
+  `lmc1_SaveEntLibToFile`) with two named texts `TAG` = `{tag}` and `DN` = `DN{dn} PN{pn}`,
+  centred on the field origin, in the font, height and pen 0 set in SIC Laser PC. It becomes a
+  new version of the template `test`. Needs the laser connected and Idle.
 - **Placeholders in the design:** in SIC Laser PC, name a text object and write its text as a
   placeholder, e.g. `{tag}` or `DN{dn} PN{pn}`. Uploading the `.ezd` turns that into the
   mapping (`tag`, or the composed value `=DN{dn} PN{pn}`); a placeholder in a new version wins

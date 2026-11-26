@@ -30,6 +30,22 @@ class TextObject:
     text: Optional[str] = None
 
 
+@dataclass
+class TestText:
+    """One text object of a generated test .ezd: centred on (x, y) mm."""
+    __test__ = False  # not a pytest class
+
+    name: str
+    text: str
+    x: float = 0.0
+    y: float = 0.0
+
+
+# The test template: two named text objects whose text is a placeholder, so the portal
+# maps them to the columns tag / dn / pn on its own (README, "Placeholders in the design").
+TEST_TEXTS = [TestText("TAG", "{tag}", 0.0, 2.0), TestText("DN", "DN{dn} PN{pn}", 0.0, -2.0)]
+
+
 class Driver(abc.ABC):
     name = "base"
     #: Whether set_offset() can move the whole layout (needed to mark several plates in one run).
@@ -52,6 +68,10 @@ class Driver(abc.ABC):
 
     @abc.abstractmethod
     def load_ezd(self, path: str) -> None: ...
+
+    def make_test_file(self, path: str, objects: List[TestText]) -> None:
+        """Write a new .ezd with these named text objects. Replaces what is loaded."""
+        raise DriverError("make_test_file", -3, "this driver cannot create .ezd files")
 
     @abc.abstractmethod
     def text_objects(self) -> List[TextObject]:

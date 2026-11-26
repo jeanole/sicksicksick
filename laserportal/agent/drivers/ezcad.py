@@ -22,7 +22,7 @@ import sys
 import threading
 from typing import List, Optional, Tuple
 
-from .base import Driver, DriverError, TextObject
+from .base import Driver, DriverError, TestText, TextObject
 
 # Return codes as remembered from MarkEzd.h. 0 = success.
 ERROR_NAMES = {
@@ -68,10 +68,16 @@ C_SIGS = {
     "lmc1_SetRotateMoveParam": ("void", ["double", "double", "double", "double", "double"]),
     # Bounding box of a named object (2018 manual p. 8): the plate's centre for rotating.
     "lmc1_GetEntSize": ("int", ["TCHAR*", "double*", "double*", "double*", "double*", "double*"]),
+    # Build a test .ezd without SIC Laser PC (2018 manual p. 4, 37, 38).
+    "lmc1_ClearEntLib": ("int", []),
+    "lmc1_AddTextToLib": ("int", ["TCHAR*", "TCHAR*", "double", "double", "double", "int", "double", "int", "BOOL"]),
+    "lmc1_SaveEntLibToFile": ("int", ["TCHAR*"]),
 }
 # Not in every SDK version (see tools/smoke_test.py).
 OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam",
             "lmc1_GetEntSize"}  # all missing from the 2009 SDK
+TEST_FILE_CALLS = ("lmc1_ClearEntLib", "lmc1_AddTextToLib", "lmc1_SaveEntLibToFile")
+OPTIONAL |= set(TEST_FILE_CALLS)  # only needed for test files
 
 
 class EzCadDriver(Driver):
@@ -181,6 +187,22 @@ class EzCadDriver(Driver):
 
     def set_text(self, name: str, value: str) -> None:
         self._call("lmc1_ChangeTextByName", self._s(name), self._s(value))
+
+    def make_test_file(self, path: str, objects: List[TestText]) -> None:
+        """Write an .ezd with the given named text objects (replaces what is loaded).
+
+        Font, height and pen 0 are those set in SIC Laser PC for new text. Align 8 = the
+        text's centre sits on (x, y); no hatch.
+        """
+        dll = self._load()
+        for fname in TEST_FILE_CALLS:
+            if not hasattr(dll, fname):
+                raise DriverError(fname, -2, "this MarkEzd.dll has no %s: make the test file in SIC Laser PC" % fname)
+        self._call("lmc1_ClearEntLib")
+        for o in objects:
+            self._call("lmc1_AddTextToLib", self._s(o.text), self._s(o.name), float(o.x), float(o.y), 0.0,
+                       8, 0.0, 0, False)
+        self._call("lmc1_SaveEntLibToFile", self._s(os.path.abspath(path)))
 
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
         # lmc1_GetPrevBitmap returns an MFC CBitmap* in the public header copy, which is

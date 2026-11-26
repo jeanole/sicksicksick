@@ -415,6 +415,16 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
             raise HTTPException(422, "give the template a name")
         return portal.upload_template(name, data, user)
 
+    @app.post("/api/templates/test")
+    def template_test(user: Dict = Depends(role("admin"))):
+        """New version of the template "test": the DLL writes an .ezd with named texts TAG and DN."""
+        return portal.create_test_template(user)
+
+    @app.post("/api/templates/read-fields")
+    def template_read_fields(template_id: Optional[int] = None, _u: Dict = Depends(role("admin"))):
+        """Read the fields of templates uploaded while the laser was not connected."""
+        return portal.read_template_fields(template_id)
+
     @app.get("/api/templates/{template_id}/export")
     def template_export(template_id: int, _u: Dict = Depends(role("admin"))):
         data, filename = portal.export_template(template_id)

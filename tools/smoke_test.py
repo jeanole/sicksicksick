@@ -58,11 +58,17 @@ C_SIGS = {
     "lmc1_SetRotateMoveParam": ("void", ["double", "double", "double", "double", "double"]),
     # Bounding box of a named object (2018 manual p. 8): the plate's centre for rotating.
     "lmc1_GetEntSize": ("int", ["TCHAR*", "double*", "double*", "double*", "double*", "double*"]),
+    # Build a test .ezd without SIC Laser PC (2018 manual p. 4, 37, 38).
+    "lmc1_ClearEntLib": ("int", []),
+    "lmc1_AddTextToLib": ("int", ["TCHAR*", "TCHAR*", "double", "double", "double", "int", "double", "int", "BOOL"]),
+    "lmc1_SaveEntLibToFile": ("int", ["TCHAR*"]),
 }
 # Not in every SDK version. Older MarkEzdDll.h copies have no lmc1_StopMark: there a running
 # mark is stopped through messages to the owner window passed to lmc1_Initial.
 OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam",
             "lmc1_GetEntSize"}  # all missing from the 2009 SDK
+TEST_FILE_CALLS = ("lmc1_ClearEntLib", "lmc1_AddTextToLib", "lmc1_SaveEntLibToFile")
+OPTIONAL |= set(TEST_FILE_CALLS)  # only needed to create a test .ezd
 
 # ============================================================================ header check
 
@@ -151,6 +157,9 @@ def check_header(path: str) -> int:
             elif fname == "lmc1_SetRotateMoveParam":
                 print("WARNING   %s  -- not in this header: several plates cannot be marked in one run; "
                       "the portal marks them one at a time." % fname)
+            elif fname in TEST_FILE_CALLS:
+                print("WARNING   %s  -- not in this header: no test .ezd can be created; make one in "
+                      "SIC Laser PC instead." % fname)
             elif fname in OPTIONAL:
                 print("WARNING   %s  -- not in this header (older SDK); the agent then treats every named "
                       "object as a text object." % fname)
@@ -312,8 +321,22 @@ def smoke(args) -> None:
             log("RESULT: unattended initialisation worked (no dialog blocked the call).")
             return
         if not args.ezd:
-            log("no --ezd given: stopping after initialisation.")
-            return
+            if not all(hasattr(d.dll, f) for f in TEST_FILE_CALLS):
+                log("no --ezd given and this DLL cannot create one: stopping after initialisation.")
+                return
+            if not ask("No .ezd given. Create a test file with one text object SMOKE and go on? "
+                       "(font, height and pen 0 as set in SIC Laser PC)"):
+                log("no --ezd given: stopping after initialisation.")
+                return
+            args.ezd = os.path.join(here, "smoke_test.ezd")
+            for name, fargs in (("lmc1_ClearEntLib", ()),
+                                ("lmc1_AddTextToLib", (d.s(args.text), d.s("SMOKE"), 0.0, 0.0, 0.0, 8, 0.0, 0, False)),
+                                ("lmc1_SaveEntLibToFile", (d.s(args.ezd),))):
+                if d.call(name, *fargs) != 0:
+                    log("RESULT: creating the test file failed in %s; make one in SIC Laser PC instead." % name)
+                    return
+            log("test file written: %s (text object SMOKE, centred on the field origin)" % args.ezd)
+            args.text_object = args.text_object or "SMOKE"
 
         # Load a job
         code = d.call("lmc1_LoadEzdFile", d.s(os.path.abspath(args.ezd)))

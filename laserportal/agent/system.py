@@ -87,6 +87,7 @@ class LoggingDriver(Driver):
     def initialise(self): return self._wrap("initialise")
     def close(self): return self._wrap("close")
     def load_ezd(self, path): return self._wrap("load_ezd", path)
+    def make_test_file(self, path, objects): return self._wrap("make_test_file", path, objects)
     def text_objects(self): return self._wrap("text_objects")
     def set_text(self, name, value): return self._wrap("set_text", name, value)
     def preview_image(self, width=600, height=400): return self._wrap("preview_image", width, height)

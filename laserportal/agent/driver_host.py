@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
-from .drivers.base import Driver, DriverError, TextObject
+from .drivers.base import Driver, DriverError, TestText, TextObject
 
 # Codes for faults of the driver process itself (the DLL's own codes are >= 0).
 HUNG = -10
@@ -199,6 +199,9 @@ class ProcessDriver(Driver):
 
     def load_ezd(self, path: str) -> None:
         self._call("load_ezd", path)
+
+    def make_test_file(self, path: str, objects: List[TestText]) -> None:
+        self._call("make_test_file", path, objects)
 
     def text_objects(self) -> List[TextObject]:
         return self._call("text_objects")

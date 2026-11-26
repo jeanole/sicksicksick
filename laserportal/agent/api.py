@@ -94,6 +94,11 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     def template(template: str):
         return c.inspect_template(template)
 
+    @app.post("/templates/{template}/test", dependencies=auth)
+    def make_test_template(template: str):
+        """Create a test .ezd of that name with named text objects (through the DLL)."""
+        return c.make_test_template(template)
+
     @app.post("/job", dependencies=auth)
     def load_job(job: JobModel):
         dump = (lambda m: m.model_dump() if hasattr(m, "model_dump") else m.dict())

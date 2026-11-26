@@ -14,7 +14,11 @@ const T = {
     imported: "Importiert",
     align: "Ausrichten", alignHint: "Rotlicht zeigt die Lage. Pfeile/Tasten verschieben, ⟲ ⟳ drehen.",
     stepMm: "Schritt mm", stepDeg: "Schritt °", alignReset: "Zurücksetzen", alignSave: "Für Vorlage speichern", alignSaved: "Ausrichtung für die Vorlage gespeichert.",
-    preview: "Vorschau", exportTpl: "Exportieren", importHint: ".ezd hochladen oder ein exportiertes Vorlagenpaket (.zip) laden.",
+    preview: "Vorschau", exportTpl: "Exportieren", importHint: ".ezd hochladen oder ein exportiertes Vorlagenpaket (.zip) laden. Geht auch, wenn der Laser nicht verbunden ist.",
+    fieldsPending: "Felder noch nicht gelesen", fieldsPendingHint: "Die Datei ist gespeichert. Die Textobjekte werden gelesen, sobald der Laser verbunden ist (Station → Verbinden) – automatisch, oder jetzt mit „Felder lesen“.",
+    readFields: "Felder lesen", noFields: "Keine benannten Textobjekte in der .ezd: in SIC Laser PC jedem Text, der sich ändern soll, einen Objektnamen geben und die Datei neu hochladen.",
+    testTpl: "Testvorlage erzeugen", testTplHint: "Erzeugt über den Laser (DLL) eine .ezd mit zwei benannten Texten TAG und DN – zum Ausprobieren ohne SIC Laser PC. Schrift, Höhe und Stift 0 wie in SIC Laser PC eingestellt. Laser muss verbunden sein.",
+    testTplDone: "Testvorlage angelegt",
     placeholderHint: "Tipp: In SIC Laser PC den Text eines benannten Objekts als Platzhalter schreiben, z. B. {tag} oder DN{dn} PN{pn} – beim Hochladen wird daraus die Zuordnung.",
     takePartTypes: "Teiletypen aus dem Paket übernehmen", notInPackage: "nicht im Paket", notInEzd: "nicht in der .ezd", readOnlySource: "Die Aufträge kommen aus der Firmendatenbank und sind hier nur lesbar.", columnName: "Spaltenname",
     logout: "Abmelden", login: "Anmelden", user: "Benutzer", password: "Passwort",
@@ -49,7 +53,11 @@ const T = {
     imported: "Imported",
     align: "Align", alignHint: "The red light shows the position. Arrows/keys move, ⟲ ⟳ rotate.",
     stepMm: "Step mm", stepDeg: "Step °", alignReset: "Reset", alignSave: "Save for template", alignSaved: "Alignment saved for the template.",
-    preview: "Preview", exportTpl: "Export", importHint: "Upload an .ezd, or load an exported template package (.zip).",
+    preview: "Preview", exportTpl: "Export", importHint: "Upload an .ezd, or load an exported template package (.zip). Works with the laser not connected.",
+    fieldsPending: "Fields not read yet", fieldsPendingHint: "The file is saved. Its text objects are read as soon as the laser is connected (Station → Connect) – automatically, or now with “Read fields”.",
+    readFields: "Read fields", noFields: "No named text objects in the .ezd: in SIC Laser PC, give every text that should change an object name and upload the file again.",
+    testTpl: "Create test template", testTplHint: "Has the laser (DLL) write an .ezd with two named texts TAG and DN – for trying things without SIC Laser PC. Font, height and pen 0 as set in SIC Laser PC. The laser must be connected.",
+    testTplDone: "Test template created",
     placeholderHint: "Tip: in SIC Laser PC, write a named object's text as a placeholder, e.g. {tag} or DN{dn} PN{pn} – uploading turns it into the mapping.",
     takePartTypes: "Take over the package's part types", notInPackage: "not in the package", notInEzd: "not in the .ezd", readOnlySource: "Orders come from the company database and are read-only here.", columnName: "Column name",
     logout: "Sign out", login: "Sign in", user: "User", password: "Password",
@@ -611,10 +619,12 @@ async function viewTemplates() {
       <input name="name" placeholder="${t("name")}" pattern="[A-Za-z0-9_\\-]+"><input type="file" name="file" accept=".ezd,.zip" required>
       <label class="row" style="gap:6px"><input type="checkbox" name="assign_part_types" value="true">${t("takePartTypes")}</label>
       <button class="primary">${t("upload")}</button></form>
-      <p class="muted">${esc(t("placeholderHint"))}</p></div>
+      <p class="muted">${esc(t("placeholderHint"))}</p>
+      <div class="row"><button id="testTpl">${t("testTpl")}</button><span class="muted">${esc(t("testTplHint"))}</span></div></div>
     ${data.templates.map((tp) => `<div class="card" data-tid="${tp.id}"><h2>${esc(tp.name)} v${tp.version}
       ${tp.active ? `<span class="badge b-Marked">${t("active")}</span>` : ""}
-      ${tp.changed_on_disk ? `<span class="badge b-Failed">${t("changedOnDisk")}</span>` : ""}</h2>
+      ${tp.changed_on_disk ? `<span class="badge b-Failed">${t("changedOnDisk")}</span>` : ""}
+      ${tp.fields_read ? "" : `<span class="badge b-Open">${t("fieldsPending")}</span>`}</h2>
       <p class="muted"><code>${esc(tp.ezd_file)}</code> · ${esc(tp.file_hash.slice(0, 12))}
         · <a href="/api/templates/${tp.id}/export">${t("exportTpl")} (.zip)</a></p>
       <img class="preview tplPreview" src="/api/templates/${tp.id}/preview?ts=${Date.now()}" alt="${t("preview")}">
@@ -623,6 +633,8 @@ async function viewTemplates() {
           `<label>${t(l)} <input class="lay" name="${k}" type="number" min="0" step="any" style="width:90px" value="${tp[k] == null ? "" : tp[k]}"></label>`).join("")}
         <button class="small laySave">${t("save")}</button>
         <span class="badge">${tp.layout ? `${tp.layout.capacity} ${t("perRun")} (${tp.layout.cols} × ${tp.layout.rows})` : esc(tp.layout_error || "")}</span></div>
+      ${tp.fields_read ? (tp.fields.length ? "" : `<p class="err">${esc(t("noFields"))}</p>`)
+        : `<p class="muted">${esc(t("fieldsPendingHint"))} <button class="small readFields">${t("readFields")}</button></p>`}
       <table><tr><th>${t("object")}</th><th title="${esc(t("composedHint"))}">${t("sourceCol")} ⓘ</th><th>${t("maxLen")}</th><th>${t("required")}</th><th>${t("kind")}</th><th>${t("notVariable")}</th></tr>
       ${tp.fields.map((f) => `<tr data-obj="${esc(f.object_name)}"><td><code>${esc(f.object_name)}</code><div class="muted">${esc(f.example || "")}</div></td>
         <td><input name="source_column" list="srcCols" style="min-width:220px" value="${esc(f.source_column || "")}" title="${esc(t("composedHint"))}"></td>
@@ -647,8 +659,15 @@ async function viewTemplates() {
       + (r.package_fields_not_in_ezd.length ? ` · ${r.package_fields_not_in_ezd.join(", ")}: ${t("notInEzd")}` : ""), 9000);
     viewTemplates();
   });
+  $("#testTpl").onclick = run(async () => {
+    const out = await api("POST", "/api/templates/test");
+    toast(`${t("testTplDone")}: ${out.name} v${out.version}`);
+    viewTemplates();
+  });
   main.querySelectorAll("[data-tid]").forEach((card) => {
     const tid = card.dataset.tid;
+    const rf = card.querySelector(".readFields");
+    if (rf) rf.onclick = run(async () => { await api("POST", `/api/templates/read-fields?template_id=${tid}`); viewTemplates(); });
     const collect = () => [...card.querySelectorAll("tr[data-obj]")].map((tr) => {
       const g = (n) => tr.querySelector(`[name=${n}]`);
       const nv = g("notvar");
