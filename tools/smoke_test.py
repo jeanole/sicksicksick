@@ -267,7 +267,9 @@ class Dll:
 
 
 def board_owner_running() -> str:
-    out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout.lower()
+    # tasklist prints in the console code page (cp850 on German Windows), not cp1252.
+    out = (subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                          encoding="oem" if sys.platform == "win32" else None, errors="replace").stdout or "").lower()
     for name in ("sic laser pc", "ezcad"):
         if name in out:
             return name

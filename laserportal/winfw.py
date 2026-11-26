@@ -13,6 +13,8 @@ import sys
 import tempfile
 from typing import List, Optional
 
+from . import oscmd
+
 PORTAL_RULE = "SickShitServer portal"
 MDNS_RULE = "SickShitServer name (mDNS)"
 
@@ -35,8 +37,7 @@ def delete_commands() -> List[str]:
 
 def rule_exists(name: str) -> bool:
     """Reading rules needs no admin rights."""
-    r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule", "name=%s" % name],
-                       capture_output=True, text=True)
+    r = oscmd.run(["netsh", "advfirewall", "firewall", "show", "rule", "name=%s" % name])
     return r.returncode == 0
 
 

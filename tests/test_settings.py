@@ -152,3 +152,13 @@ def test_demo_has_no_settings_file(env):  # noqa: F811
     login(c, "admin", "admin-pass")
     assert c.get("/api/settings").json() == {"available": False}
     assert c.post("/api/settings/search").status_code == 409
+
+
+def test_command_output_in_another_code_page_does_not_crash():
+    """netsh/tasklist on German Windows print cp850 ('ü' = 0x81), which cp1252 cannot decode."""
+    import sys
+
+    from laserportal import oscmd
+
+    r = oscmd.run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'Regel \\x81bereinstimmen')"])
+    assert r.returncode == 0 and r.stdout.startswith("Regel ") and r.stdout.endswith("bereinstimmen")

@@ -12,6 +12,7 @@ import sys
 import time
 from typing import Callable, List, Optional
 
+from .. import oscmd
 from .drivers.base import Driver
 
 
@@ -22,8 +23,8 @@ def make_board_owner_check(process_names: List[str]) -> Callable[[], Optional[st
     def check() -> Optional[str]:
         if sys.platform != "win32" or not wanted:
             return None
-        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        out = oscmd.run(["tasklist", "/FO", "CSV", "/NH"],
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or ""
         for row in csv.reader(io.StringIO(out)):
             if row and row[0].lower() in wanted:
                 return row[0]

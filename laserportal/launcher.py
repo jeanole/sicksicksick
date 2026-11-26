@@ -30,7 +30,7 @@ import threading
 import time
 from typing import List, Optional
 
-from . import __version__
+from . import __version__, oscmd
 
 log = logging.getLogger("laserportal")
 FROZEN = getattr(sys, "frozen", False)
@@ -407,8 +407,8 @@ def cmd_install(path: str) -> int:
     b = cfg.v["backup"]
     if b["dir"]:
         tr = subprocess.list2cmdline(self_command("backup", "--config", cfg.path))
-        r = subprocess.run(["schtasks", "/Create", "/F", "/TN", APP_NAME + " Backup", "/SC", "DAILY",
-                            "/ST", b["time"], "/TR", tr], capture_output=True, text=True)
+        r = oscmd.run(["schtasks", "/Create", "/F", "/TN", APP_NAME + " Backup", "/SC", "DAILY",
+                       "/ST", b["time"], "/TR", tr])
         print(("Nightly backup at %s to %s" % (b["time"], b["dir"])) if r.returncode == 0
               else "Backup task not created: %s" % (r.stderr or r.stdout).strip())
     else:
