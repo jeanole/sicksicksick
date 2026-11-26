@@ -13,7 +13,7 @@ Date: ____________  Done by: ____________  Laser safety contact present: _______
 | 2 | Device Manager: USB device name | |
 | 2 | Hardware ID (VID/PID) | `VID_____ PID_____` |
 | 3 | `MarkEzd.dll` in the SIC Laser PC folder (full path) | |
-| 3 | `MarkEzd.h` found (SDK folder or from SIC Marking) | yes / no – requested on ______ |
+| 3 | `MarkEzd.h` found (optional: `check` reads the DLL itself) | yes / not needed |
 | 4 | SIC Laser PC version | |
 | 4 | Dongle / licence type | |
 | 4 | Windows version (`winver`) | |
@@ -29,7 +29,7 @@ Windows 7 → install 32-bit Python 3.8; Windows 10/11 → current 32-bit Python
 | --- | --- |
 | Mismatches (must be 0 before step B) | |
 | Calling convention | cdecl / stdcall |
-| `lmc1_StopMark` in the header / exported by the DLL | yes / no – if no: request a current SDK |
+| `lmc1_StopMark` exported by the DLL (`check`: "Stop: lmc1_StopMark is in the DLL") | yes – found 2026-11-26 / no – then request a current SDK |
 | Strings | Unicode / ANSI / TCHAR (unknown) |
 
 ## Step B – smoke test (SIC Laser PC closed, door shut, scrap part)

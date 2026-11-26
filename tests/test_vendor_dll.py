@@ -90,3 +90,21 @@ def test_unicode_build(pe):
 
 def test_needs_the_rest_of_the_ezcad_folder(pe):
     assert NEEDS <= pe.imports()
+
+
+def test_check_reads_stop_support_from_the_dll_itself(pe, tmp_path):
+    from laserportal.app_config import AppConfig
+    from laserportal.station_setup import checks, dll_exports
+
+    assert dll_exports(DLL) == pe.exports()
+    p = tmp_path / "sickshitserver.json"
+    raw = AppConfig.write_default(str(p))
+    raw["laser"]["ezcad_dir"] = os.path.dirname(DLL)
+    raw["data_dir"] = str(tmp_path / "data")
+    import json
+
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    texts = [c["text"] for c in checks(AppConfig.load(str(p))) if c["group"] == "Laser"]
+    assert "the DLL has every function the program needs" in texts
+    assert "Stop: lmc1_StopMark is in the DLL" in texts
+    assert not any("SDK" in x for x in texts)  # no header next to it: nothing to ask SIC Marking for

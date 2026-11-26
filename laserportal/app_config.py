@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import secrets
 from typing import Dict, List, Tuple
 
@@ -139,19 +140,51 @@ def _merge(base: Dict, over: Dict) -> Dict:
     return out
 
 
+# A backslash that is not a JSON escape we keep: \\ (already doubled), \" , \/ and \uXXXX.
+_BACKSLASH = re.compile(r'\\(\\|"|/|u[0-9a-fA-F]{4})|\\')
+
+
+def read_settings_file(path: str) -> Tuple[Dict, bool]:
+    r"""The settings file as a dict, and whether single backslashes had to be read as path separators.
+
+    Notepad users write C:\Users\... with single backslashes, which JSON rejects ("Invalid \escape").
+    Then every backslash that is not \\, \" or \uXXXX is taken literally. Any other mistake is
+    reported with its line, so it can be found in Notepad.
+    """
+    with open(path, "r", encoding="utf-8-sig") as f:
+        text = f.read()
+    try:
+        return json.loads(text), False
+    except json.JSONDecodeError as e:
+        err = e
+    if "escape" in err.msg:
+        # Written by hand: a value starting with exactly \\ is a network path (\\server\share), not one \.
+        text = re.sub(r'"\\\\(?=[^\\"])', lambda m: '"' + "\\" * 4, text)
+        text = _BACKSLASH.sub(lambda m: m.group(0) if m.group(1) else "\\\\", text)
+        try:
+            return json.loads(text), True
+        except json.JSONDecodeError as e:
+            err = e
+    lines = text.splitlines()
+    shown = lines[err.lineno - 1].strip() if 0 < err.lineno <= len(lines) else ""
+    raise ValueError("line %d: %s\n    %s\n  Check that line: every value in \"quotes\", a comma after it, "
+                     "paths as C:\\\\folder or C:/folder. Or use the settings screen in the portal."
+                     % (err.lineno, err.msg, shown))
+
+
 class AppConfig:
     def __init__(self, path: str, data: Dict):
         self.path = os.path.abspath(path)
         self.base = os.path.dirname(self.path)
         self.raw = data
         self.v = _merge(_strip_comments(DEFAULTS), _strip_comments(data))
+        self.lone_backslashes = False  # set by load(): the file had C:\Users-style paths
 
     # -- files ---------------------------------------------------------------------------
 
     @classmethod
     def load(cls, path: str) -> "AppConfig":
-        with open(path, "r", encoding="utf-8-sig") as f:
-            data = json.load(f)
+        data, lone = read_settings_file(path)
         unknown = []
         for section, values in _strip_comments(data).items():
             if section not in _strip_comments(DEFAULTS):
@@ -160,7 +193,9 @@ class AppConfig:
                 unknown += ["%s.%s" % (section, k) for k in values if k not in _strip_comments(DEFAULTS)[section]]
         if unknown:
             raise ValueError("unknown setting(s) in %s: %s" % (path, ", ".join(unknown)))
-        return cls(path, data)
+        cfg = cls(path, data)
+        cfg.lone_backslashes = lone
+        return cfg
 
     @staticmethod
     def write_default(path: str) -> Dict:

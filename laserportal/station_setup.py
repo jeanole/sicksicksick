@@ -20,7 +20,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from .app_config import COMMON_EZCAD_DIRS, DEFAULTS, UNCLEAR, AppConfig, _strip_comments
+from .app_config import COMMON_EZCAD_DIRS, DEFAULTS, UNCLEAR, AppConfig, _strip_comments, read_settings_file
 
 # Not changed from a browser: secrets, who may fire the laser, where the data lives, nested queries.
 READ_ONLY = {"security.api_key", "station.station_hosts", "data_dir", "source.sql_queries"}
@@ -45,6 +45,41 @@ def dll_bits(path: str) -> Optional[int]:
         machine = struct.unpack_from("<H", head, pe + 4)[0]
         return {0x14C: 32, 0x8664: 64}.get(machine)
     except (OSError, struct.error):
+        return None
+
+
+def dll_exports(path: str) -> Optional[set]:
+    """Names a Windows DLL exports, read from its PE export table (no need to load it). None if unreadable."""
+    try:
+        with open(path, "rb") as f:
+            d = f.read()
+        pe = struct.unpack_from("<I", d, 0x3C)[0]
+        nsect, opt_size = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
+        opt = pe + 24
+        magic = struct.unpack_from("<H", d, opt)[0]
+        exp_rva = struct.unpack_from("<I", d, opt + (96 if magic == 0x10B else 112))[0]
+        sects = []
+        for i in range(nsect):
+            s = opt + opt_size + 40 * i
+            vsize, va, rsize, raw = struct.unpack_from("<IIII", d, s + 8)
+            sects.append((va, max(vsize, rsize), raw))
+
+        def off(rva):
+            for va, size, raw in sects:
+                if va <= rva < va + size:
+                    return rva - va + raw
+            raise ValueError("rva outside the sections")
+
+        if not exp_rva:
+            return set()
+        e = off(exp_rva)
+        n_names, names = struct.unpack_from("<I", d, e + 24)[0], struct.unpack_from("<I", d, e + 32)[0]
+        out = set()
+        for i in range(n_names):
+            o = off(struct.unpack_from("<I", d, off(names) + 4 * i)[0])
+            out.add(d[o:d.index(b"\0", o)].decode("ascii", "replace"))
+        return out
+    except (OSError, struct.error, ValueError):
         return None
 
 
@@ -138,6 +173,10 @@ def checks(cfg: AppConfig, running: bool = False) -> List[Dict]:
     def line(group, ok, text, key=None):
         out.append({"group": group, "ok": ok, "text": text, "key": key})
 
+    if cfg.lone_backslashes:
+        line("Settings", None, "%s has paths with single \\ (typed in Notepad): read as folder separators. "
+                               "Saving on the settings screen writes them the JSON way." % os.path.basename(cfg.path))
+
     laser = cfg.v["laser"]
     line("Laser", True if laser["driver"] in ("ezcad", "mock") else False, "driver: %s" % laser["driver"],
          "laser.driver")
@@ -154,9 +193,24 @@ def checks(cfg: AppConfig, running: bool = False) -> List[Dict]:
             line("Laser", bits == 32 if bits else None, "DLL is %s-bit" % (bits or "?"))
             line("Laser", struct.calcsize("P") == 4,
                  "this program is %d-bit (the DLL needs 32-bit)" % (struct.calcsize("P") * 8))
+            from .agent.drivers.ezcad import C_SIGS, OPTIONAL
+
+            names = dll_exports(dll)
+            if names is not None:
+                missing = sorted(f for f in C_SIGS if f not in OPTIONAL and f not in names)
+                if missing:
+                    line("Laser", False, "the DLL lacks functions the program needs: %s" % ", ".join(missing))
+                else:
+                    line("Laser", True, "the DLL has every function the program needs")
+                line("Laser", "lmc1_StopMark" in names,
+                     "Stop: lmc1_StopMark is in the DLL" if "lmc1_StopMark" in names else
+                     "this DLL has no lmc1_StopMark: Stop cannot end a mark (emergency stop only); "
+                     "ask SIC Marking for a newer EzCad2 SDK")
+                if not {"lmc1_WritePort", "lmc1_GetOutPort"} <= names:
+                    line("Laser", None, "this DLL cannot switch outputs: no 'Close door' button")
             headers = [os.path.join(d, n) for n in ("MarkEzdDll.h", "MarkEzd.h") if os.path.isfile(os.path.join(d, n))]
-            line("Laser", None, "SDK header: %s" % (headers[0] + " -> run 'sickshitserver.exe check-header'"
-                                                    if headers else "not in that folder (ask SIC Marking for the SDK)"))
+            if headers:
+                line("Laser", None, "SDK header: %s -> 'sickshitserver.exe check-header' compares it" % headers[0])
         owner = make_board_owner_check(laser["board_owner_processes"])()
         line("Laser", None if owner else True, "SIC Laser PC is %s" % (
             "running (%s): the agent will not connect" % owner if owner else "not running"),
@@ -365,8 +419,7 @@ def save_settings(path: str, changes: Dict[str, Any]) -> AppConfig:
     with. The previous file is kept as <file>.bak. Takes effect after a restart.
     """
     defaults = _defaults_flat()
-    with open(path, "r", encoding="utf-8-sig") as f:
-        raw = json.load(f)
+    raw, _lone = read_settings_file(path)  # saving writes the paths back with \\
     new = copy.deepcopy(raw)
     for key, value in changes.items():
         if key not in defaults:

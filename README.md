@@ -27,27 +27,15 @@ changes nothing above it.
 | 4 Database link and templates | Done with the portal's own order database (Orders screen, CSV import); the generic SQL adapter for the company database is ready (open question 1) |
 | 5 Pilot | Operator guide (`docs/operator-guide.md`, DE/EN) and Windows start/backup tasks ready; pilot not started |
 
-**The EzCad SDK signatures match the 2018 EzCad2 SDK manual** (see `docs/sdk-notes.md`): Unicode strings,
-`lmc1_StopMark` documented (the 2009 manual lacks it). They were also checked against one public copy of `MarkEzdDll.h`
-([9825145914/fop3d](https://github.com/9825145914/fop3d/blob/master/MarkEzdDll.h), undated, older SDK).
-That copy shows:
+**The DLL on the laser PC is checked** (SIC Laser PC 3.1.0, `MarkEzd.dll` built 2016-03-01, copy and
+findings in [`vendor/ezcad/`](vendor/ezcad/README.md)): it exports every function used here, including
+`lmc1_StopMark` (Stop works) and `lmc1_WritePort` / `lmc1_GetOutPort` (door output); it is **cdecl** and
+**Unicode**, i.e. the default settings. No SDK header is needed: `sickshitserver.exe check` reads the DLL's
+export table itself and only says to contact SIC Marking if a DLL lacks `lmc1_StopMark`.
 
-- The functions used here match, declared without a calling convention, i.e. **cdecl**
-  (now the default; a Stack Overflow answer also uses cdecl).
-- **No `lmc1_StopMark`.** In that SDK version a running mark is stopped through messages to
-  the owner window passed to `lmc1_Initial`. Spec section 5 needs Stop, so ask SIC Marking
-  (+33 4 72 54 80 00) for the SDK that matches SIC Laser PC on this XLbox (built 2018); the
-  2018 SDK manual documents `lmc1_StopMark`. Without it the agent reports `stop_supported: false`
-  and the Job screen tells the operator to use the emergency stop.
-- `lmc1_GetPrevBitmap` returns an MFC `CBitmap*`, which Python cannot use safely, so the
-  preview shows the values to mark rather than the layout.
-
-**A real `MarkEzd.dll` is in [`vendor/ezcad/`](vendor/ezcad/README.md)** (built 2016): it exports `lmc1_StopMark`
-and every other function used here, and is cdecl and Unicode, i.e. the defaults. Compare its SHA-256 with the
-copy in the SIC Laser PC folder.
-
-The DLL on the machine may differ from that copy: run `smoke_test.py --check-header` against
-the header that belongs to it.
+The signatures follow the 2018 EzCad2 SDK manual (`docs/sdk-notes.md`). `lmc1_GetPrevBitmap` returns an
+MFC `CBitmap*`, which Python cannot use safely, so the preview shows the values to mark rather than the
+layout.
 
 ## The program for the laser PC
 

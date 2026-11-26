@@ -243,13 +243,70 @@ async function api(method, path, body, isForm) {
   if (!r.ok) {
     const msg = (data && (data.error || data.detail)) || r.statusText;
     const d = data && data.detail;
-    const detail = d && typeof d === "object" ? ": " + (Array.isArray(d) ? d.map((x) => x.msg || JSON.stringify(x)).join("; ") : Object.keys(d).join(", ")) : "";
-    const e = new Error((typeof msg === "string" ? msg : JSON.stringify(msg)) + detail);
+    let text = typeof msg === "string" ? msg : JSON.stringify(msg);
+    let detail = d && typeof d === "object" ? ": " + (Array.isArray(d) ? d.map((x) => x.msg || JSON.stringify(x)).join("; ") : Object.keys(d).join(", ")) : "";
+    if (d && typeof d === "object" && "code" in d && "call" in d) detail = " " + explainError({ last_error: d });  // laser driver error
+    if (lang === "de") text = deMessage(text);
+    const e = new Error(text + detail);
     e.data = data;
     throw e;
   }
   return data;
 }
+/* German for the server's messages (they are English in the logs). [pattern, text]; $1.. are the matches. */
+const DE_MESSAGES = [
+  [/^wrong user name or password$/, "Benutzername oder Passwort falsch."],
+  [/^needs role (\w+)$/, "Dafür fehlt die Berechtigung (Rolle $1)."],
+  [/^only the station at the machine can do this$/, "Das geht nur an der Station an der Maschine."],
+  [/^settings can only be changed at the laser PC$/, "Einstellungen lassen sich nur am Laser-PC selbst ändern."],
+  [/^not allowed in state (\w+) \(needs (.+)\)$/, (m) => `Im Zustand „${stLabel(m[1])}“ nicht möglich (nötig: ${m[2].split(" or ").map(stLabel).join(" oder ")}).`],
+  [/^state changed to (\w+)$/, (m) => `Der Zustand hat gewechselt („${stLabel(m[1])}“). Bitte noch einmal.`],
+  [/^(.+) is running; close it before connecting the agent$/, "$1 läuft: erst schließen, dann verbinden."],
+  [/^agent not reachable.*$/, "Der Laserdienst antwortet nicht. SickShitServer über das Symbol in der Taskleiste neu starten."],
+  [/^the agent is not running$/, "Der Laserdienst läuft nicht. SickShitServer neu starten."],
+  [/^laser driver not responding$/, "Der Laser antwortet nicht. „Neu verbinden“; hilft das nicht, das Programm neu starten."],
+  [/^laser driver error$/, "Laserfehler."],
+  [/^cannot release the board while marking$/, "Während des Markierens kann der Laser nicht freigegeben werden."],
+  [/^door is open$/, "Die Tür ist offen. Erst die Tür schließen."],
+  [/^no door output set.*$/, "Kein Tür-Ausgang eingestellt: unter Station → Laser testen → Ausgang finden ermitteln."],
+  [/^this laser DLL cannot stop a mark.*$/, "Dieser Lasertreiber kann nicht stoppen. Im Notfall NOT-AUS benutzen."],
+  [/^this laser DLL cannot move the layout.*$/, "Dieser Lasertreiber kann die Lage nicht verschieben: Platten einzeln markieren, ohne Ausrichten."],
+  [/^already marked; re-mark needs a reason$/, "Schon markiert. Nachmarkieren nur mit Grund."],
+  [/^load this (job|run) on the station first$/, "Erst an der Station laden."],
+  [/^this job is not loaded$/, "Dieser Auftrag ist nicht geladen."],
+  [/^job is (\w+)$/, (m) => `Der Auftrag ist „${jsLabel(m[1])}“.`],
+  [/^only open or failed jobs can be cancelled$/, "Nur offene oder fehlgeschlagene Aufträge lassen sich abbrechen."],
+  [/^(.+): the last attempt has no result; inspect the part and record it first$/, "$1: Der letzte Versuch hat kein Ergebnis. Teil prüfen und Ergebnis erfassen."],
+  [/^(?:plate|position) (.+) has an attempt without result; resolve it first$/, "$1 hat einen Versuch ohne Ergebnis: erst klären."],
+  [/^every plate of this run is marked or cancelled$/, "Alle Platten dieses Durchgangs sind markiert oder abgebrochen."],
+  [/^a (.+) mm plate does not fit the (.+) mm field$/, "Eine Platte $1 mm passt nicht ins Markierfeld $2 mm."],
+  [/^no template assigned to part type '?(.+?)'?; choose one$/, "Dem Teiletyp $1 ist keine Vorlage zugeordnet: oben eine Vorlage wählen."],
+  [/^template '?(.+?)'? has no active version$/, "Die Vorlage $1 hat keine aktive Version (Vorlagen → Aktivieren)."],
+  [/^template (.+) has no plate size.*$/, "Die Vorlage $1 hat keine Plattengröße (Vorlagen → Schritt 3)."],
+  [/^template version is not active$/, "Diese Vorlagenversion ist nicht aktiv."],
+  [/^template file changed outside the portal$/, "Die .ezd wurde außerhalb des Portals geändert: als neue Version hochladen."],
+  [/^the \.ezd file is missing.*$/, "Die .ezd-Datei fehlt oder wurde außerhalb des Portals geändert: als neue Version hochladen."],
+  [/^template cannot be activated$/, "Die Vorlage kann noch nicht aktiviert werden (siehe Schritt 5)."],
+  [/^field validation failed$/, "Die Werte passen nicht zur Vorlage"],
+  [/^the laser must be connected and Idle.*$/, "Dafür muss der Laser verbunden sein (oben „Verbinden“)."],
+  [/^template name: .*$/, "Vorlagenname: nur Buchstaben, Ziffern, - und _ (bis 60 Zeichen)."],
+  [/^give the template a name$/, "Bitte der Vorlage einen Namen geben."],
+  [/^expected an \.ezd file or a template package.*$/, "Bitte eine .ezd-Datei oder ein Vorlagenpaket (.zip) wählen."],
+  [/^select at least one entry$/, "Bitte mindestens einen Eintrag wählen."],
+  [/^source database unreachable.*$/, "Die Quelldatenbank ist nicht erreichbar: manuelle Eingabe benutzen."],
+  [/^password must have at least 8 characters$/, "Das Passwort braucht mindestens 8 Zeichen."],
+  [/^output bit must be 0\.\.15$/, "Ausgang muss zwischen 0 und 15 liegen."],
+  [/^(\w+) must be greater than 0$/, "$1 muss größer als 0 sein."],
+  [/^(\w+) must be a number$/, "$1 muss eine Zahl sein."],
+];
+function deMessage(msg) {
+  for (const [re, out] of DE_MESSAGES) {
+    const m = msg.match(re);
+    if (m) return typeof out === "function" ? out(m) : msg.replace(re, out);
+  }
+  return msg;
+}
+
 const run = (fn) => async (...a) => { try { await fn(...a); } catch (e) { if (e.message !== "401") toast(e.message, 7000, true); } };
 
 /* ------------------------------------------------------------ chrome */

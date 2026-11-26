@@ -64,3 +64,31 @@ def test_launcher_init_and_check(tmp_path, capsys):
         main(["check", "--config", cfgp])
     out = capsys.readouterr().out
     assert e.value.code == 0 and "1 admin(s)" in out and "laser.door_input_bit" in out
+
+
+def test_single_backslashes_from_notepad_are_read_as_paths(tmp_path):
+    """The photo from site: "ezcad_dir": "C:\\Users\\Laser\\Desktop\\SIC LASER PC 3.1.0 -E" typed in Notepad."""
+    p = tmp_path / "sickshitserver.json"
+    raw = AppConfig.write_default(str(p))
+    text = p.read_text(encoding="utf-8").replace('"ezcad_dir": ""',
+                                                 '"ezcad_dir": "C:\\Users\\Laser\\Desktop\\SIC LASER PC 3.1.0 -E"')
+    text = text.replace('"dir": ""', '"dir": "\\\\srv\\backup\\new"')  # \\srv stays, \b and \n are not escapes here
+    p.write_text(text, encoding="utf-8")
+    cfg = AppConfig.load(str(p))
+    assert cfg.lone_backslashes
+    assert cfg.v["laser"]["ezcad_dir"] == r"C:\Users\Laser\Desktop\SIC LASER PC 3.1.0 -E"
+    assert cfg.v["backup"]["dir"] == r"\\srv\backup\new"
+    assert cfg.v["security"]["api_key"] == raw["security"]["api_key"]
+
+
+def test_other_json_mistakes_name_the_line(tmp_path):
+    p = tmp_path / "sickshitserver.json"
+    AppConfig.write_default(str(p))
+    lines = p.read_text(encoding="utf-8").splitlines()
+    n = next(i for i, l in enumerate(lines) if '"dll_name"' in l)
+    lines[n] = lines[n].rstrip(",")  # missing comma
+    p.write_text("\n".join(lines), encoding="utf-8")
+    with pytest.raises(ValueError) as e:
+        AppConfig.load(str(p))
+    assert "line %d" % (n + 2) in str(e.value) or "line %d" % (n + 1) in str(e.value)
+    assert "Check that line" in str(e.value)
