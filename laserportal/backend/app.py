@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from .. import __version__
 from .agent_client import AgentUnavailable
 from .auth import Auth, has_role
+from .changelog import changes_csv, log_change
 from .service import Portal, PortalError
 
 COOKIE = "lp_session"
@@ -79,15 +80,44 @@ class LayoutBody(BaseModel):
 class SourceItemBody(BaseModel):
     order_no: str
     position: str
-    part_type: str
+    part_type: str = ""
     values: Dict[str, str] = {}
     open: bool = True
 
 
 class OrderBody(BaseModel):
     order_no: str
-    part_type: str
+    part_type: str = ""  # optional: an order may name its template directly
+    template_name: Optional[str] = None  # the order's template (active template name)
+    laser_date: Optional[str] = None  # YYYY-MM-DD
+    status: Optional[str] = None  # a new order's status; default "review" (In Prüfung)
     positions: List[Dict[str, Any]]  # [{"position": "10", "values": {...}}]
+
+
+class ItemTemplateBody(BaseModel):
+    ref: str
+    template_name: Optional[str] = None  # None / "" = follow the order's template
+
+
+class OrderPlanBody(BaseModel):
+    laser_date: Optional[str] = None
+    template_name: Optional[str] = None
+    part_type: Optional[str] = None
+    status: Optional[str] = None  # review, hold, ready, progress, done
+
+
+class RefsBody(BaseModel):
+    refs: List[str]
+
+
+class MoveBody(BaseModel):
+    refs: List[str]
+    template_name: Optional[str] = None
+    before_ref: Optional[str] = None
+    after_ref: Optional[str] = None
+    run_index: Optional[int] = None
+    scope: Optional[str] = None
+    values: Optional[Dict[str, Dict[str, Any]]] = None
 
 
 class ManualBody(BaseModel):
@@ -133,6 +163,21 @@ def _day(s: Optional[str], end: bool = False) -> Optional[float]:
     return time.mktime(d.timetuple())
 
 
+def _when(s: Optional[str], end: bool = False) -> Optional[float]:
+    """Epoch seconds, or a day YYYY-MM-DD (end: the whole day included)."""
+    if s is None or str(s).strip() == "":
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        pass
+    try:
+        v = _day(str(s).strip(), end)
+    except ValueError:
+        raise HTTPException(422, "date: epoch seconds or YYYY-MM-DD")
+    return v - 0.000001 if end else v
+
+
 def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cookie: bool = False,
                settings_path: Optional[str] = None) -> FastAPI:
     """SETTINGS_PATH: the settings file the Settings screen shows and edits (none in the demo).
@@ -145,6 +190,8 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     @app.exception_handler(PortalError)
     def portal_error(_r: Request, exc: PortalError):
+        if exc.body is not None:
+            return JSONResponse(status_code=exc.status_code, content=exc.body)
         return JSONResponse(status_code=exc.status_code, content={"error": exc.message, "detail": exc.detail})
 
     # -------------------------------------------------------------- auth helpers
@@ -206,6 +253,9 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
             raise HTTPException(422, "language must be de or en")
         with portal.db.connect() as conn:
             conn.execute("UPDATE users SET language = ? WHERE id = ?", (body.language, user["id"]))
+            if body.language != user.get("language"):
+                log_change(conn, user["username"], "user", user["username"], "language", user.get("language"),
+                           body.language)
         return {"ok": True}
 
     # -------------------------------------------------------------- users (admin)
@@ -216,14 +266,15 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
             return [dict(r) for r in conn.execute("SELECT id, username, role, language, active FROM users")]
 
     @app.post("/api/users")
-    def user_create(body: UserBody, _u: Dict = Depends(role("admin"))):
+    def user_create(body: UserBody, admin: Dict = Depends(role("admin"))):
         try:
-            return {"id": auth.create_user(body.username, body.password, body.role, body.language)}
+            return {"id": auth.create_user(body.username, body.password, body.role, body.language,
+                                           by=admin["username"])}
         except ValueError as e:
             raise HTTPException(422, str(e))
 
     @app.patch("/api/users/{user_id}")
-    def user_patch(user_id: int, body: UserPatch, _u: Dict = Depends(role("admin"))):
+    def user_patch(user_id: int, body: UserPatch, admin: Dict = Depends(role("admin"))):
         from .auth import ROLES, hash_password
 
         sets = {}
@@ -241,10 +292,21 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
             sets["password_hash"] = hash_password(body.password)
         if sets:
             with portal.db.connect() as conn:
+                old = conn.execute("SELECT username, role, active, language FROM users WHERE id = ?",
+                                   (user_id,)).fetchone()
+                if old is None:
+                    raise HTTPException(404, "no such user")
                 conn.execute("UPDATE users SET %s WHERE id = ?" % ", ".join(k + " = ?" for k in sets),
                              list(sets.values()) + [user_id])
                 if body.active is False or body.password:
                     conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+                for k in ("role", "active", "language"):
+                    if k in sets and sets[k] != old[k]:
+                        o, n = (bool(old[k]), bool(sets[k])) if k == "active" else (old[k], sets[k])
+                        log_change(conn, admin["username"], "user", old["username"], k, o, n)
+                if "password_hash" in sets:  # the value is never logged
+                    log_change(conn, admin["username"], "user", old["username"], "password", None, None,
+                               note="password reset")
         return {"ok": True}
 
     # -------------------------------------------------------------- queue and jobs
@@ -252,6 +314,61 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     @app.get("/api/queue")
     def queue(q: str = "", _u: Dict = Depends(current_user)):
         return portal.queue(q)
+
+    # -------------------------------------------------------------- planning board (Warteschlange)
+
+    @app.get("/api/plan")
+    def plan(q: str = "", _u: Dict = Depends(current_user)):
+        return portal.plan(q)
+
+    @app.post("/api/plan/move")
+    def plan_move(body: MoveBody, user: Dict = Depends(role("operator"))):
+        return portal.plan_move(_dump(body), user)
+
+    @app.post("/api/plan/reset")
+    def plan_reset(body: RefsBody, user: Dict = Depends(role("operator"))):
+        return portal.plan_reset(body.refs, user)
+
+    @app.post("/api/plan/add")
+    def plan_add(body: RefsBody, user: Dict = Depends(role("operator"))):
+        return portal.plan_add(body.refs, user)
+
+    @app.post("/api/plan/remove")
+    def plan_remove(body: RefsBody, user: Dict = Depends(role("operator"))):
+        return portal.plan_remove(body.refs, user)
+
+    @app.put("/api/orders/{order_no}/plan")
+    def order_plan(order_no: str, body: OrderPlanBody, user: Dict = Depends(role("operator"))):
+        return portal.set_order_plan(order_no, _dump(body), user)
+
+    app.put("/api/source/orders/{order_no}/plan")(order_plan)  # the spec's name for it
+
+    @app.put("/api/source/items/template")
+    def item_template(body: ItemTemplateBody, user: Dict = Depends(role("operator"))):
+        """A position's own template; empty = the order's. Answers the columns it still lacks."""
+        return portal.set_item_template(body.ref, body.template_name, user)
+
+    @app.get("/api/template-columns")
+    def template_columns(name: str, _u: Dict = Depends(current_user)):
+        return {"columns": portal.template_columns(name)}
+
+    @app.get("/api/parts")
+    def parts(_u: Dict = Depends(current_user)):
+        return portal.parts()
+
+    # -------------------------------------------------------------- change log
+
+    @app.get("/api/changes")
+    def changes(date_from: Optional[str] = None, date_to: Optional[str] = None, user: Optional[str] = None,
+                subject: Optional[str] = None, _u: Dict = Depends(current_user)):
+        return portal.changes(_when(date_from), _when(date_to, end=True), user, subject)
+
+    @app.get("/api/changes.csv")
+    def changes_export(date_from: Optional[str] = None, date_to: Optional[str] = None, user: Optional[str] = None,
+                       subject: Optional[str] = None, _u: Dict = Depends(current_user)):
+        rows = portal.changes(_when(date_from), _when(date_to, end=True), user, subject, limit=1000000)
+        return Response(content="﻿" + changes_csv(rows), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": "attachment; filename=changes.csv"})
 
     @app.post("/api/jobs/from-source")
     def from_source(body: FromSourceBody, user: Dict = Depends(role("operator"))):
@@ -300,20 +417,18 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     @app.post("/api/source/orders")
     def source_order(body: OrderBody, user: Dict = Depends(role("operator"))):
-        out = []
-        for p in body.positions:
-            vals = {str(k): "" if v is None else str(v) for k, v in (p.get("values") or {}).items()}
-            out.append(portal.source_save(body.order_no, str(p.get("position", "")), body.part_type, vals, user))
-        return {"saved": out}
+        """Positions, the order's template and laser date, and its items into the queue."""
+        return portal.source_order(body.order_no, body.positions, user, body.part_type, body.template_name,
+                                   body.laser_date, body.status)
 
     @app.post("/api/source/items/open")
-    def source_item_open(ref: str, open: bool, _u: Dict = Depends(role("operator"))):
-        portal.source_set_open(ref, open)
+    def source_item_open(ref: str, open: bool, user: Dict = Depends(role("operator"))):
+        portal.source_set_open(ref, open, user)
         return {"ok": True}
 
     @app.delete("/api/source/items")
-    def source_item_delete(ref: str, _u: Dict = Depends(role("admin"))):
-        portal.source_delete(ref)
+    def source_item_delete(ref: str, user: Dict = Depends(role("admin"))):
+        portal.source_delete(ref, user)
         return {"ok": True}
 
     @app.post("/api/source/import")
@@ -367,9 +482,9 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.align(_dump(body))
 
     @app.put("/api/templates/{template_id}/align")
-    def template_align(template_id: int, body: AlignBody, _u: Dict = Depends(station_operator)):
+    def template_align(template_id: int, body: AlignBody, user: Dict = Depends(station_operator)):
         """Keep the current alignment as the template's default (set at the station, with the jig)."""
-        return portal.save_align(template_id, _dump(body))
+        return portal.save_align(template_id, _dump(body), user)
 
     @app.post("/api/preview/start")
     def preview_start(_u: Dict = Depends(station_operator)):
@@ -426,9 +541,9 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.read_template_fields(template_id)
 
     @app.post("/api/templates/{template_id}/reread")
-    def template_reread(template_id: int, _u: Dict = Depends(role("admin"))):
+    def template_reread(template_id: int, user: Dict = Depends(role("admin"))):
         """Read this version's text objects from its .ezd again (keeps the mapping)."""
-        return portal.reread_template_fields(template_id)
+        return portal.reread_template_fields(template_id, user)
 
     @app.get("/api/templates/{template_id}/export")
     def template_export(template_id: int, _u: Dict = Depends(role("admin"))):
@@ -437,7 +552,7 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
                         headers={"Content-Disposition": "attachment; filename=%s" % filename})
 
     @app.put("/api/templates/{template_id}/fields")
-    def template_fields(template_id: int, body: List[FieldPatch], _u: Dict = Depends(role("admin"))):
+    def template_fields(template_id: int, body: List[FieldPatch], user: Dict = Depends(role("admin"))):
         fields = []
         for f in body:
             d = _dump(f)
@@ -445,7 +560,7 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
                 if k in d and d[k] is not None:
                     d[k] = int(d[k])
             fields.append(d)
-        return portal.update_fields(template_id, fields)
+        return portal.update_fields(template_id, fields, user)
 
     @app.get("/api/templates/{template_id}/preview")
     def template_preview(template_id: int, user: Dict = Depends(current_user)):
@@ -454,16 +569,28 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
                         media_type="image/svg+xml; charset=utf-8", headers={"Cache-Control": "no-store"})
 
     @app.put("/api/templates/{template_id}/layout")
-    def template_layout(template_id: int, body: LayoutBody, _u: Dict = Depends(role("admin"))):
-        return portal.update_layout(template_id, _dump(body))
+    def template_layout(template_id: int, body: LayoutBody, user: Dict = Depends(role("admin"))):
+        return portal.update_layout(template_id, _dump(body), user)
+
+    @app.get("/api/templates/{template_id}/columns")
+    def template_columns_by_id(template_id: int, _u: Dict = Depends(current_user)):
+        with portal.db.connect() as conn:
+            t = portal._template(conn, template_id)
+        return {"columns": portal._columns_of(t["fields"])}
 
     @app.post("/api/templates/{template_id}/activate")
-    def template_activate(template_id: int, _u: Dict = Depends(role("admin"))):
-        return portal.activate_template(template_id)
+    def template_activate(template_id: int, user: Dict = Depends(role("admin"))):
+        return portal.activate_template(template_id, user)
 
     @app.put("/api/part-types/{part_type}")
-    def part_type(part_type: str, body: PartTypeBody, _u: Dict = Depends(role("admin"))):
-        portal.assign_part_type(part_type, body.template_name)
+    def part_type(part_type: str, body: PartTypeBody, user: Dict = Depends(role("admin"))):
+        """Adds the pair part type - template (a part may use several templates)."""
+        portal.assign_part_type(part_type, body.template_name, user)
+        return {"ok": True}
+
+    @app.delete("/api/part-types/{part_type}")
+    def part_type_remove(part_type: str, template_name: str, user: Dict = Depends(role("admin"))):
+        portal.remove_part_type(part_type, template_name, user)
         return {"ok": True}
 
     # -------------------------------------------------------------- station
@@ -568,15 +695,26 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
             raise HTTPException(404, str(e))
 
     @app.put("/api/settings")
-    def settings_save(body: Dict[str, Any], _u: Dict = Depends(station_admin)):
+    def settings_save(body: Dict[str, Any], user: Dict = Depends(station_admin)):
         from .. import station_setup
 
-        settings_cfg()
+        def flat(cfg):
+            return {it["key"]: it["value"] for sec in station_setup.view(cfg) for it in sec["items"]}
+
+        before = flat(settings_cfg())
         changes = body.get("changes") or {}
         try:
-            station_setup.save_settings(settings_path, changes)
+            cfg = station_setup.save_settings(settings_path, changes)
         except ValueError as e:
             raise HTTPException(422, str(e))
+        after = flat(cfg)
+        with portal.db.connect() as conn:  # the file is written; its log rows follow at once
+            for key in sorted(changes):
+                if before.get(key) != after.get(key):
+                    secret = any(s in key.lower() for s in ("password", "api_key", "secret", "token"))
+                    log_change(conn, user["username"], "setting", key, "value",
+                               None if secret else before.get(key), None if secret else after.get(key),
+                               note="value not logged" if secret else None)
         return {"saved": sorted(changes), "restart_needed": bool(changes)}
 
     @app.post("/api/restart")
@@ -588,11 +726,19 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     # -------------------------------------------------------------- front-end
 
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    # no-cache: the browser asks every time (ETag, usually "304 Not Modified"), so after an update
+    # nobody keeps running yesterday's app.js.
+    class _Revalidated(StaticFiles):
+        async def get_response(self, path, scope):
+            resp = await super().get_response(path, scope)
+            resp.headers["Cache-Control"] = "no-cache"
+            return resp
+
+    app.mount("/static", _Revalidated(directory=STATIC_DIR), name="static")
 
     @app.get("/")
     def index():
-        return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+        return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers={"Cache-Control": "no-cache"})
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():  # browsers ask for it at the root, whatever the page links

@@ -78,6 +78,7 @@ def main(root: str = "demo-data", open_browser: bool = False) -> None:
     ])
     portal.activate_template(blende["id"])
     portal.assign_part_type("BLENDE", "blende_typenschild")
+    portal.plan_add([r.ref for r in source.search("", limit=1000)], admin)  # into the Warteschlange
     portal.start_background()
 
     from .launcher import serve

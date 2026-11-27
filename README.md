@@ -131,19 +131,38 @@ from CSV (`order_no;position;part_type;<value columns>`, also `Auftrag;Pos;Teile
 
 Each named text object of a template maps to a value column (`tag`) or to a composed value
 (`=DN{dn} PN{pn} {material}`, with `{today} {date} {year} {yy} {month} {day} {week}`).
-On the **Queue** screen an entry is opened with the template chosen at the top, or the one
-assigned to its part type. Several entries selected together with one template are laid out
-side by side and marked in **one run**: the grid follows the template's plate size and gap,
-limited by the laser field (`field_width_mm`, `field_height_mm`) and an optional jig size;
-more entries than fit become several runs. Each plate keeps its own job and log entries.
+
+**Orders** (screen *Aufträge*): an order has an order number, an optional part, a template, a
+laser date and a **status**: *In Prüfung* (new orders), *Zurückgestellt*, *Bereit zum Lasern*,
+*In Arbeit* (set when its first position is marked), *Erledigt* (set when no position is open).
+Each position may have its own template ("wie Auftrag" = the order's). Each order shows the
+columns its templates read; values, part and template are edited in place. Parts and templates
+are many-to-many (Templates, step 4).
+
+**Queue** (screen *Warteschlange*): the planning board. It holds the positions of orders that are
+*Bereit zum Lasern* or *In Arbeit*, cut into **runs**: one template per run, as many plates as the
+template's plate size and gap fit in the laser field (`field_width_mm`, `field_height_mm`) and
+its maximum columns and rows. Runs are listed from top to bottom in the order they are wanted
+across all templates: by hand first, then by laser date (overdue red, today yellow). Drag a run
+by the ⠿ in its header (or ▲▼) to reorder; drag a position or an order onto a run to put it
+there (a full run passes its last position on; another template asks *nur diese Markierung* /
+*für den Auftrag*). Missing values are shown in red and edited from the ⋯ menu. *Laden* loads a
+run; each plate keeps its own job and log entries. The planning data lives in the portal
+database (`order_plan`, `queue_item`), so it works the same for the company database.
+
+**Change log**: every change (orders, values, queue moves, templates, part assignments, users,
+settings) is written to the append-only `change_log` with time, user, old and new value; see
+*Verlauf → Änderungen* and each order's ⋯ → *Änderungen*.
 
 ### Screens
 
 - The header shows the laser like a signal tower: green = ready, yellow = red light / marking
   (blinks while marking), red = error. Next to it the state in words and the one useful action
-  (*Connect* / *Reconnect* after an error, *Stop* while the laser is active).
+  (*Connect* / *Reconnect* after an error, *Stop* while the laser is active). Under it a link to
+  the job or run the laser has loaded.
 - **Job / run:** numbered steps *Load*, *Close door* (button when `laser.door_close_output_bit` is
-  set, else a reminder; the dot shows the door input), *Red light*, then *Mark* and *Stop*.
+  set, else a reminder; the dot shows the door input), *Red light* (a bulb, lit while it is on)
+  with *Align* next to it (a window with the arrow pad, red light on), then *Mark* and *Stop*.
 - **Templates:** an overview (active and newest version, state, part types) and an editor per
   version: 1 file (*Read fields again* keeps the mapping), 2 field mapping, 3 plates per run,
   4 part types, 5 what still stops activation. New versions are uploaded from the editor.
@@ -204,6 +223,8 @@ table names. Use a read-only database user.
 | Serial/date objects block activation | `activate_template` |
 | Door check on top of the interlock | `Controller.mark` (`door_input_bit`) |
 | Rotating log of every DLL call | `agent/system.py` (`LoggingDriver`) |
+| Every change logged with time and user; append-only | `backend/changelog.py`, `change_log` triggers in `backend/db.py` |
+| Queue as planning board: runs across templates, by hand then laser date | `backend/plan.py`, `Portal.plan`, `Portal.plan_move` |
 | DLL in a child process: a hang or crash is killed, Reset + Connect start a new one | `agent/driver_host.py` |
 | Template fields filled from the source: column or `=composed` value | `common/fill.py`, `Portal.fill_values` |
 | Several plates per run: grid layout, one log entry per plate, Stop ends the run | `Portal.create_batches`, `Controller.mark` |

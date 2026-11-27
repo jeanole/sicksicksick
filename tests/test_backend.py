@@ -245,6 +245,15 @@ def test_requires_login(env):
     assert env["station"].post("/api/login", json={"username": "op", "password": "nope"}).status_code == 401
 
 
+def test_page_and_scripts_are_revalidated(env):
+    """After an update no browser may keep running the old app.js from its cache."""
+    office = env["office"]
+    assert office.get("/").headers["cache-control"] == "no-cache"
+    js = office.get("/static/app.js")
+    assert js.status_code == 200 and js.headers["cache-control"] == "no-cache" and js.headers.get("etag")
+    assert office.get("/static/app.js", headers={"If-None-Match": js.headers["etag"]}).status_code == 304
+
+
 def test_page_title_and_favicon_without_login(env):
     """SickShitServer in the tab, the FCK AFD icon for the browser, no login needed for either."""
     office = env["office"]
@@ -279,7 +288,9 @@ def test_template_preview_shows_open_entries_or_examples(env):
     # Without entries for its part types: the example texts from the .ezd.
     r = a.post("/api/templates", data={"name": "other"}, files={"file": ("other.ezd", PLATE + b" ")})
     assert r.status_code == 200, r.text
-    r = a.put("/api/part-types/PLATE", json={"template_name": "other"})
+    r = a.put("/api/part-types/PLATE", json={"template_name": "other"})  # adds a pair now
+    assert r.status_code == 200, r.text
+    r = a.delete("/api/part-types/PLATE", params={"template_name": "plate"})
     assert r.status_code == 200, r.text
     svg = v.get("/api/templates/%d/preview" % t["id"]).text
     assert "SN0001" not in svg and "Beispieltexte" in svg

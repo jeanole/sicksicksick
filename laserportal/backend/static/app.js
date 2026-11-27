@@ -13,7 +13,7 @@ const T = {
     showClosed: "erledigte zeigen", close: "Erledigt", reopen: "Wieder öffnen", del: "Löschen", importCsv: "CSV importieren", exportCsv: "CSV exportieren",
     imported: "Importiert",
     align: "Ausrichten", alignHint: "Rotlicht zeigt die Lage. Pfeile/Tasten verschieben, ⟲ ⟳ drehen.",
-    stepMm: "Schritt mm", stepDeg: "Schritt °", alignReset: "Zurücksetzen", alignSave: "Für Vorlage speichern", alignSaved: "Ausrichtung für die Vorlage gespeichert.",
+    stepMm: "Schritt mm", stepDeg: "Schritt °", alignReset: "Zurücksetzen", alignSave: "Für Vorlage speichern", alignBtn: "Ausrichten", alignDone: "Fertig", redLight: "Rotlicht", redOn: "an", redOff: "aus", alignSaved: "Ausrichtung für die Vorlage gespeichert.",
     preview: "Vorschau", exportTpl: "Exportieren", importHint: ".ezd hochladen oder ein exportiertes Vorlagenpaket (.zip) laden. Geht auch, wenn der Laser nicht verbunden ist.",
     fieldsPending: "Felder noch nicht gelesen", fieldsPendingHint: "Die Datei ist gespeichert. Die Textobjekte werden gelesen, sobald der Laser verbunden ist (Station → Verbinden) – automatisch, oder jetzt mit „Felder lesen“.",
     readFields: "Felder lesen", noFields: "Keine benannten Textobjekte in der .ezd: in SIC Laser PC jedem Text, der sich ändern soll, einen Objektnamen geben und die Datei neu hochladen.",
@@ -52,7 +52,7 @@ const T = {
     showClosed: "show done", close: "Done", reopen: "Reopen", del: "Delete", importCsv: "Import CSV", exportCsv: "Export CSV",
     imported: "Imported",
     align: "Align", alignHint: "The red light shows the position. Arrows/keys move, ⟲ ⟳ rotate.",
-    stepMm: "Step mm", stepDeg: "Step °", alignReset: "Reset", alignSave: "Save for template", alignSaved: "Alignment saved for the template.",
+    stepMm: "Step mm", stepDeg: "Step °", alignReset: "Reset", alignSave: "Save for template", alignBtn: "Align", alignDone: "Done", redLight: "Red light", redOn: "on", redOff: "off", alignSaved: "Alignment saved for the template.",
     preview: "Preview", exportTpl: "Export", importHint: "Upload an .ezd, or load an exported template package (.zip). Works with the laser not connected.",
     fieldsPending: "Fields not read yet", fieldsPendingHint: "The file is saved. Its text objects are read as soon as the laser is connected (Station → Connect) – automatically, or now with “Read fields”.",
     readFields: "Read fields", noFields: "No named text objects in the .ezd: in SIC Laser PC, give every text that should change an object name and upload the file again.",
@@ -198,7 +198,95 @@ Object.assign(T.en, {
   laserNeedsConnect: "The laser must be connected (Connect at the top).",
   noPlateSize: "No plate size yet. Only needed to mark several plates in one run.",
 });
-const tf = (k, vars) => Object.entries(vars || {}).reduce((s, [a, b]) => s.split("{" + a + "}").join(b), t(k));
+
+/* Texts of the planning board (template and laser date per order, nested queue, change log). */
+Object.assign(T.de, {
+  orderNo: "Auftragsnr.", partOpt: "Teil (optional)", laserDate: "Laserdatum", tplPick: "Vorlage wählen …", noneOpt: "— keine —",
+  psWait: "wartet", psWaitHint: "Noch nicht markiert: steht in der Warteschlange.", psMarked: "markiert",
+  psFailed: "fehlgeschlagen", psUnknown: "Ergebnis unklar", psClosed: "erledigt",
+  psClosedHint: "Von Hand als erledigt abgelegt, ohne Markieren: nicht in der Warteschlange.", openJob: "Markierauftrag öffnen",
+  closeHint: "Als erledigt ablegen (ohne Markieren)", reopenHint: "Wieder öffnen (zurück in die Warteschlange)",
+  noPart: "— kein Teil —", newPart: "Neues Teil …",
+  bumped: "{ref} → Lauf {n} (Lauf war voll)",
+  "fld.status": "Status", "fld.part_type": "Teiletyp", "fld.template_name": "Vorlage", "fld.laser_date": "Laserdatum",
+  "fld.values": "Werte", "fld.open": "offen", "fld.create": "angelegt", "fld.delete": "gelöscht", "fld.move": "verschoben",
+  "fld.template": "Vorlage", "fld.add": "in Warteschlange", "fld.remove": "aus Warteschlange", "fld.reset": "Reihenfolge zurückgesetzt",
+  loadedRun: "Lauf #{id} · {n} Platten", loadedJob: "Auftrag #{id}", openLoaded: "Geladenen Auftrag öffnen",
+  dlgClose: "Schließen", orderStatus: "Status", allStatus: "alle Status", "os.review": "In Prüfung", "os.hold": "Zurückgestellt",
+  "os.ready": "Bereit zum Lasern", "os.progress": "In Arbeit", "os.done": "Erledigt",
+  osHint: "Nur „Bereit zum Lasern“ und „In Arbeit“ stehen in der Warteschlange. In Arbeit und Erledigt setzt das Markieren selbst.",
+  valMissing: "fehlt", editVals: "Werte bearbeiten", editValsTitle: "Werte von {ref}",
+  editValsBody: "Oben die Felder der Vorlage {tpl}, darunter weitere Werte der Position.", runMissing: "{n} mit fehlenden Werten",
+  partMixed: "verschiedene", tplOfOrder: "wie Auftrag", missingCols: "Gespeichert. Für diese Vorlage fehlt noch: {cols}",
+  needOrderNo: "Bitte eine Auftragsnummer eingeben.", colsAfterTpl: "Die Spalten kommen aus der Vorlage: erst eine Vorlage wählen.",
+  partTplHint: "Für dieses Teil gibt es keine Vorlage: alle Vorlagen stehen zur Wahl.", removeAssign: "Zuordnung entfernen",
+  changes: "Änderungen", orderChanges: "Änderungen am Auftrag", noChanges: "Keine Änderungen.",
+  tabMarks: "Markierungen", tabChanges: "Änderungen", area: "Bereich", subject: "Gegenstand", field: "Feld", oldNew: "Alt → neu",
+  "area.order": "Auftrag", "area.queue": "Warteschlange", "area.template": "Vorlage", "area.user": "Benutzer", "area.setting": "Einstellung",
+  planRun: "Lauf {n}", planFill: "{k}/{c} Platten", planPos: "{n} Pos.", runOne: "Lauf", runMany: "Läufe", planCap: "{c} Platten je Lauf", planCap1: "1 Platte je Lauf",
+  noTplGroup: "Ohne Vorlage", noTplGroupHint: "Diese Positionen haben noch keine Vorlage: auf eine Vorlage ziehen oder über ⋯ eine wählen.",
+  noPlateRun: "Plattengröße fehlt (Vorlagen → Schritt 3): jede Position ist ein eigener Lauf.",
+  splitOf: "{k} von {n} Pos.", byHand: "von Hand", overdue: "überfällig", todayDue: "heute", noDate: "ohne Datum",
+  onceBadge: "nur diese Markierung", ownTplBadge: "eigene Vorlage", moveUp: "Nach oben", moveDown: "Nach unten", more: "Mehr",
+  dragHint: "Läufe von oben nach unten = Reihenfolge am Laser. Lauf am ⠿ im Kopf ziehen = Reihenfolge ändern. Position oder Auftrag am ⠿ auf einen Lauf ziehen = in diesen Lauf (andere Vorlage = Vorlage wechseln).",
+  dragRunHint: "Ziehen: Lauf nach oben oder unten", runUp: "Lauf nach oben", runDown: "Lauf nach unten",
+  runMoveSearch: "Läufe bei aktiver Suche nicht verschieben: erst die Suche leeren.",
+  resetOrder: "Reihenfolge zurücksetzen", removeFromQueue: "Aus Warteschlange entfernen",
+  removeConfirm: "{n} Position(en) aus der Warteschlange entfernen? Der Auftrag selbst bleibt erhalten und kann über die Suche wieder hinzugefügt werden.",
+  otherTpl: "Andere Vorlage …", changeTplTitle: "Vorlage ändern", itemMenu: "Position {ref}",
+  scopeTitle: "Vorlage ändern: {tpl}", scopeBody: "Gilt die neue Vorlage nur für die nächste Markierung, oder wird sie für den Auftrag gespeichert?",
+  scopeOnce: "Nur für diese Markierung", scopeOrder: "Für den Auftrag speichern",
+  scopeMissing: "Die Vorlage braucht noch diese Werte (sie werden an der Position gespeichert):",
+  notEditable: "Positionen aus der Firmendatenbank bekommen hier keine neuen Werte, die Vorlage passt nicht: {refs}",
+  stale: "Die Warteschlange wurde inzwischen geändert und ist neu geladen. Bitte noch einmal.",
+  addToQueue: "In Warteschlange", notInQueue: "Gefunden, aber nicht in der Warteschlange",
+  mixedGroups: "Die ausgewählten Positionen haben verschiedene Vorlagen. Bitte nur Positionen einer Vorlage auswählen.",
+  noTplItem: "Diese Position hat keine Vorlage. Über ⋯ eine Vorlage wählen.", toGroupNoTpl: "„Ohne Vorlage“ ist kein Ziel: bitte eine Vorlage wählen.",
+});
+Object.assign(T.en, {
+  orderNo: "Order no.", partOpt: "Part (optional)", laserDate: "Laser date", tplPick: "Choose a template …", noneOpt: "— none —",
+  psWait: "waiting", psWaitHint: "Not marked yet: in the queue.", psMarked: "marked",
+  psFailed: "failed", psUnknown: "result unclear", psClosed: "done",
+  psClosedHint: "Set aside as done by hand, without marking: not in the queue.", openJob: "Open the marking job",
+  closeHint: "Set aside as done (without marking)", reopenHint: "Open again (back into the queue)",
+  noPart: "— no part —", newPart: "New part …",
+  bumped: "{ref} → run {n} (the run was full)",
+  "fld.status": "Status", "fld.part_type": "Part", "fld.template_name": "Template", "fld.laser_date": "Laser date",
+  "fld.values": "Values", "fld.open": "open", "fld.create": "created", "fld.delete": "deleted", "fld.move": "moved",
+  "fld.template": "Template", "fld.add": "into the queue", "fld.remove": "out of the queue", "fld.reset": "order reset",
+  loadedRun: "Run #{id} · {n} plates", loadedJob: "Job #{id}", openLoaded: "Open the loaded job",
+  dlgClose: "Close", orderStatus: "Status", allStatus: "all statuses", "os.review": "In review", "os.hold": "On hold",
+  "os.ready": "Ready to laser", "os.progress": "In progress", "os.done": "Done",
+  osHint: "Only “Ready to laser” and “In progress” are in the queue. Marking sets In progress and Done by itself.",
+  valMissing: "missing", editVals: "Edit values", editValsTitle: "Values of {ref}",
+  editValsBody: "First the fields of template {tpl}, then other values of the position.", runMissing: "{n} with missing values",
+  partMixed: "mixed", tplOfOrder: "as order", missingCols: "Saved. This template still needs: {cols}",
+  needOrderNo: "Please enter an order number.", colsAfterTpl: "The columns come from the template: choose a template first.",
+  partTplHint: "This part has no template: all templates are offered.", removeAssign: "Remove assignment",
+  changes: "Changes", orderChanges: "Changes to the order", noChanges: "No changes.",
+  tabMarks: "Markings", tabChanges: "Changes", area: "Area", subject: "Subject", field: "Field", oldNew: "Old → new",
+  "area.order": "Order", "area.queue": "Queue", "area.template": "Template", "area.user": "User", "area.setting": "Setting",
+  planRun: "Run {n}", planFill: "{k}/{c} plates", planPos: "{n} pos.", runOne: "run", runMany: "runs", planCap: "{c} plates per run", planCap1: "1 plate per run",
+  noTplGroup: "No template", noTplGroupHint: "These positions have no template yet: drag them onto a template or choose one with ⋯.",
+  noPlateRun: "Plate size missing (Templates → step 3): every position is a run of its own.",
+  splitOf: "{k} of {n} pos.", byHand: "by hand", overdue: "overdue", todayDue: "today", noDate: "no date",
+  onceBadge: "this marking only", ownTplBadge: "own template", moveUp: "Move up", moveDown: "Move down", more: "More",
+  dragHint: "Runs from top to bottom = order at the laser. Drag a run by the ⠿ in its header to reorder. Drag a position or order by ⠿ onto a run = into that run (another template = change template).",
+  dragRunHint: "Drag: run up or down", runUp: "Run up", runDown: "Run down",
+  runMoveSearch: "Runs cannot be moved while searching: clear the search first.",
+  resetOrder: "Reset order", removeFromQueue: "Remove from queue",
+  removeConfirm: "Remove {n} position(s) from the queue? The order itself stays and can be added again through the search.",
+  otherTpl: "Other template …", changeTplTitle: "Change template", itemMenu: "Position {ref}",
+  scopeTitle: "Change template: {tpl}", scopeBody: "Does the new template apply to the next marking only, or is it saved for the order?",
+  scopeOnce: "This marking only", scopeOrder: "Save for the order",
+  scopeMissing: "The template needs these values too (they are saved on the position):",
+  notEditable: "Company-database positions cannot get new values here, the template does not fit: {refs}",
+  stale: "The queue was changed meanwhile and has been reloaded. Please try again.",
+  addToQueue: "Add to queue", notInQueue: "Found, but not in the queue",
+  mixedGroups: "The selected positions have different templates. Please select positions of one template only.",
+  noTplItem: "This position has no template. Choose one with ⋯.", toGroupNoTpl: "“No template” is not a target: please choose a template.",
+});
+const tf =(k, vars) => Object.entries(vars || {}).reduce((s, [a, b]) => s.split("{" + a + "}").join(b), t(k));
 const label = (prefix, s) => { const v = t(prefix + s); return v === prefix + s ? String(s || "") : v; };
 const stLabel = (s) => label("st.", s);
 const jsLabel = (s) => label("js.", s);
@@ -369,12 +457,35 @@ async function ensureConnected() {
 }
 const reconnect = run(async () => { await api("POST", "/api/station/reconnect"); });
 
+// Header: which job or run the laser has loaded, as a link to it ("B8" = run 8, "18" = job 18).
+const loadedNames = {};  // job id -> "V26-2003 / 010", looked up once
+function showLoadedJob(state) {
+  const a = $("#agentjob");
+  if (!a) return;
+  const id = agent && agent.job && ["Loaded", "Preview", "Marking"].includes(state) ? String(agent.job.job_id) : "";
+  if (!id) { a.hidden = true; return; }
+  const run_ = /^B(\d+)$/.exec(id);
+  const n = agent.job.slots ? agent.job.slots.length : 1;
+  a.href = run_ ? `#/batch/${run_[1]}` : `#/job/${id}`;
+  a.textContent = run_ ? tf("loadedRun", { id: run_[1], n }) : loadedNames[id] || tf("loadedJob", { id });
+  a.title = t("openLoaded");
+  a.hidden = false;
+  if (!run_ && !loadedNames[id] && /^\d+$/.test(id)) {
+    loadedNames[id] = tf("loadedJob", { id });  // ask once
+    api("GET", "/api/jobs/" + id).then((j) => {
+      loadedNames[id] = j.order_no ? `${j.order_no}${j.position ? " / " + j.position : ""}` : tf("loadedJob", { id });
+      if (agent && agent.job && String(agent.job.job_id) === id) a.textContent = loadedNames[id];
+    }).catch(() => {});
+  }
+}
+
 function renderAgent() {
   const state = agent ? agent.state : "unreachable";
   setTower($("#agentbar .tower"), state);
   const s = $("#agentstate");
   s.textContent = stLabel(state);
   s.className = "st-" + state;
+  showLoadedJob(state);
   const sub = [];
   if (agent && agent.door_open != null) sub.push(agent.door_open ? t("door_open") : t("door_closed"));
   if (me) sub.push(me.is_station ? t("station") : t("office"));
@@ -444,72 +555,516 @@ async function activeTemplates() {
   return templatesCache;
 }
 
+// The body of a failed call ({error, missing, refs}), whether the server sends it flat or under "detail".
+function errBody(e) {
+  const d = (e && e.data && typeof e.data === "object") ? e.data : {};
+  const det = d.detail && typeof d.detail === "object" && !Array.isArray(d.detail) ? d.detail : {};
+  const error = d.error || det.error || "";
+  const missing = d.missing || det.missing || (/_required$/.test(error) && !det.refs && !det.error ? det : {});
+  return { error, missing: missing || {}, refs: d.refs || det.refs || (Array.isArray(d.detail) ? d.detail : []) };
+}
+
+const fmtDay = (s) => { if (!s) return ""; const [y, m, d] = String(s).split("-"); return lang === "de" && d ? `${d}.${m}.${y}` : String(s); };
+const dueChip = (it) => {
+  if (!it.laser_date) return `<span class="badge due-none">${t("noDate")}</span>`;
+  const word = it.due === "overdue" ? t("overdue") : it.due === "today" ? t("todayDue") : "";
+  return `<span class="badge${it.due ? " due-" + esc(it.due) : ""}">${esc(fmtDay(it.laser_date))}${word ? " · " + word : ""}</span>`;
+};
+const META_COLS = ["ref", "order_no", "position", "part_type", "open"];
+const valsHtml = (it) => Object.entries(it.values || {}).filter(([k, v]) => !META_COLS.includes(k) && v !== "" && v != null).slice(0, 6)
+  .map(([k, v]) => `<span class="pv"><small>${esc(k)}</small> <span class="val">${esc(v)}</span></span>`).join("");
+
+// Queue: the values the position's template needs (missing ones in red), else what it has.
+const planValsHtml = (it) => {
+  const needs = it.needs || [];
+  if (!needs.length) return valsHtml(it);
+  const miss = new Set(it.missing || []);
+  return needs.map((k) => (miss.has(k) ? `<span class="pv miss"><small>${esc(k)}</small> ${esc(t("valMissing"))}</span>`
+    : `<span class="pv"><small>${esc(k)}</small> <span class="val">${esc((it.values || {})[k] || "–")}</span></span>`)).join("");
+};
+
+// Edit one position's values: the template's columns first (missing ones marked), then the others.
+// Resolves to the new values or null.
+function askValues(it) {
+  const d = $("#dlg");
+  const vals = it.values || {}, miss = new Set(it.missing || []);
+  const cols = [...(it.needs || [])];
+  Object.keys(vals).forEach((k) => { if (!META_COLS.includes(k) && !cols.includes(k)) cols.push(k); });
+  d.innerHTML = `<form method="dialog"><h2>${esc(tf("editValsTitle", { ref: it.ref }))}</h2>
+    <p class="muted">${esc(it.template_name ? tf("editValsBody", { tpl: it.template_name }) : "")}</p>
+    <div class="dlgfields">${cols.map((c, i) => `<label class="${miss.has(c) ? "miss" : (it.needs || []).includes(c) ? "" : "unused"}">
+      <span><b>${esc(c)}</b>${miss.has(c) ? ` · ${esc(t("valMissing"))}` : ""}</span>
+      <input data-i="${i}" value="${esc(vals[c] || "")}"></label>`).join("")}</div>
+    <div class="row"><button value="" formnovalidate>${t("cancel")}</button><button value="ok" class="primary">${t("save")}</button></div></form>`;
+  return new Promise((resolve) => {
+    d.onclose = () => {
+      if (!d.returnValue) return resolve(null);
+      const out = {};
+      Object.entries(vals).forEach(([k, v]) => { if (!META_COLS.includes(k)) out[k] = v; });
+      cols.forEach((c, i) => (out[c] = d.querySelector(`[data-i="${i}"]`).value.trim()));
+      resolve(out);
+    };
+    d.returnValue = "";
+    d.showModal();
+    const first = d.querySelector("label.miss input") || d.querySelector("input");
+    if (first) first.focus();
+  });
+}
+
+// A dialog with one select; resolves to the chosen value or null.
+function askSelect({ title, body = "", options, okLabel = null }) {
+  const d = $("#dlg");
+  d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ""}
+    <select id="dlgSel" style="width:100%">${options.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")}</select>
+    <div class="row"><button value="" formnovalidate>${t("cancel")}</button><button value="ok" class="primary">${esc(okLabel || t("ok"))}</button></div></form>`;
+  return new Promise((resolve) => {
+    d.onclose = () => resolve(d.returnValue ? $("#dlgSel").value : null);
+    d.returnValue = "";
+    d.showModal();
+  });
+}
+
+/* Moving positions to another template asks every time: only for the next marking, or saved for the
+   order. Missing values of the new template are asked for in the same dialog. Resolves to
+   {scope, values} or null. */
+function askScope(tplName, missing) {
+  const d = $("#dlg");
+  const rows = Object.entries(missing || {}).flatMap(([ref, cols]) => (cols || []).map((c) => [ref, c]));
+  d.innerHTML = `<form method="dialog"><h2>${esc(tf("scopeTitle", { tpl: tplName || t("noTplGroup") }))}</h2><p>${esc(t("scopeBody"))}</p>
+    ${rows.length ? `<p>${esc(t("scopeMissing"))}</p><div class="dlgfields">${rows.map(([ref, c], i) =>
+      `<label><span>${esc(ref)} · <b>${esc(c)}</b></span><input data-i="${i}" required></label>`).join("")}</div>` : ""}
+    <div class="row"><button value="" formnovalidate>${t("cancel")}</button><button value="once">${t("scopeOnce")}</button>
+      <button value="order" class="primary">${t("scopeOrder")}</button></div></form>`;
+  return new Promise((resolve) => {
+    d.onclose = () => {
+      const v = d.returnValue;
+      if (!v) return resolve(null);
+      const values = {};
+      rows.forEach(([ref, c], i) => { (values[ref] = values[ref] || {})[c] = d.querySelector(`[data-i="${i}"]`).value.trim(); });
+      resolve({ scope: v, values });
+    };
+    d.returnValue = "";
+    d.showModal();
+    const f = d.querySelector("input");
+    if (f) f.focus();
+  });
+}
+
+/* The Warteschlange as a planning board: template group → run → order → positions. Drag and drop
+   (mouse anywhere on a row, touch on the ⠿ handle so the page still scrolls), ▲▼ for single steps. */
 async function viewQueue() {
   const main = $("#main");
-  const tpls = await activeTemplates();
-  const saved = sessionStorage.getItem("tpl") || "";
+  const canPlan = isOperator();
   main.innerHTML = `${laserBanner()}<div class="card"><div class="scan">
       <input id="q" placeholder="${t("search")}" aria-label="${t("search")}" autofocus>
-      <select id="tpl" aria-label="${t("template")}"><option value="">${t("tplAuto")}</option>${tpls.map((x) => `<option value="${x.id}" ${String(x.id) === saved ? "selected" : ""}>${esc(x.name)} v${x.version}${x.layout ? `, ${x.layout.capacity} ${t("plates")}` : ""}</option>`).join("")}</select>
-      ${isOperator() ? `<button id="manualBtn">${t("manual")}</button>` : ""}</div></div>
-    <div class="card" id="qres"></div>
-    ${isOperator() ? `<div class="selbar" id="selbar" hidden><b id="selN"></b><span class="spacer"></span>
-      <button id="selClear" class="small">${t("clearSel")}</button><button id="multiBtn" class="primary">${t("markSelected")}</button></div>` : ""}`;
-  const chosen = () => $("#tpl").value;
-  $("#tpl").onchange = () => sessionStorage.setItem("tpl", chosen());
-  const selected = () => [...document.querySelectorAll(".sel:checked")].map((c) => c.value);
-  const updateMulti = () => {
-    const n = selected().length;
+      ${canPlan ? `<button id="manualBtn">${t("manual")}</button>` : ""}</div>
+      ${canPlan ? `<p class="muted small-text" style="margin:10px 0 0">${esc(t("dragHint"))}</p>` : ""}</div>
+    <div id="qadd"></div>
+    <div id="qres" class="plan"></div>`;
+
+  let plan = null;
+  let refGroup = new Map();  // ref → group index
+  const ticked = new Set();  // no checkboxes any more: stays empty (dragging moves one position or one order)
+  const collapsed = new Set(JSON.parse(localStorage.getItem("planCollapsed") || "[]"));
+  const saveCollapsed = () => localStorage.setItem("planCollapsed", JSON.stringify([...collapsed].slice(-300)));
+  const q = () => ($("#q") ? $("#q").value.trim() : "");
+  const groupItems = (g) => g.runs.flatMap((r) => r.items);
+  const allItems = () => (plan ? plan.groups.flatMap((g, gi) => groupItems(g).map((it) => ({ it, g, gi }))) : []);
+  const selectedRefs = () => allItems().filter((x) => ticked.has(x.it.ref)).map((x) => x.it.ref);
+  const res = $("#qres");
+
+  const updateSel = () => {
     if (!$("#selbar")) return;
-    $("#selbar").hidden = n < 1;
-    $("#selN").textContent = `${n} ${t("selected")}`;
+    $("#selbar").hidden = ticked.size < 1;
+    $("#selN").textContent = `${ticked.size} ${t("selected")}`;
   };
-  const load = run(async () => {
-    const q = $("#q").value.trim();
-    const data = await api("GET", "/api/queue?q=" + encodeURIComponent(q));
-    const res = $("#qres");
-    if (!res) return;  // another page was opened meanwhile
-    if (!data.source_ok) { res.innerHTML = `<div class="warn">${t("sourceDown")}</div><p class="err">${esc(data.error)}</p>`; return; }
-    if (!data.records.length) { res.innerHTML = `<p class="muted">${t("noRecords")}</p>`; updateMulti(); return; }
-    const cols = [...new Set(data.records.flatMap((r) => Object.keys(r.values).filter((k) => !["ref", "order_no", "position", "part_type", "open"].includes(k))))].slice(0, 5);
-    res.innerHTML = `<table><thead><tr>${isOperator() ? `<th><input type="checkbox" id="selAll" aria-label="${t("markSelected")}"></th>` : ""}<th>${t("order")}</th><th>${t("pos")}</th><th>${t("part")}</th>
-      ${cols.map((c) => `<th>${esc(c)}</th>`).join("")}<th>${t("status")}</th></tr></thead><tbody>
-      ${data.records.map((r) => `<tr class="click" data-ref="${esc(r.ref)}" data-tpl="${r.default_template_id || ""}">
-        ${isOperator() ? `<td class="nosel"><input type="checkbox" class="sel" value="${esc(r.ref)}" aria-label="${esc(r.ref)}"></td>` : ""}
-        <td><b>${esc(r.order_no)}</b></td><td>${esc(r.position)}</td><td>${esc(r.part_type)}</td>
-        ${cols.map((c) => `<td><span class="val">${esc(r.values[c] || "")}</span></td>`).join("")}
-        <td>${chip(r.job_status)}</td></tr>`).join("")}</tbody></table>`;
-    res.querySelectorAll("tr.click").forEach((tr) => (tr.onclick = run(async (e) => {
-      if (e.target.closest(".nosel")) return;
-      await openRef(tr.dataset.ref, chosen() || tr.dataset.tpl);
+
+  // first / last: the item's run is the group's first / last (▲ / ▼ move it one run up / down).
+  const itemHtml = (g, gi, it, first, last) => `<div class="pitem" data-ref="${esc(it.ref)}" data-gi="${gi}">
+      ${canPlan ? `<span class="grip" title="${esc(t("dragHint"))}" aria-hidden="true">⠿</span>` : ""}
+      <b class="ppos">${esc(it.position)}</b>
+      <span class="pvals">${planValsHtml(it)}${it.part_type ? `<span class="pv"><small>${t("part")}</small> ${esc(it.part_type)}</span>` : ""}</span>
+      ${it.once_template_name ? `<span class="badge once" title="${esc(t("template"))}: ${esc(it.order_template_name || "–")}">${t("onceBadge")}</span>`
+        : it.item_template_name && it.item_template_name !== it.order_template_name ? `<span class="badge">${t("ownTplBadge")}</span>` : ""}
+      ${it.job_status === "Failed" ? `<span class="badge b-Failed">${t("psFailed")}</span>`
+        : it.job_status === "Unknown" ? `<span class="badge b-Unknown">${t("psUnknown")}</span>` : ""}
+      ${canPlan ? `<span class="pact"><button class="small icon up" ${first ? "disabled" : ""} aria-label="${t("moveUp")}" title="${t("moveUp")}">▲</button><button class="small icon down" ${last ? "disabled" : ""} aria-label="${t("moveDown")}" title="${t("moveDown")}">▼</button><button class="small icon menu" aria-label="${t("more")}" title="${t("more")}">⋯</button></span>` : ""}
+    </div>`;
+
+  const blockHtml = (g, gi, b, perOrder, ri, nr) => {
+    const key = (g.template_name || "") + "|" + b.order_no;
+    const closed = collapsed.has(key);
+    const n = perOrder[b.order_no];
+    return `<div class="porder${closed ? " collapsed" : ""}" data-key="${esc(key)}" data-gi="${gi}">
+      <div class="ohead">
+        ${canPlan ? `<span class="grip" title="${esc(t("dragHint"))}" aria-hidden="true">⠿</span>` : ""}
+        <button class="small icon tog" aria-expanded="${!closed}" aria-label="${esc(b.order_no)}">${closed ? "▸" : "▾"}</button>
+        <b class="ono">${esc(b.order_no)}</b>${dueChip(b.items[0])}
+        ${b.items.length < n ? `<span class="badge split">${tf("splitOf", { k: b.items.length, n })}</span>` : `<span class="muted small-text">${tf("planPos", { n })}</span>`}
+      </div>
+      ${b.items.map((it) => itemHtml(g, gi, it, ri <= 0, ri >= nr - 1)).join("")}
+    </div>`;
+  };
+
+  const posCmp = (a, b) => String(a.position).localeCompare(String(b.position), undefined, { numeric: true });
+  // One run of the queue (fi = its place in plan.runs, the wanted order across all templates).
+  const runHtml = (r, fi, nruns) => {
+    const gi = plan.groups.findIndex((x) => x.template_name === r.template_name), g = plan.groups[gi];
+    const perOrder = {};
+    groupItems(g).forEach((it) => (perOrder[it.order_no] = (perOrder[it.order_no] || 0) + 1));
+    const ri = r.index, nr = g.runs.length;
+    // A run is lasered at once: each order once, its positions sorted; orders in the order they first come.
+    const blocks = [], byNo = {};
+    r.items.forEach((it) => {
+      if (!byNo[it.order_no]) blocks.push((byNo[it.order_no] = { order_no: it.order_no, items: [] }));
+      byNo[it.order_no].items.push(it);
+    });
+    blocks.forEach((b) => b.items.sort(posCmp));
+    const notpl = r.template_name == null, searching = !!q();
+    const name = notpl ? esc(t("noTplGroup")) : `${esc(r.template_name)}${r.version ? " v" + esc(r.version) : ""}`;
+    const head = `<div class="prun-head">
+        ${canPlan && !notpl ? `<span class="grip rungrip" title="${esc(t("dragRunHint"))}" aria-hidden="true">⠿</span>` : ""}
+        <b>${tf("planRun", { n: fi + 1 })}</b><span class="badge tplname">${name}</span>
+        ${notpl ? "" : `<span class="fill${r.items.length >= r.capacity ? " full" : ""}">${tf("planFill", { k: r.items.length, c: r.capacity })}</span>`}
+        ${(() => { const n = r.items.filter((i) => i.missing && i.missing.length).length; return n ? `<span class="badge b-Failed">${tf("runMissing", { n })}</span>` : ""; })()}
+        <span class="spacer"></span>
+        ${canPlan && !notpl && !searching ? `<button class="small icon rup" ${fi <= 0 ? "disabled" : ""} title="${t("runUp")}" aria-label="${t("runUp")}">▲</button><button class="small icon rdown" ${fi >= nruns - 1 || (plan.runs[fi + 1] && plan.runs[fi + 1].template_name == null) ? "disabled" : ""} title="${t("runDown")}" aria-label="${t("runDown")}">▼</button>` : ""}
+        ${stationOp() && r.template_id ? `<button class="small primary runload">${t("load")}</button>` : ""}</div>`;
+    const warn = notpl ? `<div class="warn">${esc(t("noTplGroupHint"))}</div>`
+      : r.layout_error ? `<div class="warn" title="${esc(r.layout_error)}">${esc(t("noPlateRun"))}</div>` : "";
+    return `<section class="card prun${notpl ? " notpl" : ""}" data-gi="${gi}" data-run="${ri}" data-fi="${fi}"
+        data-first="${esc(r.items[0].ref)}" data-last="${esc(r.items[r.items.length - 1].ref)}">${head}${warn}
+      ${blocks.map((b) => blockHtml(g, gi, b, perOrder, ri, nr)).join("")}</section>`;
+  };
+
+  const render = () => {
+    if (!$("#qres") || !plan) return;
+    refGroup = new Map(allItems().map((x) => [x.it.ref, x.gi]));
+    [...ticked].forEach((r) => { if (!refGroup.has(r)) ticked.delete(r); });
+    const head = plan.source_ok === false ? `<div class="warn">${t("sourceDown")}</div><p class="err">${esc(plan.error || "")}</p>` : "";
+    const runs = plan.runs || [];
+    res.innerHTML = head + (runs.length ? runs.map((r, fi) => runHtml(r, fi, runs.length)).join("")
+      : `<div class="card"><p class="muted">${t("noRecords")}</p></div>`);
+    updateSel();
+  };
+
+  // Hits of the search that are not in the queue (e.g. company-database items): offer "In Warteschlange".
+  const loadExtra = async (qs) => {
+    const box = $("#qadd");
+    if (!box) return;
+    if (!qs || !canPlan) { box.innerHTML = ""; return; }
+    let recs = [];
+    try { recs = (await api("GET", "/api/queue?q=" + encodeURIComponent(qs))).records || []; } catch (e) { recs = []; }
+    if (q() !== qs || !$("#qadd")) return;  // typed on, or another page opened meanwhile
+    const out = recs.filter((r) => r.job_status !== "Marked" && !refGroup.has(r.ref));
+    box.innerHTML = out.length ? `<div class="card"><h2>${t("notInQueue")}</h2><table><tbody>
+      ${out.map((r) => `<tr><td><b>${esc(r.order_no)}</b></td><td>${esc(r.position)}</td><td>${esc(r.part_type)}</td>
+        <td><span class="pvals">${valsHtml(r)}</span></td><td>${chip(r.job_status)}</td>
+        <td style="text-align:right"><button class="small addq" data-ref="${esc(r.ref)}">${t("addToQueue")}</button></td></tr>`).join("")}
+      </tbody></table></div>` : "";
+    box.querySelectorAll(".addq").forEach((b) => (b.onclick = run(async () => {
+      await api("POST", "/api/plan/add", { refs: [b.dataset.ref] });
+      await load();
     })));
-    res.querySelectorAll(".sel").forEach((c) => (c.onchange = updateMulti));
-    if ($("#selAll")) $("#selAll").onchange = (e) => { res.querySelectorAll(".sel").forEach((c) => (c.checked = e.target.checked)); updateMulti(); };
-    updateMulti();
-    return data;
+  };
+
+  const load = run(async () => {
+    const qs = q();
+    const data = await api("GET", "/api/plan?q=" + encodeURIComponent(qs));
+    if (!$("#qres") || q() !== qs) return;  // another page opened, or the search changed meanwhile
+    plan = data;
+    render();
+    await loadExtra(qs);
+  });
+  // Write calls answer with the whole (unfiltered) plan: show it, or reload when a search is active.
+  const setPlan = async (data) => {
+    if (q()) await load();
+    else if (data && data.groups) { plan = data; render(); }
+    else await load();
+  };
+
+  // POST /api/plan/move, with the template dialog on 409 and a reload when the queue changed meanwhile.
+  // Into a full run: its last position moves on to the next run. Say which, or it looks like nothing happened.
+  const runRefs = (p, name, idx) => {
+    const g = p && p.groups.find((x) => x.template_name === name), r = g && g.runs.find((x) => x.index === idx);
+    return r ? r.items.map((i) => i.ref) : [];
+  };
+  const noteBumped = (before, full) => {
+    if (full.run_index == null || q()) return;
+    const now = runRefs(plan, full.template_name, full.run_index);
+    const out = before.filter((r) => !now.includes(r) && !full.refs.includes(r));
+    if (!out.length) return;
+    const where = (ref) => plan.runs.findIndex((r) => r.items.some((i) => i.ref === ref)) + 1;
+    toast(out.map((r) => tf("bumped", { ref: r, n: where(r) })).join(" · "), 7000);
+  };
+  const move = async (body) => {
+    const full = Object.assign({ refs: [], template_name: null, before_ref: null, after_ref: null, run_index: null, scope: null, values: {} }, body);
+    const before = full.run_index != null ? runRefs(plan, full.template_name, full.run_index) : [];
+    try {
+      await setPlan(await api("POST", "/api/plan/move", full));
+      noteBumped(before, full);
+      return true;
+    } catch (e) {
+      const b = errBody(e);
+      if (b.error === "scope_required" || b.error === "values_required") {
+        const ans = await askScope(full.template_name, b.missing);
+        if (!ans) return false;
+        Object.entries(ans.values).forEach(([ref, vals]) => (full.values[ref] = Object.assign({}, full.values[ref] || {}, vals)));
+        full.scope = ans.scope;
+        return move(full);
+      }
+      if (b.error === "values_not_editable") { toast(tf("notEditable", { refs: b.refs.join(", ") }), 9000, true); return false; }
+      if (b.error === "stale") { toast(t("stale"), 6000, true); await load(); return false; }
+      throw e;
+    }
+  };
+  // End of a group, counted in the unfiltered plan (a search shows fewer runs).
+  const groupEnd = async (name) => {
+    const full = q() ? await api("GET", "/api/plan") : plan;
+    const g = full.groups.find((x) => x.template_name === name);
+    return g ? g.runs.length : 0;
+  };
+
+  // ▲ / ▼: one run up / down (inside a run the sequence does not matter).
+  const step = (ref, g, dir) => {
+    const ri = g.runs.findIndex((r) => r.items.some((x) => x.ref === ref)), to = g.runs[ri + dir];
+    if (ri < 0 || !to) return;
+    return move({ refs: [ref], template_name: g.template_name, run_index: to.index != null ? to.index : ri + dir });
+  };
+
+  const itemMenu = async (ref, g) => {
+    const refs = ticked.has(ref) ? selectedRefs() : [ref];
+    const what = refs.length > 1 ? tf("planPos", { n: refs.length }) : ref;
+    const it = groupItems(g).find((x) => x.ref === ref);
+    const v = await ask({ title: tf("itemMenu", { ref: what }), choices: [
+      { value: "edit", label: t("editVals"), cls: it && it.missing && it.missing.length ? "primary" : "" },
+      { value: "tpl", label: t("otherTpl") }, { value: "reset", label: t("resetOrder") },
+      { value: "remove", label: t("removeFromQueue"), cls: "danger" }] });
+    if (v === "edit") {
+      if (!it) return;
+      if (it.source !== "local") return toast(tf("notEditable", { refs: ref }), 7000, true);
+      const values = await askValues(it);
+      if (!values) return;
+      await api("PUT", "/api/source/items", { order_no: it.order_no, position: it.position, part_type: it.part_type, values, open: true });
+      toast(t("saved"));
+      await load();
+    } else if (v === "reset") await setPlan(await api("POST", "/api/plan/reset", { refs }));
+    else if (v === "remove") {
+      const ok = await ask({ title: t("removeFromQueue"), body: tf("removeConfirm", { n: refs.length }), okLabel: t("removeFromQueue"), danger: true });
+      if (!ok) return;
+      await setPlan(await api("POST", "/api/plan/remove", { refs }));
+      refs.forEach((r) => ticked.delete(r));
+      updateSel();
+    } else if (v === "tpl") {
+      const names = [...new Set((await activeTemplates()).map((x) => x.name))].sort((a, b) => a.localeCompare(b)).filter((n) => n !== g.template_name);
+      if (!names.length) return toast(t("chooseTpl"));
+      const name = await askSelect({ title: t("changeTplTitle"), body: what, options: names.map((n) => ({ value: n, label: n })), okLabel: t("ok") });
+      if (!name) return;
+      if (await move({ refs, template_name: name, run_index: await groupEnd(name) }) && refs.length > 1) { ticked.clear(); render(); }
+    }
+  };
+
+  // A whole run up / down in the queue, past the neighbouring run (whatever its template).
+  const stepRun = (fi, dir) => {
+    const r = plan.runs[fi], other = plan.runs[fi + dir];
+    if (!r || !other || other.template_name == null) return;
+    const refs = r.items.map((i) => i.ref);
+    return move(dir < 0 ? { refs, template_name: r.template_name, before_ref: other.items[0].ref }
+      : { refs, template_name: r.template_name, after_ref: other.items[other.items.length - 1].ref });
+  };
+
+  const loadRun = async (r) => {
+    const refs = r.items.map((i) => i.ref);
+    if (r.layout_error && refs.length === 1) return openRef(refs[0], r.template_id);  // no plate size: a single job
+    const out = await api("POST", "/api/batches", { refs, template_id: r.template_id });
+    if (out.batches.length > 1) toast(`${out.plates} ${t("plates")}: ${out.batches.length} × ${t("runOf")} (${out.capacity})`, 6000);
+    location.hash = "#/batch/" + out.batches[0];
+  };
+
+  /* ---- drag and drop (pointer events: mouse, pen and touch) */
+  let drag = null, press = null, suppressClick = false;
+  const clearMarks = () => res.querySelectorAll(".drop-before, .drop-after, .drop-into").forEach((el) => el.classList.remove("drop-before", "drop-after", "drop-into"));
+  const blockRefs = (block) => [...block.querySelectorAll(".pitem")].map((n) => n.dataset.ref);
+  const dragRefs = (src) => {
+    if (src.classList.contains("pitem")) return ticked.has(src.dataset.ref) ? selectedRefs() : [src.dataset.ref];
+    if (src.classList.contains("prun-head")) return plan.runs[Number(src.closest(".prun").dataset.fi)].items.map((i) => i.ref);
+    const block = src.closest(".porder");
+    return block ? blockRefs(block) : [];
+  };
+  const dropTarget = (x, y) => {
+    const el = document.elementFromPoint(x, y);
+    if (!el || !res.contains(el) || !plan) return null;
+    const run = el.closest(".prun");
+    if (!run) return null;
+    let tg;
+    if (drag.kind === "run") {
+      // A whole run: above or below another run (its template stays).
+      const fi = Number(run.dataset.fi), b = run.getBoundingClientRect(), before = y < b.top + b.height / 2;
+      if (fi === drag.fi || run.classList.contains("notpl")) return null;
+      if ((before && fi === drag.fi + 1) || (!before && fi === drag.fi - 1)) return null;  // no change
+      tg = { el: run, cls: before ? "drop-before" : "drop-after", place: before ? { before_ref: run.dataset.first } : { after_ref: run.dataset.last } };
+      tg.g = plan.groups[drag.gi];
+      return tg;
+    }
+    // Positions or orders: anywhere on a run = into that run (another template = template change).
+    const inRun = new Set([...run.querySelectorAll(".pitem")].map((n) => n.dataset.ref));
+    if (drag.refs.every((r) => inRun.has(r))) return null;  // already there
+    tg = { el: run, cls: "drop-into", place: { run_index: Number(run.dataset.run) } };
+    tg.g = plan.groups[Number(run.dataset.gi)];
+    // "Ohne Vorlage" only takes reordering of its own positions.
+    if (tg.g.template_name == null && drag.refs.some((r) => plan.groups[refGroup.get(r)] && plan.groups[refGroup.get(r)].template_name != null)) return null;
+    return tg;
+  };
+  const dragMove = (x, y) => {
+    drag.x = x; drag.y = y;
+    drag.ghost.style.transform = `translate(${x + 16}px, ${y + 12}px)`;
+    const tg = dropTarget(x, y);
+    clearMarks();
+    if (tg) tg.el.classList.add(tg.cls);
+    drag.target = tg;
+  };
+  const beginDrag = (e, src) => {
+    const refs = dragRefs(src);
+    if (!refs.length) return;
+    const ghost = document.createElement("div");
+    ghost.className = "dragghost";
+    ghost.textContent = refs.length === 1 ? refs[0] : tf("planPos", { n: refs.length });
+    document.body.appendChild(ghost);
+    document.body.classList.add("dnd");
+    if (window.getSelection) window.getSelection().removeAllRanges();
+    const set = new Set(refs);
+    res.querySelectorAll(".pitem").forEach((n) => { if (set.has(n.dataset.ref)) n.classList.add("dragging"); });
+    drag = { refs, ghost, x: e.clientX, y: e.clientY, target: null, raf: 0 };
+    if (src.classList.contains("prun-head")) {
+      const runEl = src.closest(".prun");
+      Object.assign(drag, { kind: "run", fi: Number(runEl.dataset.fi), gi: Number(runEl.dataset.gi) });
+      ghost.textContent = tf("planRun", { n: drag.fi + 1 });
+    }
+    dragMove(e.clientX, e.clientY);
+    // Scroll while held near the top or bottom edge, so long queues work on the touch screen.
+    const tick = () => {
+      if (!drag) return;
+      const top = ($("header") ? $("header").getBoundingClientRect().bottom : 0) + 60, bottom = window.innerHeight - 70;
+      const dy = drag.y < top ? -Math.ceil((top - drag.y) / 3) : drag.y > bottom ? Math.ceil((drag.y - bottom) / 3) : 0;
+      if (dy) { window.scrollBy(0, Math.max(-30, Math.min(30, dy))); dragMove(drag.x, drag.y); }
+      drag.raf = requestAnimationFrame(tick);
+    };
+    drag.raf = requestAnimationFrame(tick);
+  };
+  const endDrag = run(async (commit) => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    cancelAnimationFrame(d.raf);
+    d.ghost.remove();
+    document.body.classList.remove("dnd");
+    clearMarks();
+    res.querySelectorAll(".pitem.dragging").forEach((n) => n.classList.remove("dragging"));
+    if (!commit || !d.target) return;
+    const tg = d.target, body = Object.assign({ refs: d.refs, template_name: tg.g.template_name }, tg.place);
+    const usedSel = d.refs.length > 1 && d.refs.every((r) => ticked.has(r));
+    if (await move(body) && usedSel) { ticked.clear(); render(); }
+  });
+  const onMove = (e) => {
+    if (!press || e.pointerId !== press.id) return;
+    if (!drag) {
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 8) return;
+      beginDrag(e, press.src);
+      if (!drag) return;
+    }
+    e.preventDefault();
+    dragMove(e.clientX, e.clientY);
+  };
+  const stopListen = () => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onCancel);
+    window.removeEventListener("keydown", onKey);
+    press = null;
+  };
+  const onUp = (e) => {
+    if (!press || e.pointerId !== press.id) return;
+    const was = !!drag;
+    stopListen();
+    if (was) { suppressClick = true; setTimeout(() => (suppressClick = false), 0); endDrag(true); }
+  };
+  const onCancel = () => { stopListen(); endDrag(false); };
+  const onKey = (e) => { if (e.key === "Escape") onCancel(); };
+  res.onpointerdown = (e) => {
+    if (!canPlan || drag || press || e.button > 0) return;
+    const grip = e.target.closest(".grip");
+    const row = grip ? grip.closest(".pitem, .ohead, .prun-head") : e.target.closest(".pitem, .ohead");
+    if (!row) return;
+    if (row.classList.contains("prun-head") && q()) { toast(t("runMoveSearch"), 5000); return; }  // a search shows parts of runs
+    // Touch and pen drag only on the handle (elsewhere they scroll); the mouse may drag the whole row.
+    if (!grip && (e.pointerType !== "mouse" || e.target.closest("button, input, a, select"))) return;
+    press = { x: e.clientX, y: e.clientY, src: row, id: e.pointerId };
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKey);
+    if (grip) {
+      e.preventDefault();
+      try { grip.releasePointerCapture(e.pointerId); } catch (err) { /* not captured */ }
+      beginDrag(e, row);
+    }
+  };
+
+  /* ---- clicks: collapse, ▲▼, menu, Laden, open a position */
+  res.onclick = run(async (e) => {
+    if (suppressClick) { suppressClick = false; return; }
+    const tg = e.target;
+    const runEl = tg.closest(".prun"), fi = runEl ? Number(runEl.dataset.fi) : -1;
+    if (tg.closest(".runload")) return loadRun(plan.runs[fi]);
+    if (tg.closest(".rup")) return stepRun(fi, -1);
+    if (tg.closest(".rdown")) return stepRun(fi, 1);
+    const tog = tg.closest(".tog");
+    if (tog) {
+      const block = tog.closest(".porder"), key = block.dataset.key;
+      const closed = !block.classList.contains("collapsed");
+      block.classList.toggle("collapsed", closed);
+      if (closed) collapsed.add(key); else collapsed.delete(key);
+      saveCollapsed();
+      tog.textContent = closed ? "▸" : "▾";
+      tog.setAttribute("aria-expanded", String(!closed));
+      return;
+    }
+    if (tg.closest(".grip, input")) return;
+    const item = tg.closest(".pitem");
+    if (!item) return;
+    const ref = item.dataset.ref, g = plan.groups[Number(item.dataset.gi)];
+    if (tg.closest(".up")) return step(ref, g, -1);
+    if (tg.closest(".down")) return step(ref, g, 1);
+    if (tg.closest(".menu")) return itemMenu(ref, g);
+    if (tg.closest("button")) return;
+    if (!g.template_id) return toast(t("noTplItem"), 6000);
+    await openRef(ref, g.template_id);
   });
   let timer;
   $("#q").oninput = () => { clearTimeout(timer); timer = setTimeout(load, 300); };
-  // A barcode scanner types the order or reference and sends Enter.
+  // A barcode scanner types the order or reference and sends Enter: open its first position.
   $("#q").onkeydown = run(async (e) => {
     if (e.key !== "Enter") return;
-    const data = await api("GET", "/api/queue?q=" + encodeURIComponent($("#q").value.trim()));
-    const hits = (data.records || []).filter((r) => r.job_status !== "Marked");
-    if (hits.length) await openRef(hits[0].ref, chosen() || hits[0].default_template_id);
+    clearTimeout(timer);
+    const data = await api("GET", "/api/plan?q=" + encodeURIComponent(q()));
+    const g = data.groups.find((x) => x.template_id && groupItems(x).length);
+    if (g) await openRef(groupItems(g)[0].ref, g.template_id);
+    else await load();
   });
   if ($("#manualBtn")) $("#manualBtn").onclick = run(viewManual);
-  if ($("#selClear")) $("#selClear").onclick = () => { document.querySelectorAll(".sel, #selAll").forEach((c) => (c.checked = false)); updateMulti(); };
-  if ($("#multiBtn")) $("#multiBtn").onclick = run(async () => {
-    if (!chosen()) { $("#tpl").focus(); return toast(t("chooseTpl")); }
-    const out = await api("POST", "/api/batches", { refs: selected(), template_id: Number(chosen()) });
-    if (out.batches.length > 1) toast(`${out.plates} ${t("plates")}: ${out.batches.length} × ${t("runOf")} (${out.capacity})`, 6000);
-    location.hash = "#/batch/" + out.batches[0];
-  });
   await load();
 }
 
+// Open a single job for a queue position; without a template id, the position's group in the plan decides.
 async function openRef(ref, templateId) {
-  if (!templateId) return toast(t("chooseTpl"));
+  if (!templateId) {
+    try {
+      const p = await api("GET", "/api/plan?q=" + encodeURIComponent(ref));
+      const g = p.groups.find((x) => x.runs.some((r) => r.items.some((i) => i.ref === ref)));
+      templateId = g && g.template_id;
+    } catch (e) { /* fall through */ }
+  }
+  if (!templateId) return toast(t("noTplItem"), 6000);
   const job = await api("POST", "/api/jobs/from-source", { ref, template_id: Number(templateId) });
   location.hash = "#/job/" + job.id;
 }
@@ -523,18 +1078,52 @@ const fmtSigned = (v, d) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(d);
 function alignHtml() {
   const a = (agent && agent.job && agent.job.align) || { dx: 0, dy: 0, angle: 0 };
   const opt = (vals, cur) => vals.map((v) => `<option ${v === cur ? "selected" : ""}>${v}</option>`).join("");
-  return `<div class="card" id="alignCard"><h2>${t("align")}</h2><p class="muted">${t("alignHint")}</p>
+  // type="button": these sit in the dialog's form and must not close it.
+  return `<div id="alignCard">
     <div class="row" style="align-items:flex-start;gap:20px">
       <div class="pad">
-        <button class="nud" data-r="-1" aria-label="⟲">⟲</button><button class="nud" data-y="1" aria-label="↑">↑</button><button class="nud" data-r="1" aria-label="⟳">⟳</button>
-        <button class="nud" data-x="-1" aria-label="←">←</button><button id="alZero" aria-label="0">0</button><button class="nud" data-x="1" aria-label="→">→</button>
-        <span></span><button class="nud" data-y="-1" aria-label="↓">↓</button><span></span></div>
+        <button type="button" class="nud" data-r="-1" aria-label="⟲">⟲</button><button type="button" class="nud" data-y="1" aria-label="↑">↑</button><button type="button" class="nud" data-r="1" aria-label="⟳">⟳</button>
+        <button type="button" class="nud" data-x="-1" aria-label="←">←</button><button type="button" id="alZero" aria-label="0">0</button><button type="button" class="nud" data-x="1" aria-label="→">→</button>
+        <span></span><button type="button" class="nud" data-y="-1" aria-label="↓">↓</button><span></span></div>
       <div style="display:flex;flex-direction:column;gap:12px">
-        <div class="readout">X ${fmtSigned(a.dx, 2)} mm, Y ${fmtSigned(a.dy, 2)} mm, ∠ ${fmtSigned(a.angle, 2)}°</div>
+        <div class="readout">${alignText(a)}</div>
         <div class="row"><label>${t("stepMm")} <select id="alStep">${opt([0.1, 0.5, 1, 5], alignStep)}</select></label>
           <label>${t("stepDeg")} <select id="alAng">${opt([0.1, 0.5, 1, 5], angleStep)}</select></label></div>
-        <div class="row"><button id="alSave" class="small">${t("alignSave")}</button></div>
+        <div class="row"><button type="button" id="alSave" class="small">${t("alignSave")}</button></div>
       </div></div></div>`;
+}
+const alignText = (a) => `X ${fmtSigned(a.dx, 2)} mm, Y ${fmtSigned(a.dy, 2)} mm, ∠ ${fmtSigned(a.angle, 2)}°`;
+
+// "Ausrichten" next to the red light: a window with the pad. Opening it switches the red light on;
+// the readout follows every nudge (refreshAlign from the page's draw); it closes when the job is unloaded.
+function openAlign(templateId) {
+  let d = $("#alDlg");
+  if (!d) { d = document.createElement("dialog"); d.id = "alDlg"; d.className = "aldlg"; document.body.appendChild(d); }
+  d.innerHTML = `<form method="dialog"><h2>${t("align")}</h2><p class="muted">${t("alignHint")}</p>${alignHtml()}
+    <div class="row" style="margin-top:16px"><button type="button" id="alRed"></button><span class="spacer"></span>
+      <button value="done" class="primary">${t("alignDone")}</button></div></form>`;
+  d.onclose = () => { d.innerHTML = ""; current.align = null; };
+  d.showModal();
+  bindAlign(templateId);
+  $("#alRed").onclick = run(() => api("POST", agent && agent.state === "Preview" ? "/api/preview/stop" : "/api/preview/start"));
+  if (agent && agent.state === "Loaded") run(() => api("POST", "/api/preview/start"))();
+  refreshAlign();
+}
+
+function refreshAlign() {
+  const d = $("#alDlg");
+  if (!d || !d.open) return;
+  if (!agent || !["Loaded", "Preview"].includes(agent.state)) { d.close(); return; }
+  const a = (agent.job && agent.job.align) || { dx: 0, dy: 0, angle: 0 };
+  const ro = d.querySelector(".readout");
+  if (ro) ro.textContent = alignText(a);
+  const red = $("#alRed"), on = agent.state === "Preview";
+  if (red) {
+    red.innerHTML = redBtnInner(on);
+    red.className = "redbtn" + (on ? " on" : "");
+    red.setAttribute("aria-pressed", String(on));
+    red.title = on ? t("redStop") : t("redStart");
+  }
 }
 
 function bindAlign(templateId) {
@@ -559,6 +1148,9 @@ function bindAlign(templateId) {
   });
 }
 
+// Another page: the alignment window belongs to the job or run that opened it.
+window.addEventListener("hashchange", () => { const d = $("#alDlg"); if (d && d.open) d.close(); });
+
 // Arrow keys nudge, [ and ] rotate, while an alignment panel is on screen.
 document.addEventListener("keydown", (e) => {
   if (!current.align || !$("#alignCard") || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
@@ -570,8 +1162,16 @@ document.addEventListener("keydown", (e) => {
 
 /* ------------------------------------------------------------ the marking steps (job and run) */
 
+// The red light as a switch: a bulb that is lit while it is on (the click switches it).
+const BULB = (on) => `<svg class="bulb${on ? " on" : ""}" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+  ${on ? `<g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1v2M3.5 4.5l1.4 1.4M20.5 4.5l-1.4 1.4M1 12h2M21 12h2"/></g>` : ""}
+  <path d="M12 5a6 6 0 0 0-3.5 10.9V18h7v-2.1A6 6 0 0 0 12 5z" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8"/>
+  <path d="M9.5 20h5M10.5 22.5h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+const redBtnInner = (on) => `${BULB(on)}<span>${t("redLight")}</span>`;  // the bulb shows on/off
+const redBtnAttrs = (on) => `class="redbtn${on ? " on" : ""}" aria-pressed="${on}" title="${on ? t("redStop") : t("redStart")}"`;
+
 // Load, close the door, check with the red light, then mark. Shared by one job and a run of plates.
-function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, extraLoad = "", after = "" }) {
+function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, extraLoad = "", after = "", alignOk = false }) {
   const door = agent ? agent.door_open : null;
   const canClose = agent && agent.door_close_supported;
   const ready = loadedHere && ["Loaded", "Preview"].includes(st);
@@ -581,13 +1181,16 @@ function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, ex
       <li class="${door === false ? "done" : loadedHere ? "now" : ""}">
         ${canClose ? `<button id="bDoor" ${!agent || st === "Marking" ? "disabled" : ""}>${t("closeDoor")}</button>` : `<span>${t("stepDoorHand")}</span>`}
         <span class="hint doorline"><i class="dot ${door === false ? "go" : door ? "stop" : ""}"></i>${doorText}</span></li>
-      <li class="${redSeen ? "done" : ready ? "now" : ""}"><button id="bRed" ${!ready ? "disabled" : ""}>${st === "Preview" ? t("redStop") : t("redStart")}</button></li>
+      <li class="${ready ? "now" : ""}"><div class="redrow"><button id="bRed" ${!ready ? "disabled" : ""} ${redBtnAttrs(st === "Preview")}>${redBtnInner(st === "Preview")}</button>
+        ${alignOk ? `<button id="bAlign" ${!ready ? "disabled" : ""}>${t("alignBtn")}</button>` : ""}</div></li>
     </ol>
     <button id="bMark" class="mark" ${markOk ? "" : "disabled"}>${markLabel}</button>
     <button id="bStop" class="stop">${t("stop")}</button>${after}</div>`;
 }
 
-function bindFlow({ load, markUrl, needsReason, st }) {
+function bindFlow({ load, markUrl, needsReason, st, templateId }) {
+  if ($("#bAlign")) $("#bAlign").onclick = () => openAlign(templateId);
+  refreshAlign();  // the page was drawn again after an agent change: follow it in the open window
   $("#bStop").onclick = run(() => api("POST", "/api/stop"));
   $("#bLoad").onclick = run(load);
   if ($("#bDoor")) $("#bDoor").onclick = run(() => api("POST", "/api/door/close"));
@@ -628,6 +1231,7 @@ async function viewBatch(id) {
       loadDisabled: busy || invalid || (allDone && !incl),
       extraLoad: `<label class="hint row" style="gap:8px"><input type="checkbox" id="inclM" ${incl ? "checked" : ""}>${t("includeMarked")}</label>`,
       after: b.next_batch_id ? `<a class="btn" href="#/batch/${b.next_batch_id}">${t("nextRun")}</a>` : "",
+      alignOk: !!(agent && agent.layout_supported),
     }) : `<div class="card"><p>${t("notStation")}</p></div>`;
     main.innerHTML = `${laserBanner()}
       ${allDone ? `<div class="warn">${t("runDone")} ${b.next_batch_id ? `<a href="#/batch/${b.next_batch_id}">${t("nextRun")}</a>` : ""}</div>` : ""}
@@ -643,13 +1247,11 @@ async function viewBatch(id) {
             <td><span class="val">${esc(Object.values(j.values).join(" | "))}</span>${Object.entries(j.validation).map(([k, v]) => `<div class="err">${esc(k)}: ${esc(v.join(", "))}</div>`).join("")}</td>
             <td>${chip(j.status)}</td></tr>`).join("")}</tbody></table>
         </div>
-        ${station && loadedHere && ["Loaded", "Preview"].includes(st) && agent.layout_supported ? alignHtml() : ""}
       </div>${flow}</div>`;
     if (!station) return;
     $("#inclM").onchange = () => draw();
     bindFlow({ load: () => api("POST", `/api/batches/${b.id}/load`, { include_marked: $("#inclM").checked }),
-      markUrl: `/api/batches/${b.id}/mark`, needsReason: anyMarked, st });
-    bindAlign(b.template.id);
+      markUrl: `/api/batches/${b.id}/mark`, needsReason: anyMarked, st, templateId: b.template.id });
   };
 
   current.onAgent = draw;
@@ -674,53 +1276,120 @@ async function viewBatch(id) {
 
 /* ------------------------------------------------------------ orders (local database) */
 
+const ORDER_ST = ["review", "hold", "ready", "progress", "done"];
+
 async function viewOrders() {
   const info = await api("GET", "/api/source");
   const main = $("#main");
   if (!info.writable) { main.innerHTML = `<div class="card"><p>${t("readOnlySource")}</p></div>`; return; }
-  const parts = (await api("GET", "/api/templates")).part_types.map((p) => p.part_type);
+  const [parts, tpls] = await Promise.all([api("GET", "/api/parts"), activeTemplates()]);
+  const tplNames = [...new Set(tpls.map((x) => x.name))].sort((a, b) => a.localeCompare(b));
   main.innerHTML = `<div class="card"><h2>${t("newOrder")}</h2>
-      <div class="row"><input id="oNo" placeholder="${t("order")}"><input id="oPart" list="partList" placeholder="${t("part")}">
-        <datalist id="partList">${parts.map((p) => `<option>${esc(p)}</option>`).join("")}</datalist>
+      <div class="row oform">
+        <label>${t("orderNo")} *<input id="oNo" required autocomplete="off"></label>
+        <label>${t("partOpt")}<input id="oPart" list="partList" autocomplete="off"></label>
+        <datalist id="partList">${parts.map((p) => `<option value="${esc(p.part_type)}">`).join("")}</datalist>
+        <label>${t("template")} *<select id="oTpl" required></select></label>
+        <label>${t("laserDate")}<input id="oDate" type="date"></label>
+        <label>${t("orderStatus")}<select id="oStatus">${ORDER_ST.map((s) => `<option value="${s}" ${s === "review" ? "selected" : ""}>${t("os." + s)}</option>`).join("")}</select></label></div>
+      <p id="oHint" class="muted small-text" style="margin:8px 0 0"></p>
+      <div class="row" style="margin-top:12px">
         <label>${t("positions")} <input id="oN" type="number" min="1" value="1" style="width:80px"></label>
-        <label>${t("firstPos")} <input id="oFirst" type="number" value="10" style="width:80px"></label>
+        <label>${t("firstPos")} <input id="oFirst" inputmode="numeric" value="10" style="width:80px"></label>
         <label>${t("step")} <input id="oStep" type="number" value="10" style="width:80px"></label>
         <button id="oCol" class="small">${t("addColumn")}</button></div>
       <div id="oGrid" style="margin-top:12px;overflow-x:auto"></div>
       <button id="oSave" class="primary" style="margin-top:12px">${t("save")}</button></div>
     <div class="card"><div class="row"><input id="fq" style="flex:1" placeholder="${t("search")}">
+      <select id="fStatus" aria-label="${t("orderStatus")}"><option value="">${t("allStatus")}</option>${ORDER_ST.map((s) => `<option value="${s}">${t("os." + s)}</option>`).join("")}</select>
       <label class="row" style="gap:6px"><input type="checkbox" id="fClosed">${t("showClosed")}</label>
       <label class="btn" style="display:inline-flex;align-items:center">${t("importCsv")}<input type="file" id="csvIn" accept=".csv,text/csv" hidden></label>
       <a class="btn" style="display:inline-flex;align-items:center" href="/api/source/export">${t("exportCsv")}</a></div>
       <div id="olist" style="margin-top:12px"></div></div>`;
 
+  // Grid columns: what the order's template and the positions' own templates read, plus columns
+  // added by hand ("Spalte hinzufügen").
+  let tplCols = [];
+  const extraCols = [];
+  const colCache = {};
+  const colsOf = async (name) => {
+    if (!colCache[name]) colCache[name] = (await api("GET", "/api/template-columns?name=" + encodeURIComponent(name))).columns || [];
+    return colCache[name];
+  };
   let cols = [];
+  const tplOptsRow = (cur) => `<option value="">${t("tplOfOrder")}</option>`
+    + tplNames.map((n) => `<option value="${esc(n)}" ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("");
   const grid = () => {
+    const rowTpls = [...document.querySelectorAll("#oGrid select[data-c='__tpl']")].map((s) => s.value).filter(Boolean);
+    cols = [...tplCols];
+    [...rowTpls.flatMap((n) => colCache[n] || []), ...extraCols].forEach((c) => { if (!cols.includes(c)) cols.push(c); });
     const n = Math.max(1, Math.min(200, Number($("#oN").value) || 1));
-    const first = Number($("#oFirst").value) || 10, step = Number($("#oStep").value) || 10;
+    // "001" numbers 001, 002, …: the first position's leading zeros set the width.
+    const raw = $("#oFirst").value.trim(), digits = /^\d+$/.test(raw);
+    const first = digits ? Number(raw) : 10, step = Number($("#oStep").value) || 10;
+    const pos = (r) => String(first + r * step).padStart(digits ? raw.length : 0, "0");
+    // Keep what was typed; positions the grid numbered itself follow first pos. and step.
     const keep = {};
-    document.querySelectorAll("#oGrid input[data-c]").forEach((i) => (keep[i.dataset.r + "|" + i.dataset.c] = i.value));
-    $("#oGrid").innerHTML = `<table><tr><th>${t("pos")}</th>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>
-      ${Array.from({ length: n }, (_, r) => `<tr><td><input data-r="${r}" data-c="__pos" value="${keep[r + "|__pos"] || first + r * step}" style="width:80px"></td>
+    document.querySelectorAll("#oGrid [data-c]").forEach((i) => {
+      if (i.dataset.c !== "__pos" || i.dataset.edited) keep[i.dataset.r + "|" + i.dataset.c] = i.value;
+    });
+    const kept = (r) => keep[r + "|__pos"];
+    $("#oGrid").innerHTML = `<table><tr><th>${t("pos")}</th><th>${t("template")}</th>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>
+      ${Array.from({ length: n }, (_, r) => `<tr><td><input data-r="${r}" data-c="__pos" ${kept(r) != null ? 'data-edited="1"' : ""} value="${esc(kept(r) != null ? kept(r) : pos(r))}" style="width:80px"></td>
+        <td><select data-r="${r}" data-c="__tpl" aria-label="${t("template")}">${tplOptsRow(keep[r + "|__tpl"] || "")}</select></td>
         ${cols.map((c) => `<td><input data-r="${r}" data-c="${esc(c)}" value="${esc(keep[r + "|" + c] || "")}"></td>`).join("")}</tr>`).join("")}</table>`;
   };
-  const loadCols = run(async () => {
-    const pt = $("#oPart").value.trim();
-    cols = pt ? (await api("GET", "/api/source/part-type-columns?part_type=" + encodeURIComponent(pt))).columns : [];
-    if (!cols.length) cols = info.columns.slice(0, 6);
+  // A position's own template: load the columns it reads, then draw the grid again.
+  $("#oGrid").onchange = run(async (e) => {
+    if (e.target.dataset.c !== "__tpl") return;
+    if (e.target.value) await colsOf(e.target.value);
     grid();
   });
-  $("#oPart").onchange = loadCols;
+  const loadCols = run(async () => {
+    const name = $("#oTpl").value;
+    tplCols = name ? await colsOf(name) : [];
+    if (name !== $("#oTpl").value) return;  // changed again meanwhile
+    showHint();
+    grid();
+  });
+  const showHint = () => {
+    const pt = $("#oPart").value.trim(), p = parts.find((x) => x.part_type === pt);
+    const hints = [];
+    if (pt && !(p && p.templates.some((n) => tplNames.includes(n)))) hints.push(t("partTplHint"));
+    if (!$("#oTpl").value) hints.push(t("colsAfterTpl"));
+    $("#oHint").textContent = hints.join(" ");
+  };
+  // Templates on offer: the part's (preselected when it has only one), or all active ones.
+  const fillTpl = () => {
+    const pt = $("#oPart").value.trim(), p = parts.find((x) => x.part_type === pt);
+    const own = p ? p.templates.filter((n) => tplNames.includes(n)) : [];
+    const names = own.length ? own : tplNames;
+    const was = $("#oTpl").value;
+    $("#oTpl").innerHTML = `<option value="">${t("tplPick")}</option>` + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+    $("#oTpl").value = names.length === 1 ? names[0] : names.includes(was) ? was : "";
+    if ($("#oTpl").value !== was) loadCols(); else showHint();
+  };
+  $("#oPart").onchange = fillTpl;
+  $("#oTpl").onchange = loadCols;
   ["#oN", "#oFirst", "#oStep"].forEach((s_) => ($(s_).oninput = grid));
-  $("#oCol").onclick = () => { const c = prompt(t("columnName")); if (c && !cols.includes(c.trim())) { cols.push(c.trim()); grid(); } };
+  $("#oGrid").oninput = (e) => { if (e.target.dataset.c === "__pos") e.target.dataset.edited = "1"; };
+  $("#oCol").onclick = run(async () => {
+    const c = await ask({ title: t("addColumn"), body: t("columnName"), input: true });
+    if (c && !cols.includes(c.trim())) { extraCols.push(c.trim()); grid(); }
+  });
   $("#oSave").onclick = run(async () => {
+    const order_no = $("#oNo").value.trim(), template_name = $("#oTpl").value;
+    if (!order_no) { $("#oNo").focus(); return toast(t("needOrderNo")); }
+    if (!template_name) { $("#oTpl").focus(); return toast(t("chooseTpl")); }
     const rows = {};
-    document.querySelectorAll("#oGrid input[data-c]").forEach((i) => {
+    document.querySelectorAll("#oGrid [data-c]").forEach((i) => {
       rows[i.dataset.r] = rows[i.dataset.r] || { values: {} };
       if (i.dataset.c === "__pos") rows[i.dataset.r].position = i.value.trim();
+      else if (i.dataset.c === "__tpl") { if (i.value) rows[i.dataset.r].template_name = i.value; }
       else rows[i.dataset.r].values[i.dataset.c] = i.value;
     });
-    await api("POST", "/api/source/orders", { order_no: $("#oNo").value.trim(), part_type: $("#oPart").value.trim(), positions: Object.values(rows) });
+    await api("POST", "/api/source/orders", { order_no, part_type: $("#oPart").value.trim(), template_name,
+      laser_date: $("#oDate").value || null, status: $("#oStatus").value, positions: Object.values(rows) });
     toast("OK");
     $("#oNo").value = "";
     grid();
@@ -736,15 +1405,130 @@ async function viewOrders() {
   });
 
   const list = run(async () => {
-    const items = await api("GET", `/api/source/items?q=${encodeURIComponent($("#fq").value.trim())}&closed=${$("#fClosed").checked}`);
+    const fs = $("#fStatus").value;  // "Erledigt" orders have no open positions: show closed ones for that filter
+    const items = (await api("GET", `/api/source/items?q=${encodeURIComponent($("#fq").value.trim())}&closed=${$("#fClosed").checked || fs === "done"}`))
+      .filter((x) => !fs || x.status === fs);
     if (!$("#olist")) return;
-    const vc = [...new Set(items.flatMap((x) => Object.keys(x.values)))].slice(0, 6);
-    $("#olist").innerHTML = items.length ? `<table><tr><th>${t("order")}</th><th>${t("pos")}</th><th>${t("part")}</th>${vc.map((c) => `<th>${esc(c)}</th>`).join("")}<th>${t("status")}</th><th></th></tr>
-      ${items.map((x) => `<tr><td>${esc(x.order_no)}</td><td>${esc(x.position)}</td><td>${esc(x.part_type)}</td>
-        ${vc.map((c) => `<td><code>${esc(x.values[c] || "")}</code></td>`).join("")}
-        <td>${x.open ? "" : `<span class="badge">${t("close")}</span> `}${x.job_status ? `<a href="#/job/${x.job_id}" class="badge b-${esc(x.job_status)}">${esc(x.job_status)}</a>` : ""}</td>
-        <td class="row" style="gap:6px"><button class="small tog" data-ref="${esc(x.ref)}" data-open="${x.open ? 0 : 1}">${x.open ? t("close") : t("reopen")}</button>
-        ${isAdmin() && x.job_status !== "Marked" ? `<button class="small delb" data-ref="${esc(x.ref)}">${t("del")}</button>` : ""}</td></tr>`).join("")}</table>` : `<p class="muted">${t("noRecords")}</p>`;
+    // One block per order: head (template, laser date), then its positions with the order's own
+    // columns: first what its templates read, then other values it has (greyed).
+    const orders = [], byNo = {};
+    items.forEach((x) => {
+      if (!byNo[x.order_no]) orders.push((byNo[x.order_no] = { no: x.order_no, items: [] }));
+      byNo[x.order_no].items.push(x);
+    });
+    const tplOf = (x) => x.item_template_name || x.template_name || "";
+    await Promise.all([...new Set(items.map(tplOf).filter(Boolean))].map((n) => colsOf(n).catch(() => [])));
+    if (!$("#olist")) return;
+    const needOf = (x) => new Set(colCache[tplOf(x)] || []);
+    const orderCols = (o) => {
+      const needed = [], extra = [];
+      o.items.forEach((x) => (colCache[tplOf(x)] || []).forEach((c) => { if (!needed.includes(c)) needed.push(c); }));
+      o.items.forEach((x) => Object.keys(x.values).forEach((c) => { if (!needed.includes(c) && !extra.includes(c)) extra.push(c); }));
+      return { needed, cols: [...needed, ...extra] };
+    };
+    const cellCls = (x, c) => (needOf(x).has(c) ? (String(x.values[c] || "").trim() ? "need" : "need miss") : "unused");
+    const tplOpts = (cur) => `<option value="">${t("noneOpt")}</option>` + [...new Set([...tplNames, ...(cur ? [cur] : [])])]
+      .map((n) => `<option value="${esc(n)}" ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("");
+    const byRef = new Map(items.map((x) => [x.ref, x]));
+    // Part: a dropdown of the known parts (new parts come from the Templates screen). cur null = mixed.
+    const partNames = [...new Set([...parts.map((p) => p.part_type), ...items.map((x) => x.part_type)].filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b));
+    const partOpts = (cur) => (cur == null ? `<option value="__mixed" selected disabled>${t("partMixed")}</option>` : "")
+      + `<option value="" ${cur === "" ? "selected" : ""}>${t("noPart")}</option>`
+      + partNames.map((n) => `<option value="${esc(n)}" ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("");
+    const pickPart = async (sel) => sel.value;
+    // One status per position, in words: what is the state of this plate?
+    const posStatus = (x) => {
+      const link = (cls, txt) => (x.job_id ? `<a href="#/job/${x.job_id}" class="badge ${cls}" title="${t("openJob")}">${txt}</a>` : `<span class="badge ${cls}">${txt}</span>`);
+      if (x.job_status === "Marked") return link("b-Marked", t("psMarked"));
+      if (!x.open) return `<span class="badge ps-closed" title="${t("psClosedHint")}">${t("psClosed")}</span>`;
+      if (x.job_status === "Unknown") return link("b-Unknown", t("psUnknown"));
+      if (x.job_status === "Failed") return link("b-Failed", t("psFailed"));
+      return `<span class="badge ps-wait" title="${t("psWaitHint")}">${t("psWait")}</span>`;
+    };
+    // Field widths follow the longest entry of the column (in characters), within limits.
+    const chW = (texts, min, max) => Math.max(min, Math.min(max, Math.max(0, ...texts.map((s) => String(s || "").length + 2))));
+    const TRASH = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 12H7L6 9zm4 2v8h2v-8h-2zm4 0v8h2v-8h-2z"/></svg>`;
+    $("#olist").innerHTML = items.length ? orders.map((o) => {
+      const { needed, cols } = orderCols(o);
+      const w = {};
+      cols.forEach((c) => (w[c] = chW([c, ...o.items.map((x) => x.values[c])], 5, 28)));
+      return `<div class="oblock ohrow" data-no="${esc(o.no)}"><div class="row ohead2">
+          <b class="ono">${esc(o.no)}</b>
+          <label class="row inl">${t("part")} <select class="oPartIn" aria-label="${t("part")} ${esc(o.no)}">${partOpts(
+            o.items.every((x) => x.part_type === o.items[0].part_type) ? o.items[0].part_type : null)}</select></label>
+          <label class="row inl">${t("template")} <select class="oTplSel" aria-label="${t("template")} ${esc(o.no)}">${tplOpts(o.items[0].template_name)}</select></label>
+          <label class="row inl">${t("laserDate")} <input type="date" class="oDateIn" value="${esc(o.items[0].laser_date || "")}" aria-label="${t("laserDate")} ${esc(o.no)}"></label>
+          <label class="row inl" title="${esc(t("osHint"))}">${t("orderStatus")} <select class="oStatusSel os-${esc(o.items[0].status)}" aria-label="${t("orderStatus")} ${esc(o.no)}">${ORDER_ST.map((s) =>
+            `<option value="${s}" ${s === o.items[0].status ? "selected" : ""}>${t("os." + s)}</option>`).join("")}</select></label>
+          <span class="spacer"></span><button class="small icon omenu" title="${t("more")}" aria-label="${t("more")} ${esc(o.no)}">⋯</button></div>
+        <div class="otable"><table class="olist"><tr><th>${t("pos")}</th><th>${t("part")}</th><th>${t("template")}</th>
+          ${cols.map((c) => `<th class="${needed.includes(c) ? "" : "unused"}">${esc(c)}</th>`).join("")}<th>${t("status")}</th><th></th></tr>
+        ${o.items.map((x) => {
+          const locked = x.job_status === "Marked";
+          return `<tr data-ref="${esc(x.ref)}"><td><b>${esc(x.position)}</b></td>
+          <td><select class="iPartIn" data-ref="${esc(x.ref)}" ${locked ? "disabled" : ""} aria-label="${t("part")} ${esc(x.ref)}">${partOpts(x.part_type)}</select></td>
+          <td><select class="iTplSel" data-ref="${esc(x.ref)}" ${locked ? "disabled" : ""} aria-label="${t("template")} ${esc(x.ref)}">${tplOptsRow(x.item_template_name || "")}</select></td>
+          ${cols.map((c) => `<td><input class="ival ${cellCls(x, c)}" data-ref="${esc(x.ref)}" data-col="${esc(c)}" value="${esc(x.values[c] || "")}" ${locked ? "disabled" : ""} style="width:calc(${w[c]}ch + 36px)" aria-label="${esc(x.ref)} ${esc(c)}"></td>`).join("")}
+          <td class="ostat">${posStatus(x)}</td>
+          <td class="oact"><button class="small icon tog" data-ref="${esc(x.ref)}" data-open="${x.open ? 0 : 1}" title="${x.open ? t("closeHint") : t("reopenHint")}" aria-label="${x.open ? t("closeHint") : t("reopenHint")} ${esc(x.ref)}">${x.open ? "✓" : "↺"}</button>
+          ${isAdmin() && !locked ? `<button class="small icon delb" data-ref="${esc(x.ref)}" title="${t("del")}" aria-label="${t("del")} ${esc(x.ref)}">${TRASH}</button>` : ""}</td></tr>`;
+        }).join("")}</table></div></div>`;
+    }).join("") : `<p class="muted">${t("noRecords")}</p>`;
+    // A position's part (known parts offered; a new name may be typed).
+    document.querySelectorAll("#olist .iPartIn").forEach((inp) => (inp.onchange = run(async () => {
+      const x = byRef.get(inp.dataset.ref), part = await pickPart(inp);
+      if (part === undefined) { inp.value = x.part_type; return; }
+      try {
+        await api("PUT", "/api/source/items", { order_no: x.order_no, position: x.position, part_type: part, values: x.values, open: x.open });
+      } catch (e) {
+        inp.value = x.part_type;
+        throw e;
+      }
+      toast(t("saved"));
+      await list();  // a new part joins the dropdowns; the order's part may now be mixed
+    })));
+    // Values are edited in place: saved when the field is left, logged like every change.
+    document.querySelectorAll("#olist .ival").forEach((inp) => (inp.onchange = run(async () => {
+      const x = byRef.get(inp.dataset.ref);
+      const values = Object.assign({}, x.values);
+      inp.closest("tr").querySelectorAll(".ival").forEach((i) => (values[i.dataset.col] = i.value));
+      try {
+        await api("PUT", "/api/source/items", { order_no: x.order_no, position: x.position, part_type: x.part_type, values, open: x.open });
+      } catch (e) {
+        inp.value = x.values[inp.dataset.col] || "";
+        throw e;
+      }
+      x.values = values;
+      inp.closest("tr").querySelectorAll(".ival").forEach((i) => (i.className = "ival " + cellCls(x, i.dataset.col)));
+      toast(t("saved"));
+    })));
+    document.querySelectorAll("#olist .ohrow").forEach((tr) => {
+      const no = tr.dataset.no;
+      const put = run(async (body) => { await api("PUT", `/api/orders/${encodeURIComponent(no)}/plan`, body); toast(t("saved")); });
+      // Another template means other columns: draw the list again.
+      tr.querySelector(".oTplSel").onchange = run(async (e) => { await put({ template_name: e.target.value || null }); await list(); });
+      tr.querySelector(".oStatusSel").onchange = run(async (e) => { await put({ status: e.target.value }); await list(); });
+      // The order's part: set on all its positions that are not marked yet.
+      tr.querySelector(".oPartIn").onchange = run(async (e) => {
+        const part = await pickPart(e.target);
+        if (part !== undefined) await put({ part_type: part });
+        await list();
+      });
+      tr.querySelector(".oDateIn").onchange = (e) => put({ laser_date: e.target.value || null });
+      // ⋯ menu of the order; "Änderungen" opens the order's change log in a window.
+      tr.querySelector(".omenu").onclick = run(async () => {
+        const v = await ask({ title: no, choices: [{ value: "changes", label: t("changes"), cls: "primary" }] });
+        if (v === "changes") showChanges(no, await orderChanges(no));
+      });
+    });
+    // A position's own template ("wie Auftrag" = the order's).
+    document.querySelectorAll("#olist .iTplSel").forEach((s) => (s.onchange = run(async () => {
+      const out = await api("PUT", "/api/source/items/template", { ref: s.dataset.ref, template_name: s.value || null });
+      if (out.missing && out.missing.length) toast(tf("missingCols", { cols: out.missing.join(", ") }), 8000);
+      else toast(t("saved"));
+      await list();  // its columns may change
+    })));
     document.querySelectorAll(".tog").forEach((bt) => (bt.onclick = run(async () => {
       await api("POST", `/api/source/items/open?ref=${encodeURIComponent(bt.dataset.ref)}&open=${bt.dataset.open === "1"}`);
       list();
@@ -758,7 +1542,8 @@ async function viewOrders() {
   let timer;
   $("#fq").oninput = () => { clearTimeout(timer); timer = setTimeout(list, 300); };
   $("#fClosed").onchange = list;
-  cols = info.columns.slice(0, 6);
+  $("#fStatus").onchange = list;
+  fillTpl();
   grid();
   await list();
 }
@@ -793,6 +1578,8 @@ async function viewJob(id) {
   const main = $("#main");
   const station = stationOp();
   let redSeen = false;
+  let changes = null;  // the order's change-log rows, loaded after the first draw
+  const here = current;
 
   const draw = () => {
     const loadedHere = agent && agent.job && agent.job.job_id === String(job.id);
@@ -807,6 +1594,7 @@ async function viewJob(id) {
       markLabel: job.already_marked ? t("remark") : t("mark"),
       loadDisabled: busy || valErrors.length || ["Unknown", "Cancelled"].includes(job.status),
       after: cancel,
+      alignOk: !!(agent && agent.layout_supported),
     }) : `<div class="card"><p>${t("notStation")}</p>${cancel}</div>`;
     main.innerHTML = `${laserBanner()}
       ${job.status === "Unknown" ? `<div class="warn">${t("unknown")}<div class="row">
@@ -820,14 +1608,13 @@ async function viewJob(id) {
           <table class="values">${job.fields.map((f) => `<tr><th>${esc(f.object_name)}</th><td><span class="val">${esc(job.values[f.object_name])}</span>
             ${(job.validation[f.object_name] || []).map((e) => `<div class="err">${esc(e)}</div>`).join("")}</td></tr>`).join("")}</table>
         </div>
-        ${station && loadedHere && ["Loaded", "Preview"].includes(st) && agent.layout_supported ? alignHtml() : ""}
         <div class="card"><h2>${t("attempts")}</h2>${attemptsTable(job.attempts)}</div>
+        ${job.order_no && !job.manual ? `<div class="card"><h2>${t("orderChanges")} ${esc(job.order_no)}</h2>${changes == null ? `<p class="muted">…</p>` : changesTable(changes)}</div>` : ""}
       </div>${flow}</div>`;
 
     if (station) {
       bindFlow({ load: () => api("POST", `/api/jobs/${job.id}/load`), markUrl: `/api/jobs/${job.id}/mark`,
-        needsReason: job.already_marked, st });
-      bindAlign(job.template.id);
+        needsReason: job.already_marked, st, templateId: job.template.id });
     }
     if ($("#bCancel")) $("#bCancel").onclick = run(async () => { job = await api("POST", `/api/jobs/${job.id}/cancel`); draw(); });
     if ($("#resM")) {
@@ -852,6 +1639,11 @@ async function viewJob(id) {
     } else toast(ev.result === "stopped" ? t("stopped") : t("failed") + ": " + (ev.error_message || ""), 8000, true);
   });
   draw();
+  if (job.order_no && !job.manual) {
+    orderChanges(job.order_no).then((rows) => { changes = rows; if (current === here) draw(); }).catch(() => {
+      changes = []; if (current === here) draw();
+    });
+  }
   // On the station, load the job at once so the preview shows.
   const otherLoaded = agent && agent.state === "Loaded" && (!agent.job || agent.job.job_id !== String(job.id));
   if (station && agent && (agent.state === "Idle" || otherLoaded) && !Object.keys(job.validation).length
@@ -869,11 +1661,47 @@ function attemptsTable(rows) {
       <td>${esc([a.remark_reason, a.note, a.agent_error].filter(Boolean).join("; "))}</td></tr>`).join("")}</tbody></table>`;
 }
 
-/* ------------------------------------------------------------ history */
+/* ------------------------------------------------------------ change log */
 
-async function viewHistory() {
+const shortVal = (v) => { const s = v == null ? "" : String(v); return s.length > 160 ? s.slice(0, 157) + "…" : s; };
+function changesTable(rows) {
+  if (!rows.length) return `<p class="muted">${t("noChanges")}</p>`;
+  return `<table class="changes"><thead><tr><th>${t("time")}</th><th>${t("user")}</th><th>${t("area")}</th><th>${t("subject")}</th><th>${t("field")}</th><th>${t("oldNew")}</th><th>${t("note")}</th></tr></thead><tbody>
+    ${rows.map((c) => {
+      const v = (x) => (x == null ? "—" : esc(shortVal(c.field === "status" ? label("os.", x) : x)));  // status in words
+      return `<tr><td>${fmtTime(c.ts)}</td><td>${esc(c.username)}</td><td>${esc(label("area.", c.area))}</td><td>${esc(c.subject)}</td><td>${esc(label("fld.", c.field))}</td>
+      <td><span class="oldv" title="${esc(c.old_value)}">${v(c.old_value)}</span> → <span class="val" title="${esc(c.new_value)}">${v(c.new_value)}</span></td>
+      <td>${esc(c.note)}</td></tr>`;
+    }).join("")}</tbody></table>`;
+}
+// The change log of one order in a window.
+function showChanges(no, rows) {
+  const d = $("#dlg");
+  d.innerHTML = `<form method="dialog" class="wide"><h2>${esc(t("changes"))} · ${esc(no)}</h2>
+    <div class="dlgscroll">${changesTable(rows)}</div>
+    <div class="row"><span class="spacer"></span><button value="ok" class="primary">${t("dlgClose")}</button></div></form>`;
+  d.classList.add("wide");
+  d.onclose = () => d.classList.remove("wide");
+  d.returnValue = "";
+  d.showModal();
+}
+
+// The changes of one order: subject is the order number or starts with it ("V26-1234/001"), not a longer number.
+async function orderChanges(no) {
+  const rows = await api("GET", "/api/changes?subject=" + encodeURIComponent(no));
+  return rows.filter((r) => { const s = String(r.subject || ""); return s.startsWith(no) && !/[A-Za-z0-9]/.test(s.charAt(no.length)); });
+}
+
+/* ------------------------------------------------------------ history: markings | changes */
+
+const historyTabs = (cur) => `<div class="tabs" role="tablist">
+    <a role="tab" href="#/history" class="${cur === "marks" ? "cur" : ""}" aria-selected="${cur === "marks"}">${t("tabMarks")}</a>
+    <a role="tab" href="#/history/changes" class="${cur === "changes" ? "cur" : ""}" aria-selected="${cur === "changes"}">${t("tabChanges")}</a></div>`;
+
+async function viewHistory(tab) {
+  if (tab === "changes") return viewChanges();
   const main = $("#main");
-  main.innerHTML = `<div class="card"><form id="hf" class="row">
+  main.innerHTML = `${historyTabs("marks")}<div class="card"><form id="hf" class="row">
       <label>${t("from")} <input type="date" name="date_from"></label><label>${t("to")} <input type="date" name="date_to"></label>
       <input name="order" placeholder="${t("order")}"><input name="operator" placeholder="${t("operator")}">
       <select name="result"><option value="">${t("result")}: ${t("any")}</option><option>marked</option><option>failed</option><option>stopped</option><option value="open">${t("open")}</option></select>
@@ -887,6 +1715,32 @@ async function viewHistory() {
     $("#csv").href = "/api/history?format=csv&" + query();
   });
   $("#hf").onsubmit = (e) => { e.preventDefault(); load(); };
+  await load();
+}
+
+async function viewChanges() {
+  const main = $("#main");
+  main.innerHTML = `${historyTabs("changes")}<div class="card"><form id="cf" class="row">
+      <label>${t("from")} <input type="date" name="from"></label><label>${t("to")} <input type="date" name="to"></label>
+      <input name="user" placeholder="${t("user")}" aria-label="${t("user")}"><input name="subject" placeholder="${t("order")}" aria-label="${t("order")}">
+      <button class="primary">${t("filter")}</button><a class="btn" id="csv" style="display:inline-flex;align-items:center">${t("csv")}</a></form></div>
+    <div class="card" id="cres"></div>`;
+  // The dates are local days; the server takes epoch seconds (to = end of that day).
+  const query = () => {
+    const f = new FormData($("#cf")), p = new URLSearchParams();
+    const day = (s) => new Date(s + "T00:00:00").getTime() / 1000;
+    if (f.get("from")) p.set("date_from", String(day(f.get("from"))));
+    if (f.get("to")) p.set("date_to", String(day(f.get("to")) + 86399.999));
+    ["user", "subject"].forEach((k) => { const v = String(f.get(k) || "").trim(); if (v) p.set(k, v); });
+    return p.toString();
+  };
+  const load = run(async () => {
+    const rows = await api("GET", "/api/changes?" + query());
+    if (!$("#cres")) return;
+    $("#cres").innerHTML = changesTable(rows);
+    $("#csv").href = "/api/changes.csv?" + query();
+  });
+  $("#cf").onsubmit = (e) => { e.preventDefault(); load(); };
   await load();
 }
 
@@ -1016,8 +1870,9 @@ async function viewTemplate(id) {
         <div class="row">${lay.map(([k, l]) => `<label>${t(l)}<br><input class="lay" name="${k}" type="number" min="0" step="any" style="width:110px" value="${tp[k] == null ? "" : tp[k]}"></label>`).join("")}</div>
         <p style="margin-top:10px">${tp.layout ? `<b>${tp.layout.capacity} ${t("perRun")}</b> (${tp.layout.cols} × ${tp.layout.rows})` : `<span class="muted">${t("noPlateSize")}</span>`}</p></section>
       <section class="card">${stepHead(4, "tplStep4")}
-        <p>${parts.length ? parts.map((p) => `<span class="badge">${esc(p)}</span>`).join(" ") : `<span class="muted">${t("partTypesNone")}</span>`}</p>
-        <form id="pf" class="row"><input name="pt" placeholder="${t("part")}" aria-label="${t("part")}" required><button class="small">${t("partTypeAssign")}</button></form></section>
+        <p class="pchips">${parts.length ? parts.map((p) => `<span class="pchip">${esc(p)}<button type="button" class="small icon prm" data-pt="${esc(p)}" aria-label="${t("removeAssign")}: ${esc(p)}" title="${t("removeAssign")}">×</button></span>`).join("") : `<span class="muted">${t("partTypesNone")}</span>`}</p>
+        <form id="pf" class="row"><input name="pt" list="allParts" placeholder="${t("part")}" aria-label="${t("part")}" autocomplete="off" required><button class="small">${t("partTypeAssign")}</button></form>
+        <datalist id="allParts">${[...new Set(data.part_types.map((p) => p.part_type))].filter((p) => !parts.includes(p)).map((p) => `<option value="${esc(p)}">`).join("")}</datalist></section>
       <section class="card">${stepHead(5, "tplStep5")}
         ${tp.active ? `<p>${t("isActive")}</p>` : gp.length ? `<ul class="todo">${gp.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p>${t("readyToActivate")}</p>`}
         ${!tp.active && activeV ? `<p class="muted">${tf("olderActive", { v: activeV.version })}</p>` : ""}</section>
@@ -1027,7 +1882,7 @@ async function viewTemplate(id) {
       <button id="save">${t("save")}</button>${tp.active ? "" : `<button id="saveAct" class="primary">${t("saveActivate")}</button>`}</div>`;
 
   let dirty = false;
-  main.oninput = (e) => { if (e.target.closest(".tpledit")) { dirty = true; $("#dirty").textContent = t("unsaved"); } };
+  main.oninput = (e) => { if (e.target.closest(".tpledit") && !e.target.closest("#pf")) { dirty = true; $("#dirty").textContent = t("unsaved"); } };
   const collect = () => {
     const confirmed = $("#confirmVar") && $("#confirmVar").checked;
     return [...main.querySelectorAll("tr[data-obj]")].map((tr) => {
@@ -1066,9 +1921,15 @@ async function viewTemplate(id) {
   });
   $("#pf").onsubmit = run(async (e) => {
     e.preventDefault();
+    if (dirty) await save();  // re-drawing would drop unsaved field edits
     await api("PUT", "/api/part-types/" + encodeURIComponent(e.target.pt.value.trim()), { template_name: tp.name });
     viewTemplate(tp.id);
   });
+  main.querySelectorAll(".prm").forEach((b) => (b.onclick = run(async () => {
+    if (dirty) await save();
+    await api("DELETE", `/api/part-types/${encodeURIComponent(b.dataset.pt)}?template_name=${encodeURIComponent(tp.name)}`);
+    viewTemplate(tp.id);
+  })));
 }
 
 /* ------------------------------------------------------------ station */
@@ -1401,7 +2262,7 @@ const route = run(async () => {
   if (view === "job" && arg) await viewJob(arg);
   else if (view === "batch" && arg) await viewBatch(arg);
   else if (view === "orders" && isOperator()) await viewOrders();
-  else if (view === "history") await viewHistory();
+  else if (view === "history") await viewHistory(arg);
   else if (view === "templates" && isAdmin()) await (arg ? viewTemplate(arg) : viewTemplates());
   else if (view === "station" && isAdmin()) await viewStation();
   else if (view === "settings" && isAdmin()) await viewSettings();

@@ -42,16 +42,24 @@ class Auth:
         self.db = db
         self.session_seconds = session_hours * 3600
 
-    def create_user(self, username: str, password: str, role: str, language: str = "de") -> int:
+    def create_user(self, username: str, password: str, role: str, language: str = "de",
+                    by: Optional[str] = None) -> int:
+        """BY: who creates the user, for the change log (the password is never logged)."""
+        from .changelog import log_change
+
         if role not in ROLES:
             raise ValueError("role must be one of %s" % ", ".join(ROLES))
         if len(password) < 8:
             raise ValueError("password must have at least 8 characters")
         with self.db.connect() as conn:
+            if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+                raise ValueError("user %s exists already" % username)
             cur = conn.execute(
                 "INSERT INTO users (username, password_hash, role, language) VALUES (?, ?, ?, ?)",
                 (username, hash_password(password), role, language),
             )
+            log_change(conn, by or "system", "user", username, "create", None,
+                       {"role": role, "language": language, "active": True})
             return cur.lastrowid
 
     def login(self, username: str, password: str) -> Optional[str]:

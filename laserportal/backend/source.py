@@ -11,6 +11,7 @@ External sources are read-only: the portal never writes back to them.
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
@@ -245,14 +246,34 @@ class LocalSource(SourceAdapter):
                 (like, like, like, like, int(limit))).fetchall()
         return [self._record(r) for r in rows]
 
-    def get(self, ref: str) -> Optional[SourceRecord]:
-        with self.db.connect() as conn:
-            r = conn.execute("SELECT * FROM source_item WHERE ref = ?", (ref,)).fetchone()
+    @contextlib.contextmanager
+    def _conn(self, conn=None):
+        """CONN: the caller's connection (its transaction, committed by the caller); else a new one."""
+        if conn is not None:
+            yield conn
+        else:
+            with self.db.connect() as c:
+                yield c
+
+    def get(self, ref: str, conn=None) -> Optional[SourceRecord]:
+        with self._conn(conn) as c:
+            r = c.execute("SELECT * FROM source_item WHERE ref = ?", (ref,)).fetchone()
         return self._record(r) if r else None
 
-    def is_open(self, ref: str) -> Optional[bool]:
-        with self.db.connect() as conn:
-            r = conn.execute("SELECT open FROM source_item WHERE ref = ?", (ref,)).fetchone()
+    def get_many(self, refs: List[str], conn=None) -> Dict[str, tuple]:
+        """ref -> (record, open) for the refs that exist."""
+        refs = list(refs)
+        out = {}
+        with self._conn(conn) as c:
+            for i in range(0, len(refs), 500):
+                chunk = refs[i:i + 500]
+                for r in c.execute("SELECT * FROM source_item WHERE ref IN (%s)" % ",".join("?" * len(chunk)), chunk):
+                    out[r["ref"]] = (self._record(r), bool(r["open"]))
+        return out
+
+    def is_open(self, ref: str, conn=None) -> Optional[bool]:
+        with self._conn(conn) as c:
+            r = c.execute("SELECT open FROM source_item WHERE ref = ?", (ref,)).fetchone()
         return None if r is None else bool(r["open"])
 
     def order_records(self, order_no: str) -> List[SourceRecord]:
@@ -275,8 +296,9 @@ class LocalSource(SourceAdapter):
 
     @staticmethod
     def _clean(order_no, position, part_type, values) -> tuple:
+        """The part type may be empty: an order can name its template directly."""
         order_no, position, part_type = (str(x or "").strip() for x in (order_no, position, part_type))
-        missing = [n for n, v in (("order_no", order_no), ("position", position), ("part_type", part_type)) if not v]
+        missing = [n for n, v in (("order_no", order_no), ("position", position)) if not v]
         if missing:
             raise ValueError("missing %s" % ", ".join(missing))
         if "/" in position:
@@ -289,31 +311,33 @@ class LocalSource(SourceAdapter):
             clean[k] = "" if v is None else str(v).strip()
         return order_no, position, part_type, clean
 
-    def upsert(self, order_no, position, part_type, values: Dict, user: str, open_: bool = True) -> tuple:
+    def upsert(self, order_no, position, part_type, values: Dict, user: str, open_: bool = True,
+               conn=None) -> tuple:
         """Create or replace one item. Returns (record, created)."""
         order_no, position, part_type, values = self._clean(order_no, position, part_type, values)
         ref = self.make_ref(order_no, position)
         now = time.time()
-        with self.db.connect() as conn:
-            exists = conn.execute("SELECT 1 FROM source_item WHERE ref = ?", (ref,)).fetchone()
+        with self._conn(conn) as c:
+            exists = c.execute("SELECT 1 FROM source_item WHERE ref = ?", (ref,)).fetchone()
             if exists:
-                conn.execute("UPDATE source_item SET part_type = ?, item_values = ?, open = ?, updated_at = ? "
-                             "WHERE ref = ?", (part_type, json.dumps(values, ensure_ascii=False), int(open_), now, ref))
+                c.execute("UPDATE source_item SET part_type = ?, item_values = ?, open = ?, updated_at = ? "
+                          "WHERE ref = ?", (part_type, json.dumps(values, ensure_ascii=False), int(open_), now, ref))
             else:
-                conn.execute("INSERT INTO source_item (ref, order_no, position, part_type, item_values, open,"
-                             " created_at, created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                             (ref, order_no, position, part_type, json.dumps(values, ensure_ascii=False),
-                              int(open_), now, user, now))
-        return self.get(ref), not exists
+                c.execute("INSERT INTO source_item (ref, order_no, position, part_type, item_values, open,"
+                          " created_at, created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                          (ref, order_no, position, part_type, json.dumps(values, ensure_ascii=False),
+                           int(open_), now, user, now))
+            rec = self.get(ref, conn=c)
+        return rec, not exists
 
-    def set_open(self, ref: str, open_: bool) -> None:
-        with self.db.connect() as conn:
-            conn.execute("UPDATE source_item SET open = ?, updated_at = ? WHERE ref = ?",
-                         (int(open_), time.time(), ref))
+    def set_open(self, ref: str, open_: bool, conn=None) -> None:
+        with self._conn(conn) as c:
+            c.execute("UPDATE source_item SET open = ?, updated_at = ? WHERE ref = ?",
+                      (int(open_), time.time(), ref))
 
-    def delete(self, ref: str) -> bool:
-        with self.db.connect() as conn:
-            return conn.execute("DELETE FROM source_item WHERE ref = ?", (ref,)).rowcount > 0
+    def delete(self, ref: str, conn=None) -> bool:
+        with self._conn(conn) as c:
+            return c.execute("DELETE FROM source_item WHERE ref = ?", (ref,)).rowcount > 0
 
     @classmethod
     def parse_csv(cls, data: bytes) -> List[Dict]:
@@ -335,7 +359,7 @@ class LocalSource(SourceAdapter):
                 if low in names:
                     key = target
             mapping[field_name] = key
-        missing = [t for t in cls.ALIASES if t not in mapping.values()]
+        missing = [t for t in ("order_no", "position") if t not in mapping.values()]  # the part is optional
         if missing:
             raise ValueError("CSV needs the column(s) %s" % ", ".join(missing))
         rows = []

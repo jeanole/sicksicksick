@@ -1,7 +1,8 @@
 """Portal database: one SQLite file (spec section 9).
 
 The four portal tables of section 7 (template, template_field, job, mark_log) plus users,
-sessions and the part-type assignment. mark_log is append-only, enforced by triggers.
+sessions, the part/template pairs, the queue plan and the change log. mark_log and change_log
+are append-only, enforced by triggers.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sqlite3
+import time
 from typing import Iterator
 
 SCHEMA = """
@@ -57,9 +59,11 @@ CREATE TABLE IF NOT EXISTS template_field (
     UNIQUE (template_id, object_name)
 );
 
+-- Which templates a part type can use: one part several templates, one template several parts.
 CREATE TABLE IF NOT EXISTS part_template (
-    part_type     TEXT PRIMARY KEY,
-    template_name TEXT NOT NULL
+    part_type     TEXT NOT NULL,
+    template_name TEXT NOT NULL,
+    PRIMARY KEY (part_type, template_name)
 );
 
 -- One planned mark.
@@ -133,11 +137,63 @@ CREATE TABLE IF NOT EXISTS source_item (
 );
 CREATE INDEX IF NOT EXISTS source_item_order ON source_item(order_no, position);
 
+-- Planning per order (Warteschlange): laser date and the order's template (by name; the active
+-- version is used when a job is made). Works for local and company-database orders alike.
+CREATE TABLE IF NOT EXISTS order_plan (
+    order_no      TEXT PRIMARY KEY,
+    laser_date    TEXT,
+    template_name TEXT,
+    part_type     TEXT,
+    created_at    REAL NOT NULL,
+    created_by    TEXT,
+    updated_at    REAL NOT NULL
+);
+
+-- One row per position in the queue, keyed by the source ref. template_name NULL = the order's
+-- template; once_template_name = "only for this marking"; hand_rank NULL = by laser date.
+CREATE TABLE IF NOT EXISTS queue_item (
+    ref                TEXT PRIMARY KEY,
+    order_no           TEXT NOT NULL,
+    template_name      TEXT,
+    once_template_name TEXT,
+    hand_rank          REAL,
+    added_at           REAL NOT NULL,
+    added_by           TEXT
+);
+CREATE INDEX IF NOT EXISTS queue_item_order ON queue_item(order_no);
+
+-- Every change made in the portal (orders, queue, templates, users, settings). Append-only.
+CREATE TABLE IF NOT EXISTS change_log (
+    id          INTEGER PRIMARY KEY,
+    ts          REAL NOT NULL,
+    username    TEXT NOT NULL,
+    area        TEXT NOT NULL,
+    subject     TEXT NOT NULL DEFAULT '',
+    field       TEXT,
+    old_value   TEXT,
+    new_value   TEXT,
+    note        TEXT,
+    app_version TEXT
+);
+CREATE INDEX IF NOT EXISTS change_log_ts ON change_log(ts);
+CREATE INDEX IF NOT EXISTS change_log_subject ON change_log(subject);
+
 CREATE TRIGGER IF NOT EXISTS mark_log_no_update BEFORE UPDATE ON mark_log
 BEGIN SELECT RAISE(ABORT, 'mark_log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS mark_log_no_delete BEFORE DELETE ON mark_log
 BEGIN SELECT RAISE(ABORT, 'mark_log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS change_log_no_update BEFORE UPDATE ON change_log
+BEGIN SELECT RAISE(ABORT, 'change_log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS change_log_no_delete BEFORE DELETE ON change_log
+BEGIN SELECT RAISE(ABORT, 'change_log is append-only'); END;
 """
+
+PART_TEMPLATE_PAIRS = """
+CREATE TABLE part_template (
+    part_type     TEXT NOT NULL,
+    template_name TEXT NOT NULL,
+    PRIMARY KEY (part_type, template_name)
+)"""
 
 
 # Columns added after the first release; created on start-up when missing.
@@ -150,6 +206,8 @@ MIGRATIONS = {
                  # 0 = uploaded while the laser was not connected: fields still to be read.
                  ("fields_read", "INTEGER NOT NULL DEFAULT 1")],
     "job": [("batch_id", "INTEGER REFERENCES batch(id)"), ("slot", "INTEGER")],
+    # Order status: review, hold, ready, progress, done. NULL = ready (orders from before it existed).
+    "order_plan": [("status", "TEXT")],
 }
 
 
@@ -160,12 +218,73 @@ class Database:
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
+            had_queue = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'queue_item'"
+                                     ).fetchone() is not None
             conn.executescript(SCHEMA)
             for table, cols in MIGRATIONS.items():
                 have = {r[1] for r in conn.execute("PRAGMA table_info(%s)" % table)}
                 for name, decl in cols:
                     if name not in have:
                         conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
+            if not conn.in_transaction:  # the table copy below is one step
+                conn.execute("BEGIN")
+            self._migrate_part_template(conn)
+            if not had_queue:
+                self._seed_queue(conn)
+
+    @staticmethod
+    def _migrate_part_template(conn) -> None:
+        """Before: one template per part type (part_type PRIMARY KEY). Now: pairs."""
+        pk = [r[1] for r in sorted(conn.execute("PRAGMA table_info(part_template)"), key=lambda r: r[5]) if r[5]]
+        if pk != ["part_type"]:
+            return
+        from .changelog import log_change
+
+        conn.execute("ALTER TABLE part_template RENAME TO part_template_old")
+        conn.execute(PART_TEMPLATE_PAIRS)
+        conn.execute("INSERT OR IGNORE INTO part_template (part_type, template_name) "
+                     "SELECT part_type, template_name FROM part_template_old")
+        conn.execute("DROP TABLE part_template_old")
+        pairs = [{"part_type": r[0], "template_name": r[1]}
+                 for r in conn.execute("SELECT part_type, template_name FROM part_template ORDER BY part_type")]
+        log_change(conn, "system", "template", "part_template", "migrate", None, pairs,
+                   note="one template per part type -> part/template pairs")
+
+    @staticmethod
+    def _seed_queue(conn) -> None:
+        """First start with the queue tables: the open local items go into the queue, once.
+
+        Template from the part type if it has exactly one, else none ("Ohne Vorlage").
+        """
+        from .changelog import log_change
+
+        rows = conn.execute("SELECT ref, order_no, part_type FROM source_item WHERE open = 1 "
+                            "ORDER BY order_no, CAST(position AS INTEGER), position").fetchall()
+        if not rows:
+            return
+        only = {}
+        for r in conn.execute("SELECT part_type, MIN(template_name), COUNT(*) FROM part_template GROUP BY part_type"):
+            if r[2] == 1:
+                only[r[0]] = r[1]
+        orders: dict = {}
+        for r in rows:
+            orders.setdefault(r["order_no"], []).append(r)
+        now = time.time()
+        for order_no, items in orders.items():
+            names = {only.get(r["part_type"]) for r in items}
+            parts = {r["part_type"] for r in items}
+            order_tpl = names.pop() if len(names) == 1 else None
+            if not conn.execute("SELECT 1 FROM order_plan WHERE order_no = ?", (order_no,)).fetchone():
+                conn.execute("INSERT INTO order_plan (order_no, laser_date, template_name, part_type, created_at,"
+                             " created_by, updated_at) VALUES (?, NULL, ?, ?, ?, 'system', ?)",
+                             (order_no, order_tpl, parts.pop() if len(parts) == 1 else None, now, now))
+            for r in items:
+                tpl = only.get(r["part_type"])
+                conn.execute("INSERT OR IGNORE INTO queue_item (ref, order_no, template_name, once_template_name,"
+                             " hand_rank, added_at, added_by) VALUES (?, ?, ?, NULL, NULL, ?, 'system')",
+                             (r["ref"], order_no, None if tpl == order_tpl else tpl, now))
+            log_change(conn, "system", "queue", order_no, "add", None, [r["ref"] for r in items],
+                       note="upgrade: open order put into the queue (template: %s)" % (order_tpl or "none"))
 
     @contextlib.contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:

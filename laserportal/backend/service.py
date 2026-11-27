@@ -22,7 +22,9 @@ from ..common import states as S
 from ..common import fill as fill_rules
 from ..common.preview import layout_svg, values_svg
 from ..common.validation import FieldSpec, validate_fields
+from . import plan as P
 from .agent_client import AgentClient, AgentRefused, AgentUnavailable
+from .changelog import log_change, query_changes
 from .db import Database
 from .source import LocalSource, SourceAdapter, SourceUnavailable
 
@@ -31,14 +33,37 @@ log = logging.getLogger("laserportal.backend")
 LAYOUT_KEYS = ("plate_width_mm", "plate_height_mm", "gap_mm", "max_cols", "max_rows")
 ALIGN_KEYS = ("align_dx_mm", "align_dy_mm", "align_angle_deg", "align_cx_mm", "align_cy_mm")
 JOB_STATUS_FOR_RESULT = {S.RESULT_MARKED: "Marked", S.RESULT_FAILED: "Failed", S.RESULT_STOPPED: "Failed"}
+# Status of a whole order. Only ready and progress are in the Warteschlange.
+ORDER_STATUSES = ("review", "hold", "ready", "progress", "done")
+ORDER_IN_QUEUE = ("ready", "progress")
 
 
 class PortalError(Exception):
-    def __init__(self, status_code: int, message: str, detail=None):
+    """body: the exact JSON answer, for errors the browser acts on (plan moves); else
+    {"error": message, "detail": detail}."""
+
+    def __init__(self, status_code: int, message: str, detail=None, body: Optional[Dict] = None):
         super().__init__(message)
         self.status_code = status_code
         self.message = message
         self.detail = detail
+        self.body = body
+
+
+def _uname(user: Optional[Dict]) -> str:
+    return (user or {}).get("username") or "system"
+
+
+BASE_KEYS = ("ref", "order_no", "position", "part_type")
+
+
+def _item_values(values: Dict) -> Dict:
+    return {k: v for k, v in (values or {}).items() if k not in BASE_KEYS}
+
+
+def _subject(order_nos) -> str:
+    orders = sorted({o for o in order_nos if o})
+    return orders[0] if len(orders) == 1 else ", ".join(orders)
 
 
 def file_hash(path: str) -> str:
@@ -164,6 +189,9 @@ class Portal:
             tid = cur.lastrowid
             if objects is not None:
                 self._store_fields(conn, tid, objects, prev["id"] if prev else None)
+            log_change(conn, _uname(user), "template", name, "new version" if prev else "upload",
+                       ("v%d" % prev["version"]) if prev else None, "v%d" % version,
+                       note=filename + ("" if objects is not None else " (fields not read yet)"))
             return self._template(conn, tid)
 
     def _store_fields(self, conn, template_id: int, objects: List[Dict], prev_id: Optional[int],
@@ -183,7 +211,7 @@ class Portal:
                  o.get("text") or p.get("example"), p.get("kind", "text"), p.get("charset"), variable),
             )
 
-    def reread_template_fields(self, template_id: int) -> Dict:
+    def reread_template_fields(self, template_id: int, user: Optional[Dict] = None) -> Dict:
         """Read the text objects of this version's .ezd again; the mapping of objects still there is kept.
 
         If an active version then has open problems it is deactivated (the queue must not use it).
@@ -202,10 +230,15 @@ class Portal:
             self._store_fields(conn, template_id, objects, None, keep)
             conn.execute("UPDATE template SET fields_read = 1 WHERE id = ?", (template_id,))
             t = self._template(conn, template_id)
+            deactivated = False
             if t["active"] and t["problems"]:
                 conn.execute("UPDATE template SET active = 0 WHERE id = ?", (template_id,))
                 t = self._template(conn, template_id)
-        before, after = set(keep), {o["name"] for o in objects}
+                deactivated = True
+            before, after = set(keep), {o["name"] for o in objects}
+            log_change(conn, _uname(user), "template", "%s v%d" % (t["name"], t["version"]), "fields",
+                       sorted(before), sorted(after), note="read again from the .ezd"
+                       + ("; deactivated (open problems)" if deactivated else ""))
         t["reread"] = {"added": sorted(after - before), "removed": sorted(before - after)}
         return t
 
@@ -236,6 +269,8 @@ class Portal:
                                         " ORDER BY version DESC LIMIT 1", (t["name"], t["version"])).fetchone()
                     self._store_fields(conn, t["id"], objects, prev["id"] if prev else None)
                     conn.execute("UPDATE template SET fields_read = 1 WHERE id = ?", (t["id"],))
+                    log_change(conn, "system", "template", "%s v%d" % (t["name"], t["version"]), "fields", None,
+                               sorted(o["name"] for o in objects), note="read from the .ezd")
                 done.append(t["id"])
                 log.info("fields of %s read: %d object(s)", t["ezd_file"], len(objects))
             with self.db.connect() as conn:
@@ -302,19 +337,19 @@ class Portal:
             u["object_name"] = f["object_name"]
             updates.append(u)
         if updates:
-            self.update_fields(t["id"], updates)
+            self.update_fields(t["id"], updates, user)
         layout = {k: v for k, v in (meta.get("layout") or {}).items() if k in LAYOUT_KEYS and v is not None}
         if layout:
-            self.update_layout(t["id"], layout)
+            self.update_layout(t["id"], layout, user)
         a = meta.get("align") or {}
         if any(a.get(k) for k in ALIGN_KEYS):
             self.save_align(t["id"], {"dx": a.get("align_dx_mm"), "dy": a.get("align_dy_mm"),
                                       "angle": a.get("align_angle_deg"), "cx": a.get("align_cx_mm"),
-                                      "cy": a.get("align_cy_mm")})
+                                      "cy": a.get("align_cy_mm")}, user)
         assigned = []
         if assign_part_types:
             for pt in meta.get("part_types", []):
-                self.assign_part_type(pt, t["name"])
+                self.assign_part_type(pt, t["name"], user)
                 assigned.append(pt)
         with self.db.connect() as conn:
             out = self._template(conn, t["id"])
@@ -327,13 +362,14 @@ class Portal:
         }
         return out
 
-    def update_fields(self, template_id: int, fields: List[Dict]) -> Dict:
+    def update_fields(self, template_id: int, fields: List[Dict], user: Optional[Dict] = None) -> Dict:
         allowed = ("source_column", "max_length", "required", "example", "kind", "charset", "variable")
         with self.db.connect() as conn:
             t = self._template(conn, template_id)
-            names = {f["object_name"] for f in t["fields"]}
+            by_name = {f["object_name"]: f for f in t["fields"]}
+            subject = "%s v%d" % (t["name"], t["version"])
             for f in fields:
-                if f.get("object_name") not in names:
+                if f.get("object_name") not in by_name:
                     raise PortalError(422, "no text object %r in this template" % f.get("object_name"))
                 sets = {k: f[k] for k in allowed if k in f}
                 if not sets:
@@ -343,9 +379,14 @@ class Portal:
                     % ", ".join("%s = ?" % k for k in sets),
                     list(sets.values()) + [template_id, f["object_name"]],
                 )
+                old = by_name[f["object_name"]]
+                for k, v in sets.items():
+                    if old.get(k) != v:
+                        log_change(conn, _uname(user), "template", subject, "%s.%s" % (f["object_name"], k),
+                                   old.get(k), v)
             return self._template(conn, template_id)
 
-    def update_layout(self, template_id: int, layout: Dict) -> Dict:
+    def update_layout(self, template_id: int, layout: Dict, user: Optional[Dict] = None) -> Dict:
         """Plate size and gap (mm), optionally the jig's columns and rows: for several plates per run."""
         vals = {}
         for k in LAYOUT_KEYS:
@@ -361,9 +402,13 @@ class Portal:
                 raise PortalError(422, "%s must be greater than 0" % k)
             vals[k] = v
         with self.db.connect() as conn:
-            self._template(conn, template_id)
+            old = self._template(conn, template_id)
             conn.execute("UPDATE template SET %s WHERE id = ?" % ", ".join("%s = ?" % k for k in vals),
                          list(vals.values()) + [template_id])
+            for k, v in vals.items():
+                if old.get(k) != v:
+                    log_change(conn, _uname(user), "template", "%s v%d" % (old["name"], old["version"]),
+                               "layout." + k, old.get(k), v)
             t = self._template(conn, template_id)
         try:
             t["layout"] = self._layout(t)
@@ -377,7 +422,7 @@ class Portal:
                 "angle": t.get("align_angle_deg") or 0.0, "cx": t.get("align_cx_mm") or 0.0,
                 "cy": t.get("align_cy_mm") or 0.0}
 
-    def save_align(self, template_id: int, align: Dict) -> Dict:
+    def save_align(self, template_id: int, align: Dict, user: Optional[Dict] = None) -> Dict:
         """Keep an alignment as the template's default (the jig needs aligning only once)."""
         cols = {"dx": "align_dx_mm", "dy": "align_dy_mm", "angle": "align_angle_deg",
                 "cx": "align_cx_mm", "cy": "align_cy_mm"}
@@ -389,10 +434,12 @@ class Portal:
                 except (TypeError, ValueError):
                     raise PortalError(422, "%s must be a number" % k)
         with self.db.connect() as conn:
-            self._template(conn, template_id)
+            old = self._template(conn, template_id)
             if vals:
                 conn.execute("UPDATE template SET %s WHERE id = ?" % ", ".join("%s = ?" % c for c in vals),
                              list(vals.values()) + [template_id])
+                log_change(conn, _uname(user), "template", "%s v%d" % (old["name"], old["version"]), "align",
+                           {c: old.get(c) for c in vals}, vals)
             return self._template(conn, template_id)
 
     def align(self, values: Dict) -> Dict:
@@ -426,21 +473,91 @@ class Portal:
                                               "named text in SIC Laser PC first")
         return problems
 
-    def activate_template(self, template_id: int) -> Dict:
+    def activate_template(self, template_id: int, user: Optional[Dict] = None) -> Dict:
         with self.db.connect() as conn:
             t = self._template(conn, template_id)
             problems = self._activation_problems(t)
             if problems:
                 raise PortalError(422, "template cannot be activated", problems)
+            was = conn.execute("SELECT version FROM template WHERE name = ? AND active = 1", (t["name"],)).fetchone()
             conn.execute("UPDATE template SET active = 0 WHERE name = ?", (t["name"],))
             conn.execute("UPDATE template SET active = 1 WHERE id = ?", (template_id,))
+            if not was or was["version"] != t["version"]:
+                log_change(conn, _uname(user), "template", t["name"], "active",
+                           ("v%d" % was["version"]) if was else None, "v%d" % t["version"])
             return self._template(conn, template_id)
 
-    def assign_part_type(self, part_type: str, template_name: str) -> None:
+    def assign_part_type(self, part_type: str, template_name: str, user: Optional[Dict] = None) -> None:
+        """Add a part/template pair (a part may use several templates)."""
+        part_type = str(part_type or "").strip()
+        if not part_type:
+            raise PortalError(422, "give the part type")
         with self.db.connect() as conn:
             if not conn.execute("SELECT 1 FROM template WHERE name = ?", (template_name,)).fetchone():
                 raise PortalError(404, "no template named %r" % template_name)
-            conn.execute("INSERT OR REPLACE INTO part_template VALUES (?, ?)", (part_type, template_name))
+            if conn.execute("INSERT OR IGNORE INTO part_template (part_type, template_name) VALUES (?, ?)",
+                            (part_type, template_name)).rowcount:
+                log_change(conn, _uname(user), "template", template_name, "part_type", None, part_type,
+                           note="part assigned")
+
+    def remove_part_type(self, part_type: str, template_name: str, user: Optional[Dict] = None) -> None:
+        with self.db.connect() as conn:
+            if not conn.execute("DELETE FROM part_template WHERE part_type = ? AND template_name = ?",
+                                (part_type, template_name)).rowcount:
+                raise PortalError(404, "part type %r is not assigned to template %r" % (part_type, template_name))
+            log_change(conn, _uname(user), "template", template_name, "part_type", part_type, None,
+                       note="part removed")
+
+    @staticmethod
+    def _part_templates(conn, part_type: Optional[str]) -> List[str]:
+        if not part_type:
+            return []
+        return [r["template_name"] for r in conn.execute(
+            "SELECT template_name FROM part_template WHERE part_type = ? ORDER BY template_name", (part_type,))]
+
+    def _part_only(self, conn, part_type: Optional[str]) -> Optional[str]:
+        names = self._part_templates(conn, part_type)
+        return names[0] if len(names) == 1 else None
+
+    def _effective_name(self, conn, ref: str, rec) -> Optional[str]:
+        """The template an item is marked with: once, item, order, the part's only template."""
+        q = conn.execute("SELECT template_name, once_template_name FROM queue_item WHERE ref = ?", (ref,)).fetchone()
+        op = conn.execute("SELECT template_name FROM order_plan WHERE order_no = ?", (rec.order_no,)).fetchone()
+        return P.effective_template(q["once_template_name"] if q else None, q["template_name"] if q else None,
+                                    op["template_name"] if op else None, self._part_only(conn, rec.part_type))
+
+    @staticmethod
+    def _columns_of(fields: List[Dict], required_only: bool = False) -> List[str]:
+        cols = []
+        for f in fields:
+            if required_only and not f.get("required"):
+                continue
+            for n in fill_rules.names_used(f["source_column"]):
+                if n not in cols and n not in fill_rules.DATE_KEYS and n not in BASE_KEYS:
+                    cols.append(n)
+        return cols
+
+    def template_columns(self, name: str) -> List[str]:
+        """Columns the active version of a template reads (the fields to ask for with an order)."""
+        with self.db.connect() as conn:
+            t = self._active_template(conn, name)
+            if t is None:
+                r = conn.execute("SELECT id FROM template WHERE name = ? ORDER BY version DESC LIMIT 1",
+                                 (name,)).fetchone()
+                if r is None:
+                    raise PortalError(404, "no template named %r" % name)
+                t = self._template(conn, r["id"])
+        return self._columns_of(t["fields"])
+
+    def parts(self) -> List[Dict]:
+        """Known part types with their templates (pairs, plus parts used on orders)."""
+        out: Dict[str, List[str]] = {}
+        with self.db.connect() as conn:
+            for r in conn.execute("SELECT part_type, template_name FROM part_template ORDER BY part_type, template_name"):
+                out.setdefault(r["part_type"], []).append(r["template_name"])
+            for r in conn.execute("SELECT DISTINCT part_type FROM source_item WHERE part_type != ''"):
+                out.setdefault(r["part_type"], [])
+        return [{"part_type": k, "templates": out[k]} for k in sorted(out)]
 
     def _active_template(self, conn, name: str) -> Optional[Dict]:
         r = conn.execute("SELECT id FROM template WHERE name = ? AND active = 1", (name,)).fetchone()
@@ -469,8 +586,9 @@ class Portal:
             for r in records:
                 j = conn.execute("SELECT id, status FROM job WHERE source_ref = ? AND status != 'Cancelled' "
                                  "ORDER BY id DESC LIMIT 1", (r.ref,)).fetchone()
-                pt = conn.execute("SELECT t.id FROM part_template p JOIN template t ON t.name = p.template_name "
-                                  "AND t.active = 1 WHERE p.part_type = ?", (r.part_type,)).fetchone()
+                name = self._effective_name(conn, r.ref, r)
+                pt = conn.execute("SELECT id FROM template WHERE name = ? AND active = 1", (name,)).fetchone() \
+                    if name else None
                 out.append({"ref": r.ref, "order_no": r.order_no, "position": r.position,
                             "part_type": r.part_type, "values": r.values,
                             "default_template_id": pt["id"] if pt else None,
@@ -491,13 +609,15 @@ class Portal:
                 if not t["active"]:
                     raise PortalError(409, "template %s v%d is not the active version" % (t["name"], t["version"]))
             else:
-                pt = conn.execute("SELECT template_name FROM part_template WHERE part_type = ?",
-                                  (rec.part_type,)).fetchone()
-                if pt is None:
+                # The item's effective template (queue, order, or the part's only template).
+                name = self._effective_name(conn, ref, rec)
+                if name is None:
+                    if len(self._part_templates(conn, rec.part_type)) > 1:
+                        raise PortalError(409, "part type %r has several templates; choose one" % rec.part_type)
                     raise PortalError(409, "no template assigned to part type %r; choose one" % rec.part_type)
-                t = self._active_template(conn, pt["template_name"])
+                t = self._active_template(conn, name)
                 if t is None:
-                    raise PortalError(409, "template %r has no active version" % pt["template_name"])
+                    raise PortalError(409, "template %r has no active version" % name)
             values = self.fill_values(t["fields"], rec.values)
             existing = conn.execute(
                 "SELECT id, status FROM job WHERE source_ref = ? AND template_id = ? AND status != 'Cancelled' "
@@ -594,7 +714,24 @@ class Portal:
                              (job_id,))
             if r.rowcount == 0:
                 raise PortalError(409, "only open or failed jobs can be cancelled")
+            j = conn.execute("SELECT j.source_ref, t.name FROM job j JOIN template t ON t.id = j.template_id "
+                             "WHERE j.id = ?", (job_id,)).fetchone()
+            if j["source_ref"]:
+                self._clear_once(conn, j["source_ref"], j["name"], "job #%d cancelled" % job_id)
         return self.get_job(job_id)
+
+    @staticmethod
+    def _clear_once(conn, ref: str, template_name: Optional[str], note: str) -> None:
+        """"Nur für diese Markierung" ends: the item is back on its own template (logged as system).
+
+        template_name: only if the once-template is that one (None: whatever it is)."""
+        q = conn.execute("SELECT once_template_name FROM queue_item WHERE ref = ?", (ref,)).fetchone()
+        if q is None or not q["once_template_name"]:
+            return
+        if template_name is not None and q["once_template_name"] != template_name:
+            return
+        conn.execute("UPDATE queue_item SET once_template_name = NULL WHERE ref = ?", (ref,))
+        log_change(conn, "system", "queue", ref, "once_template_name", q["once_template_name"], None, note=note)
 
     # ================================================================ station: load, preview, mark
 
@@ -883,11 +1020,25 @@ class Portal:
             if set_job_status:
                 conn.execute("UPDATE job SET status = ? WHERE id = ?", (JOB_STATUS_FOR_RESULT[result], s["job_id"]))
             ref = conn.execute("SELECT source_ref FROM job WHERE id = ?", (s["job_id"],)).fetchone()["source_ref"]
+            if set_job_status and result == S.RESULT_MARKED and ref:
+                self._clear_once(conn, ref, None, "marked (job #%d)" % s["job_id"])
         if set_job_status and result == S.RESULT_MARKED and ref:
             try:
+                was_open = isinstance(self.source, LocalSource) and self.source.is_open(ref)
                 self.source.on_marked(ref)  # the local source takes the item out of the queue
+                if was_open and self.source.is_open(ref) is False:
+                    with self.db.connect() as conn:
+                        log_change(conn, "system", "order", ref, "open", True, False, note="marked")
             except Exception:  # noqa: BLE001 - the log entry is what matters
                 log.exception("source could not record the mark of %s", ref)
+            try:
+                with self.db.connect() as conn:
+                    j = conn.execute("SELECT order_no FROM job WHERE source_ref = ? AND order_no IS NOT NULL LIMIT 1",
+                                     (ref,)).fetchone()
+                    if j:
+                        self._auto_order_status(conn, j["order_no"], "marked: %s" % ref)
+            except Exception:  # noqa: BLE001 - the order status must not break logging the mark
+                log.exception("order status after the mark of %s", ref)
         return True
 
     @staticmethod
@@ -1060,15 +1211,14 @@ class Portal:
                 "columns": sorted(cols), "date_keys": list(fill_rules.DATE_KEYS)}
 
     def part_type_columns(self, part_type: str) -> List[str]:
-        """Columns the active template of a part type reads: the fields to ask for on the Orders screen."""
-        with self.db.connect() as conn:
-            pt = conn.execute("SELECT template_name FROM part_template WHERE part_type = ?", (part_type,)).fetchone()
-            t = self._active_template(conn, pt["template_name"]) if pt else None
+        """Columns the active templates of a part type read (all its templates together)."""
         cols = []
-        for f in (t["fields"] if t else []):
-            for n in fill_rules.names_used(f["source_column"]):
-                if n not in cols and n not in fill_rules.DATE_KEYS:
-                    cols.append(n)
+        with self.db.connect() as conn:
+            for name in self._part_templates(conn, part_type):
+                t = self._active_template(conn, name)
+                for c in (self._columns_of(t["fields"]) if t else []):
+                    if c not in cols:
+                        cols.append(c)
         return cols
 
     def _ref_state(self, ref: str) -> Dict:
@@ -1081,50 +1231,282 @@ class Portal:
         src = self._local()
         items = []
         with self.db.connect() as conn:
+            plans = {r["order_no"]: r for r in conn.execute("SELECT order_no, laser_date, template_name, status FROM order_plan")}
+            own = {r["ref"]: r["template_name"] for r in conn.execute(
+                "SELECT ref, template_name FROM queue_item WHERE template_name IS NOT NULL")}
             for r in src.search(text, limit=1000, include_closed=include_closed):
                 j = conn.execute("SELECT id, status FROM job WHERE source_ref = ? AND status != 'Cancelled' "
                                  "ORDER BY id DESC LIMIT 1", (r.ref,)).fetchone()
+                op = plans.get(r.order_no)
                 items.append({"ref": r.ref, "order_no": r.order_no, "position": r.position,
                               "part_type": r.part_type, "open": bool(src.is_open(r.ref)),
-                              "values": {k: v for k, v in r.values.items()
-                                         if k not in ("ref", "order_no", "position", "part_type")},
+                              "values": _item_values(r.values),
+                              "laser_date": op["laser_date"] if op else None,
+                              "status": (op["status"] if op else None) or "ready",  # of the whole order
+                              "template_name": op["template_name"] if op else None,
+                              # None = the order's template (also when the own one is the same)
+                              "item_template_name": own.get(r.ref) if own.get(r.ref) != (op["template_name"] if op else None) else None,
                               "job_id": j["id"] if j else None, "job_status": j["status"] if j else None})
         return items
 
-    def source_save(self, order_no: str, position: str, part_type: str, values: Dict, user: Dict,
-                    open_: bool = True) -> Dict:
+    def _save_item(self, conn, order_no, position, part_type, values: Dict, user: Optional[Dict],
+                   open_: bool = True, note: Optional[str] = None) -> Dict:
+        """Create or change one local item on CONN, with its change-log rows."""
         src = self._local()
-        ref = LocalSource.make_ref(str(order_no).strip(), str(position).strip())
+        ref = LocalSource.make_ref(str(order_no or "").strip(), str(position or "").strip())
         state = self._ref_state(ref)
         if state["busy"]:
             raise PortalError(409, "position %s has an attempt without result; resolve it first" % ref)
-        if state["marked"] and src.get(ref) is not None:
-            old = src.get(ref)
-            if old.part_type != str(part_type).strip() or {k: v for k, v in old.values.items()
-                                                           if k not in ("ref", "order_no", "position", "part_type")} \
+        old = src.get(ref, conn=conn)
+        if state["marked"] and old is not None:
+            if old.part_type != str(part_type or "").strip() or _item_values(old.values) \
                     != {k: str(v).strip() for k, v in (values or {}).items()}:
                 raise PortalError(409, "position %s is already marked; its values can no longer change" % ref)
+        was_open = src.is_open(ref, conn=conn)
         try:
-            rec, created = src.upsert(order_no, position, part_type, values, user["username"], open_)
+            rec, created = src.upsert(order_no, position, part_type, values, _uname(user), open_, conn=conn)
         except ValueError as e:
             raise PortalError(422, str(e))
+        u = _uname(user)
+        if created:
+            log_change(conn, u, "order", rec.ref, "create", None,
+                       {"part_type": rec.part_type, "values": _item_values(rec.values), "open": bool(open_)}, note=note)
+        else:
+            if old.part_type != rec.part_type:
+                log_change(conn, u, "order", rec.ref, "part_type", old.part_type, rec.part_type, note=note)
+            if _item_values(old.values) != _item_values(rec.values):
+                log_change(conn, u, "order", rec.ref, "values", _item_values(old.values), _item_values(rec.values),
+                           note=note)
+            if bool(was_open) != bool(open_):
+                log_change(conn, u, "order", rec.ref, "open", bool(was_open), bool(open_), note=note)
         return {"ref": rec.ref, "created": created}
 
-    def source_set_open(self, ref: str, open_: bool) -> None:
-        src = self._local()
-        if src.get(ref) is None:
-            raise PortalError(404, "no position %r" % ref)
-        src.set_open(ref, open_)
+    def _queue_add(self, conn, pairs, user: Optional[Dict], note: Optional[str] = None) -> List[str]:
+        """Put (ref, order_no) pairs into the queue if not there yet; one log row per order."""
+        added: Dict[str, List[str]] = {}
+        now = time.time()
+        for ref, order_no in pairs:
+            if conn.execute("INSERT OR IGNORE INTO queue_item (ref, order_no, added_at, added_by) VALUES (?, ?, ?, ?)",
+                            (ref, order_no, now, _uname(user))).rowcount:
+                added.setdefault(order_no, []).append(ref)
+        for order_no, refs in added.items():
+            log_change(conn, _uname(user), "queue", order_no, "add", None, refs, note=note)
+        return [r for refs in added.values() for r in refs]
 
-    def source_delete(self, ref: str) -> None:
+    def source_save(self, order_no: str, position: str, part_type: str, values: Dict, user: Dict,
+                    open_: bool = True) -> Dict:
+        with self.db.connect() as conn:
+            out = self._save_item(conn, order_no, position, part_type, values, user, open_)
+            if out["created"] and open_:
+                self._queue_add(conn, [(out["ref"], str(order_no).strip())], user)
+        return out
+
+    def source_order(self, order_no: str, positions: List[Dict], user: Dict, part_type: str = "",
+                     template_name: Optional[str] = None, laser_date: Optional[str] = None,
+                     status: Optional[str] = None) -> Dict:
+        """An order from the Orders screen: its positions, its plan (template, laser date, part) and
+        its items in the queue, in one transaction. template_name None: not given (the part's only
+        template is used if it has one)."""
+        src = self._local()
+        order_no = str(order_no or "").strip()
+        if not order_no:
+            raise PortalError(422, "missing order_no")
+        part_type = str(part_type or "").strip()
+        changes: Dict = {}
+        if template_name is not None:
+            if not str(template_name).strip():
+                raise PortalError(422, "choose a template")
+            changes["template_name"] = template_name
+        if laser_date is not None:
+            changes["laser_date"] = laser_date
+        if part_type:
+            changes["part_type"] = part_type
+        new_order = not src.order_records(order_no)
+        if status:
+            changes["status"] = status
+        elif new_order:
+            changes["status"] = "review"  # someone releases it to "Bereit zum Lasern"
+        with self.db.connect() as conn:
+            if changes:
+                self._set_plan_fields(conn, order_no, changes, user)
+            saved = []
+            for p in positions:
+                vals = {str(k): "" if v is None else str(v) for k, v in (p.get("values") or {}).items()}
+                saved.append(self._save_item(conn, order_no, str(p.get("position", "")), part_type, vals, user))
+            created = [s["ref"] for s in saved if s["created"]]
+            if created:
+                log_change(conn, _uname(user), "order", order_no, "create" if new_order else "positions added",
+                           None, {"positions": created, **{k: changes.get(k) for k in changes}})
+            self._queue_add(conn, [(s["ref"], order_no) for s in saved], user)
+            # A position may have its own template ("template_name" in the position; empty = the order's).
+            for p, s in zip(positions, saved):
+                if "template_name" in p:
+                    self._set_item_template(conn, s["ref"], p.get("template_name"), user)
+            if not new_order and created:
+                self._auto_order_status(conn, order_no, "positions added")
+        return {"saved": saved}
+
+    def _set_plan_fields(self, conn, order_no: str, changes: Dict, user: Optional[Dict],
+                         note: Optional[str] = None) -> Dict:
+        """Laser date, template, part, status of one order (order_plan); returns the changed fields."""
+        row = conn.execute("SELECT * FROM order_plan WHERE order_no = ?", (order_no,)).fetchone()
+        old = dict(row) if row else {}
+        new = {}
+        if "laser_date" in changes:
+            try:
+                new["laser_date"] = P.valid_date(changes["laser_date"])
+            except ValueError:
+                raise PortalError(422, "laser_date must be a date YYYY-MM-DD")
+        if "template_name" in changes:
+            name = str(changes["template_name"] or "").strip() or None
+            if name and not conn.execute("SELECT 1 FROM template WHERE name = ? AND active = 1", (name,)).fetchone():
+                raise PortalError(422, "template %r has no active version" % name)
+            new["template_name"] = name
+        if "part_type" in changes:
+            new["part_type"] = str(changes["part_type"] or "").strip() or None
+        if "status" in changes:
+            st = str(changes["status"] or "").strip()
+            if st not in ORDER_STATUSES:
+                raise PortalError(422, "status must be one of %s" % ", ".join(ORDER_STATUSES))
+            new["status"] = st
+        if row is not None:
+            old["status"] = old.get("status") or "ready"  # NULL = ready
+        diff = {k: v for k, v in new.items() if old.get(k) != v}
+        now = time.time()
+        if row is None:
+            conn.execute("INSERT INTO order_plan (order_no, laser_date, template_name, part_type, status, created_at,"
+                         " created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         (order_no, new.get("laser_date"), new.get("template_name"), new.get("part_type"),
+                          new.get("status"), now, _uname(user), now))
+        elif diff:
+            conn.execute("UPDATE order_plan SET %s, updated_at = ? WHERE order_no = ?"
+                         % ", ".join("%s = ?" % k for k in diff), list(diff.values()) + [now, order_no])
+        for k, v in diff.items():
+            log_change(conn, _uname(user), "order", order_no, k, old.get(k), v, note=note)
+        if diff.get("template_name"):
+            # A position's own template that is now the order's: it simply follows the order (same
+            # effective template, so nothing to log).
+            conn.execute("UPDATE queue_item SET template_name = NULL WHERE order_no = ? AND template_name = ?",
+                         (order_no, diff["template_name"]))
+        return diff
+
+    def _auto_order_status(self, conn, order_no: str, note: str) -> None:
+        """In Arbeit once a position is marked, Erledigt when none is open any more (marked or set
+        aside), back to Bereit if reopened before anything was marked. In Prüfung and Zurückgestellt
+        are only changed by hand. Local orders only (the company database has no open flag here)."""
+        if not getattr(self.source, "writable", False):
+            return
+        row = conn.execute("SELECT status FROM order_plan WHERE order_no = ?", (order_no,)).fetchone()
+        cur = (row["status"] if row else None) or "ready"
+        if cur in ("review", "hold"):
+            return
+        items = conn.execute("SELECT ref, open FROM source_item WHERE order_no = ?", (order_no,)).fetchall()
+        if not items:
+            return
+        marked = conn.execute("SELECT 1 FROM job WHERE status = 'Marked' AND source_ref IN (SELECT ref FROM source_item"
+                              " WHERE order_no = ?) LIMIT 1", (order_no,)).fetchone() is not None
+        if all(not r["open"] for r in items):
+            new = "done"
+        elif marked:
+            new = "progress"
+        else:
+            new = "ready"
+        if new != cur:
+            self._set_plan_fields(conn, order_no, {"status": new}, None, note=note)  # logged as "system"
+
+    def set_order_plan(self, order_no: str, changes: Dict, user: Dict) -> Dict:
+        """Aufträge screen: laser date, template (active template name or none) and part of an order."""
+        order_no = str(order_no or "").strip()
+        changes = {k: v for k, v in (changes or {}).items()
+                   if k in ("laser_date", "template_name", "part_type", "status") and (k != "status" or v is not None)}
+        try:
+            records = self.source.order_records(order_no)
+        except SourceUnavailable:
+            records = []
+        with self.db.connect() as conn:
+            if not (records or conn.execute("SELECT 1 FROM order_plan WHERE order_no = ?", (order_no,)).fetchone()
+                    or conn.execute("SELECT 1 FROM queue_item WHERE order_no = ?", (order_no,)).fetchone()):
+                raise PortalError(404, "no order %r" % order_no)
+            diff = self._set_plan_fields(conn, order_no, changes, user)
+            if "part_type" in diff and getattr(self.source, "writable", False):
+                part = diff["part_type"] or ""
+                refs = [r["ref"] for r in conn.execute(
+                    "SELECT ref FROM source_item WHERE order_no = ? AND part_type != ? AND ref NOT IN "
+                    "(SELECT source_ref FROM job WHERE status = 'Marked' AND source_ref IS NOT NULL)", (order_no, part))]
+                for ref in refs:
+                    old = conn.execute("SELECT part_type FROM source_item WHERE ref = ?", (ref,)).fetchone()["part_type"]
+                    conn.execute("UPDATE source_item SET part_type = ?, updated_at = ? WHERE ref = ?",
+                                 (part, time.time(), ref))
+                    log_change(conn, _uname(user), "order", ref, "part_type", old, part, note="part of the order")
+        return {"ok": True}
+
+    def _set_item_template(self, conn, ref: str, name: Optional[str], user: Optional[Dict],
+                           note: Optional[str] = None) -> List[str]:
+        """One position's own template (None or the order's template = follow the order). Clears a
+        one-off change, cancels open jobs of another template, logs it. Returns the columns the
+        position's template needs that it has no value for (it can still be saved)."""
+        name = str(name or "").strip() or None
+        rec = self._local().get(ref, conn=conn)
+        if rec is None:
+            raise PortalError(404, "no position %r" % ref)
+        if self._ref_state(ref)["marked"]:
+            raise PortalError(409, "position %s is already marked" % ref)
+        if name and not conn.execute("SELECT 1 FROM template WHERE name = ? AND active = 1", (name,)).fetchone():
+            raise PortalError(422, "template %r has no active version" % name)
+        op = conn.execute("SELECT template_name FROM order_plan WHERE order_no = ?", (rec.order_no,)).fetchone()
+        order_tpl = op["template_name"] if op else None
+        store = None if name == order_tpl else name
+        conn.execute("INSERT OR IGNORE INTO queue_item (ref, order_no, added_at, added_by) VALUES (?, ?, ?, ?)",
+                     (ref, rec.order_no, time.time(), _uname(user)))
+        row = conn.execute("SELECT template_name, once_template_name FROM queue_item WHERE ref = ?", (ref,)).fetchone()
+        if row["template_name"] != store or row["once_template_name"]:
+            conn.execute("UPDATE queue_item SET template_name = ?, once_template_name = NULL WHERE ref = ?", (store, ref))
+            log_change(conn, _uname(user), "order", ref, "template_name", row["template_name"] or order_tpl,
+                       store or order_tpl, note=note or ("follows the order" if store is None else "own template"))
+        effective = store or order_tpl
+        if not effective:
+            return []
+        conn.execute("UPDATE job SET status = 'Cancelled' WHERE source_ref = ? AND status IN ('Open', 'Failed') "
+                     "AND template_id NOT IN (SELECT id FROM template WHERE name = ?)", (ref, effective))
+        t = self._active_template(conn, effective)
+        cols = self._columns_of(t["fields"], required_only=True) if t else []
+        return [c for c in cols if not str(rec.values.get(c) or "").strip()]
+
+    def set_item_template(self, ref: str, template_name: Optional[str], user: Dict) -> Dict:
+        """Aufträge screen: a position's own template (empty = the order's)."""
+        with self.db.connect() as conn:
+            missing = self._set_item_template(conn, ref, template_name, user)
+        return {"ok": True, "missing": missing}
+
+    def source_set_open(self, ref: str, open_: bool, user: Optional[Dict] = None) -> None:
+        src = self._local()
+        with self.db.connect() as conn:
+            was = src.is_open(ref, conn=conn)
+            if was is None:
+                raise PortalError(404, "no position %r" % ref)
+            src.set_open(ref, open_, conn=conn)
+            if was != bool(open_):
+                log_change(conn, _uname(user), "order", ref, "open", was, bool(open_),
+                           note="reopened" if open_ else "closed")
+                rec = src.get(ref, conn=conn)
+                if rec is not None:
+                    self._auto_order_status(conn, rec.order_no, "position %s %s" % (ref, "reopened" if open_ else "closed"))
+
+    def source_delete(self, ref: str, user: Optional[Dict] = None) -> None:
         src = self._local()
         if self._ref_state(ref)["marked"]:
             raise PortalError(409, "position %s is marked: close it instead of deleting it" % ref)
-        if not src.delete(ref):
-            raise PortalError(404, "no position %r" % ref)
         with self.db.connect() as conn:
+            old = src.get(ref, conn=conn)
+            if old is None or not src.delete(ref, conn=conn):
+                raise PortalError(404, "no position %r" % ref)
             conn.execute("UPDATE job SET status = 'Cancelled' WHERE source_ref = ? AND status IN ('Open', 'Failed')",
                          (ref,))
+            queued = conn.execute("DELETE FROM queue_item WHERE ref = ?", (ref,)).rowcount
+            log_change(conn, _uname(user), "order", ref, "delete",
+                       {"part_type": old.part_type, "values": _item_values(old.values)}, None,
+                       note="removed from the queue" if queued else None)
+            self._auto_order_status(conn, old.order_no, "position %s deleted" % ref)
 
     def source_import(self, data: bytes, user: Dict) -> Dict:
         self._local()
@@ -1133,15 +1515,294 @@ class Portal:
         except ValueError as e:
             raise PortalError(422, "CSV: %s" % e)
         report = {"created": 0, "updated": 0, "skipped": []}
-        for line, row in enumerate(rows, start=2):
-            values = {k: v for k, v in row.items() if k not in ("order_no", "position", "part_type")}
-            try:
-                out = self.source_save(row.get("order_no"), row.get("position"), row.get("part_type"), values, user)
-            except PortalError as e:
-                report["skipped"].append({"line": line, "reason": e.message})
-                continue
-            report["created" if out["created"] else "updated"] += 1
+        with self.db.connect() as conn:
+            known = {r["order_no"] for r in conn.execute("SELECT order_no FROM source_item UNION SELECT order_no FROM order_plan")}
+            new = []
+            for line, row in enumerate(rows, start=2):
+                values = {k: v for k, v in row.items() if k not in ("order_no", "position", "part_type")}
+                try:
+                    out = self._save_item(conn, row.get("order_no"), row.get("position"), row.get("part_type"),
+                                          values, user, note="CSV import")
+                except PortalError as e:
+                    report["skipped"].append({"line": line, "reason": e.message})
+                    continue
+                report["created" if out["created"] else "updated"] += 1
+                if out["created"]:
+                    new.append((out["ref"], str(row.get("order_no") or "").strip()))
+            self._queue_add(conn, new, user, note="CSV import")
+            # New orders start "In Prüfung", like those entered on the Orders screen.
+            for order_no in sorted({o for _r, o in new} - known):
+                self._set_plan_fields(conn, order_no, {"status": "review"}, user, note="CSV import")
+            log_change(conn, _uname(user), "order", "import", "import", None, report, note="CSV import")
         return report
+
+    # ================================================================ planning board (Warteschlange)
+
+    def _source_records(self, refs: List[str]) -> Dict[str, tuple]:
+        """ref -> (record, open). Raises SourceUnavailable."""
+        if isinstance(self.source, LocalSource):
+            return self.source.get_many(refs)
+        out = {}
+        for ref in refs:
+            rec = self.source.get(ref)
+            if rec is not None:
+                out[ref] = (rec, True)
+        return out
+
+    def _group_info(self, conn, name: Optional[str], cache: Dict) -> Dict:
+        if name in cache:
+            return cache[name]
+        info = {"template_id": None, "version": None, "capacity": 1, "layout_error": None}
+        if name is not None:
+            t = self._active_template(conn, name)
+            if t is None:
+                info["layout_error"] = "template %s has no active version" % name
+            else:
+                info.update(template_id=t["id"], version=t["version"])
+                try:
+                    info["capacity"] = self._layout(t)["capacity"]
+                except PortalError as e:
+                    info["layout_error"] = e.message
+        cache[name] = info
+        return info
+
+    def _plan_full(self) -> tuple:
+        """(groups, recs, base) of the whole queue. recs: ref -> source record; base: ref -> the
+        item's template without the one-off change. Raises SourceUnavailable."""
+        with self.db.connect() as conn:
+            qis = [dict(r) for r in conn.execute("SELECT * FROM queue_item")]
+            ops = {r["order_no"]: dict(r) for r in conn.execute("SELECT * FROM order_plan")}
+            only = {r["part_type"]: r["name"] for r in conn.execute(
+                "SELECT part_type, MIN(template_name) AS name, COUNT(*) AS n FROM part_template GROUP BY part_type")
+                if r["n"] == 1}
+            jobs = {}
+            for r in conn.execute("SELECT j.source_ref, j.id, j.status FROM job j JOIN queue_item q ON q.ref = j.source_ref"
+                                  " WHERE j.status != 'Cancelled' ORDER BY j.id"):
+                jobs[r["source_ref"]] = r  # the latest one wins
+        got = self._source_records([q["ref"] for q in qis])
+        kind = "local" if getattr(self.source, "writable", False) else "sql"
+        items, recs, base = [], {}, {}
+        for q in qis:
+            rec, open_ = got.get(q["ref"], (None, False))
+            if rec is None or not open_:
+                continue  # deleted or closed
+            j = jobs.get(q["ref"])
+            if j is not None and j["status"] == "Marked":
+                continue  # marked: leaves the queue
+            op = ops.get(rec.order_no) or {}
+            if (op.get("status") or "ready") not in ORDER_IN_QUEUE:
+                continue  # In Prüfung, Zurückgestellt (or Erledigt): not planned yet
+            b = P.effective_template(None, q["template_name"], op.get("template_name"), only.get(rec.part_type))
+            items.append({
+                "ref": q["ref"], "order_no": rec.order_no, "position": rec.position, "part_type": rec.part_type or "",
+                "values": _item_values(rec.values), "source": kind,
+                "template_name": q["once_template_name"] or b,
+                "order_template_name": op.get("template_name"), "item_template_name": q["template_name"],
+                "once_template_name": q["once_template_name"],
+                "hand_rank": q["hand_rank"], "by_hand": q["hand_rank"] is not None,
+                "laser_date": op.get("laser_date"), "due": P.due(op.get("laser_date")),
+                "job_id": j["id"] if j is not None else None, "job_status": j["status"] if j is not None else None})
+            recs[q["ref"]] = rec
+            base[q["ref"]] = b
+        cache: Dict = {}
+        cols_cache: Dict = {}
+        with self.db.connect() as conn:
+            # What each position's template reads ("needs") and which required values are empty.
+            for it in items:
+                name = it["template_name"]
+                if name not in cols_cache:
+                    t = self._active_template(conn, name) if name else None
+                    cols_cache[name] = ((self._columns_of(t["fields"]), self._columns_of(t["fields"], required_only=True))
+                                        if t else ([], []))
+                needs, required = cols_cache[name]
+                vals = recs[it["ref"]].values
+                it["needs"] = needs
+                it["missing"] = [c for c in required if not str(vals.get(c) or "").strip()]
+            groups = P.build_groups(items, lambda name: self._group_info(conn, name, cache))
+        return groups, recs, base
+
+    def plan(self, q: str = "") -> Dict:
+        """The queue as a board: template groups -> runs -> items (orders are shown from the items)."""
+        try:
+            groups, _recs, _base = self._plan_full()
+        except SourceUnavailable as e:
+            return {"source_ok": False, "error": str(e), "groups": [], "runs": []}
+        return {"source_ok": True, "error": None, "groups": P.filter_groups(groups, q),
+                "runs": P.filter_runs(P.flat_runs(groups), q)}
+
+    @staticmethod
+    def _refs(refs) -> List[str]:
+        out = list(dict.fromkeys(str(r) for r in (refs or []) if r))
+        if not out:
+            raise PortalError(422, "give the items (refs)")
+        return out
+
+    def plan_move(self, body: Dict, user: Dict) -> Dict:
+        """One drop: refs into group template_name, before/after an item or into a run."""
+        refs = self._refs(body.get("refs"))
+        target = body.get("template_name") or None
+        scope = body.get("scope") or None
+        if scope not in (None, "order", "once"):
+            raise PortalError(422, "scope must be 'order' or 'once'")
+        before, after, run_index = body.get("before_ref") or None, body.get("after_ref") or None, body.get("run_index")
+        if sum(x is not None for x in (before, after, run_index)) != 1:
+            raise PortalError(422, "give exactly one of before_ref, after_ref, run_index")
+        try:
+            groups, recs, base = self._plan_full()
+        except SourceUnavailable as e:
+            raise PortalError(503, "source database unreachable", str(e))
+        where = {}
+        for g in groups:
+            for r in g["runs"]:
+                for it in r["items"]:
+                    where[it["ref"]] = (g, r["index"], it)
+        # before_ref / after_ref: any item of the queue (one priority for all templates).
+        anchors = [x for x in (before, after) if x]
+        stale = [r for r in refs + anchors if r not in where]
+        if stale:
+            raise PortalError(409, "stale", body={"error": "stale", "refs": stale})
+        change = [r for r in refs if where[r][2]["template_name"] != target]
+        need: Dict[str, List[str]] = {}
+        supplied = body.get("values") or {}
+        if change:
+            if target is None:
+                raise PortalError(422, "items cannot be moved into the group without template")
+            with self.db.connect() as conn:
+                t = self._active_template(conn, target)
+            if t is None:
+                raise PortalError(409, "template %r has no active version" % target)
+            cols = self._columns_of(t["fields"], required_only=True)
+            missing = {r: [c for c in cols if not str(recs[r].values.get(c) or "").strip()] for r in change}
+            if scope is None:
+                raise PortalError(409, "scope_required", body={"error": "scope_required", "missing": missing})
+            need = {r: m for r, m in missing.items() if m}
+            fixed = [r for r in need if where[r][2]["source"] != "local"]
+            if fixed:
+                raise PortalError(409, "values_not_editable", body={"error": "values_not_editable", "refs": fixed})
+            still = {}
+            for r, m in need.items():
+                left = [c for c in m if not str((supplied.get(r) or {}).get(c) or "").strip()]
+                if left:
+                    still[r] = left
+            if still:
+                raise PortalError(409, "values_required", body={"error": "values_required", "missing": still})
+        everything = P.global_order(groups)
+        try:
+            b, a = before, after
+            if run_index is not None:
+                # Into a run of the target template: an anchor in that template's order, then
+                # placed in the one priority of the whole queue.
+                tgt = next((g for g in groups if g["template_name"] == target), None)
+                order = [it for r in (tgt["runs"] if tgt else []) for it in r["items"]]
+                b, a = P.into_run(order, refs, int(run_index), tgt["capacity"] if tgt else 1)
+            if b is None and a is None:
+                ranks = {}  # no other item of this template: the items keep their place in the priority
+            else:
+                ranks = P.place(everything, [], refs, b, a)
+        except P.PlaceError as e:
+            raise PortalError(422, str(e))
+        u = _uname(user)
+        cancelled = []
+        with self.db.connect() as conn:
+            for r in need:
+                rec = recs[r]
+                vals = _item_values(rec.values)
+                vals.update({str(k): "" if v is None else str(v) for k, v in (supplied.get(r) or {}).items()})
+                self._save_item(conn, rec.order_no, rec.position, rec.part_type, vals, user, True,
+                                note="needed by template %s (queue)" % target)
+            for r in change:
+                it = where[r][2]
+                if scope == "order":
+                    conn.execute("UPDATE queue_item SET template_name = ?, once_template_name = NULL WHERE ref = ?",
+                                 (None if target == it["order_template_name"] else target, r))
+                else:
+                    conn.execute("UPDATE queue_item SET once_template_name = ? WHERE ref = ?",
+                                 (None if target == base[r] else target, r))
+                # A job is per template: an open job of the old template is cancelled.
+                ids = [j["id"] for j in conn.execute(
+                    "SELECT j.id FROM job j JOIN template t ON t.id = j.template_id WHERE j.source_ref = ? "
+                    "AND j.status IN ('Open', 'Failed') AND t.name != ?", (r, target))]
+                for jid in ids:
+                    conn.execute("UPDATE job SET status = 'Cancelled' WHERE id = ?", (jid,))
+                cancelled += ids
+            for r, v in ranks.items():
+                conn.execute("UPDATE queue_item SET hand_rank = ? WHERE ref = ?", (v, r))
+            old = [{"ref": r, "template": where[r][0]["template_name"], "run": where[r][1],
+                    "hand_rank": where[r][2]["hand_rank"]} for r in refs]
+            new = {"refs": refs, "template": target}
+            new.update({k: v for k, v in (("before_ref", before), ("after_ref", after), ("run_index", run_index))
+                        if v is not None})
+            if change:
+                new["scope"] = scope
+            ranked = [r for r in ranks if r not in refs]
+            if ranked:
+                new["ranked"] = ranked
+            if cancelled:
+                new["cancelled_jobs"] = cancelled
+            note = None
+            if change:
+                note = "nur diese Markierung" if scope == "once" else "für den Auftrag"
+            log_change(conn, u, "queue", _subject(recs[r].order_no for r in refs), "template" if change else "move",
+                       old, new, note=note)
+        return self.plan()
+
+    def plan_reset(self, refs, user: Dict) -> Dict:
+        """Back to laser-date order."""
+        refs = self._refs(refs)
+        with self.db.connect() as conn:
+            rows = {r["ref"]: r for r in conn.execute(
+                "SELECT ref, order_no, hand_rank FROM queue_item WHERE ref IN (%s)" % ",".join("?" * len(refs)), refs)}
+            stale = [r for r in refs if r not in rows]
+            if stale:
+                raise PortalError(409, "stale", body={"error": "stale", "refs": stale})
+            ranked = {r: rows[r]["hand_rank"] for r in refs if rows[r]["hand_rank"] is not None}
+            for r in ranked:
+                conn.execute("UPDATE queue_item SET hand_rank = NULL WHERE ref = ?", (r,))
+            if ranked:
+                log_change(conn, _uname(user), "queue", _subject(rows[r]["order_no"] for r in ranked), "reset",
+                           ranked, None, note="back to laser-date order")
+        return self.plan()
+
+    def plan_add(self, refs, user: Dict) -> Dict:
+        """Put source items into the queue (e.g. a company-database hit found by search/scan)."""
+        refs = self._refs(refs)
+        pairs = []
+        for ref in refs:
+            try:
+                rec = self.source.get(ref)
+            except SourceUnavailable as e:
+                raise PortalError(503, "source database unreachable", str(e))
+            if rec is None:
+                raise PortalError(404, "no source record %r" % ref)
+            pairs.append((ref, rec.order_no))
+        with self.db.connect() as conn:
+            self._queue_add(conn, pairs, user)
+        return self.plan()
+
+    def plan_remove(self, refs, user: Dict) -> Dict:
+        refs = self._refs(refs)
+        with self.db.connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT * FROM queue_item WHERE ref IN (%s)" % ",".join("?" * len(refs)), refs)]
+            for r in rows:
+                conn.execute("DELETE FROM queue_item WHERE ref = ?", (r["ref"],))
+            if rows:
+                log_change(conn, _uname(user), "queue", _subject(r["order_no"] for r in rows), "remove",
+                           [{k: r[k] for k in ("ref", "template_name", "once_template_name", "hand_rank")} for r in rows],
+                           None)
+        return self.plan()
+
+    # ================================================================ change log
+
+    def changes(self, date_from: Optional[float] = None, date_to: Optional[float] = None,
+                user: Optional[str] = None, subject: Optional[str] = None, limit: int = 2000) -> List[Dict]:
+        with self.db.connect() as conn:
+            return query_changes(conn, date_from, date_to, user, subject, limit)
+
+    def log(self, user: Optional[Dict], area: str, subject: str, field: str, old, new, note: Optional[str] = None):
+        """A change made outside the portal tables (settings file)."""
+        with self.db.connect() as conn:
+            log_change(conn, _uname(user), area, subject, field, old, new, note)
 
     def source_export(self) -> str:
         return self._local().export_csv()
