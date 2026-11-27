@@ -142,6 +142,8 @@ Object.assign(T.de, {
   savedRestart: "Gespeichert. Wirkt nach dem Neustart (Einstellungen → Jetzt neu starten).",
   details: "Technische Angaben", needIdle: "Erst verbinden.", onlyStationHere: "Nur am Laser-PC selbst möglich.",
   fieldsAfterRead: "Die Textobjekte erscheinen hier, sobald die Felder gelesen sind (Schritt 1).",
+  laserIsError: "Der Laser meldet einen Fehler:", laserBusy: "Der Laser ist gerade beschäftigt ({s}). Kurz warten.",
+  laserNeedsConnect: "Dafür muss der Laser verbunden sein (oben „Verbinden“).",
   noPlateSize: "Noch keine Plattengröße. Nur nötig, um mehrere Platten in einem Durchgang zu markieren.",
 });
 Object.assign(T.en, {
@@ -192,6 +194,8 @@ Object.assign(T.en, {
   savedRestart: "Saved. Takes effect after the restart (Settings → Restart now).",
   details: "Technical details", needIdle: "Connect first.", onlyStationHere: "Only at the laser PC itself.",
   fieldsAfterRead: "The text objects appear here once the fields are read (step 1).",
+  laserIsError: "The laser reports an error:", laserBusy: "The laser is busy ({s}). Wait a moment.",
+  laserNeedsConnect: "The laser must be connected (Connect at the top).",
   noPlateSize: "No plate size yet. Only needed to mark several plates in one run.",
 });
 const tf = (k, vars) => Object.entries(vars || {}).reduce((s, [a, b]) => s.split("{" + a + "}").join(b), t(k));
@@ -288,7 +292,7 @@ const DE_MESSAGES = [
   [/^the \.ezd file is missing.*$/, "Die .ezd-Datei fehlt oder wurde außerhalb des Portals geändert: als neue Version hochladen."],
   [/^template cannot be activated$/, "Die Vorlage kann noch nicht aktiviert werden (siehe Schritt 5)."],
   [/^field validation failed$/, "Die Werte passen nicht zur Vorlage"],
-  [/^the laser must be connected and Idle.*$/, "Dafür muss der Laser verbunden sein (oben „Verbinden“)."],
+  [/^the laser must be connected and Idle.*$/, () => laserNotReadyText()],
   [/^template name: .*$/, "Vorlagenname: nur Buchstaben, Ziffern, - und _ (bis 60 Zeichen)."],
   [/^give the template a name$/, "Bitte der Vorlage einen Namen geben."],
   [/^expected an \.ezd file or a template package.*$/, "Bitte eine .ezd-Datei oder ein Vorlagenpaket (.zip) wählen."],
@@ -299,6 +303,15 @@ const DE_MESSAGES = [
   [/^(\w+) must be greater than 0$/, "$1 muss größer als 0 sein."],
   [/^(\w+) must be a number$/, "$1 muss eine Zahl sein."],
 ];
+// Why the laser cannot do it right now, from the live state.
+function laserNotReadyText() {
+  if (!agent) return t("err.unreachable");
+  if (agent.state === "Error") return `${t("laserIsError")} ${explainError(agent)}`;
+  if (agent.state === "Offline") return t("notReady");
+  if (["Marking", "Preview"].includes(agent.state)) return tf("laserBusy", { s: stLabel(agent.state) });
+  return t("laserNeedsConnect");
+}
+
 function deMessage(msg) {
   for (const [re, out] of DE_MESSAGES) {
     const m = msg.match(re);
@@ -345,6 +358,15 @@ function explainError(a) {
 }
 
 const stationOp = () => me && me.is_station && isOperator();
+// Before an action that needs the laser: at the station, connect (or reconnect after an error) first.
+async function ensureConnected() {
+  if (!stationOp()) return;
+  try { agent = (await api("GET", "/api/station")).agent; } catch (e) { /* keep the last known state */ }
+  if (agent && ["Offline", "Error"].includes(agent.state)) {
+    const st = await api("POST", "/api/station/reconnect");
+    if (st && st.state) agent = st;
+  }
+}
 const reconnect = run(async () => { await api("POST", "/api/station/reconnect"); });
 
 function renderAgent() {
@@ -446,6 +468,7 @@ async function viewQueue() {
     const q = $("#q").value.trim();
     const data = await api("GET", "/api/queue?q=" + encodeURIComponent(q));
     const res = $("#qres");
+    if (!res) return;  // another page was opened meanwhile
     if (!data.source_ok) { res.innerHTML = `<div class="warn">${t("sourceDown")}</div><p class="err">${esc(data.error)}</p>`; return; }
     if (!data.records.length) { res.innerHTML = `<p class="muted">${t("noRecords")}</p>`; updateMulti(); return; }
     const cols = [...new Set(data.records.flatMap((r) => Object.keys(r.values).filter((k) => !["ref", "order_no", "position", "part_type", "open"].includes(k))))].slice(0, 5);
@@ -714,6 +737,7 @@ async function viewOrders() {
 
   const list = run(async () => {
     const items = await api("GET", `/api/source/items?q=${encodeURIComponent($("#fq").value.trim())}&closed=${$("#fClosed").checked}`);
+    if (!$("#olist")) return;
     const vc = [...new Set(items.flatMap((x) => Object.keys(x.values)))].slice(0, 6);
     $("#olist").innerHTML = items.length ? `<table><tr><th>${t("order")}</th><th>${t("pos")}</th><th>${t("part")}</th>${vc.map((c) => `<th>${esc(c)}</th>`).join("")}<th>${t("status")}</th><th></th></tr>
       ${items.map((x) => `<tr><td>${esc(x.order_no)}</td><td>${esc(x.position)}</td><td>${esc(x.part_type)}</td>
@@ -858,6 +882,7 @@ async function viewHistory() {
   const query = () => new URLSearchParams([...new FormData($("#hf")).entries()].filter(([, v]) => v)).toString();
   const load = run(async () => {
     const rows = await api("GET", "/api/history?" + query());
+    if (!$("#hres")) return;
     $("#hres").innerHTML = attemptsTable(rows);
     $("#csv").href = "/api/history?format=csv&" + query();
   });
@@ -918,6 +943,7 @@ async function viewTemplates() {
   }));
   $("#uf").onsubmit = run(async (e) => { e.preventDefault(); await uploadTemplate(new FormData(e.target)); });
   $("#testTpl").onclick = run(async () => {
+    await ensureConnected();
     const out = await api("POST", "/api/templates/test");
     toast(`${t("testTplDone")}: ${out.name} v${out.version}`);
     location.hash = "#/templates/" + out.id;
@@ -1026,6 +1052,7 @@ async function viewTemplate(id) {
   });
   $("#reread").onclick = run(async () => {
     if (dirty) await save();
+    await ensureConnected();
     const out = await api("POST", tp.fields_read ? `/api/templates/${tp.id}/reread` : `/api/templates/read-fields?template_id=${tp.id}`);
     const r = out.reread;
     toast(r ? `${t("rereadDone")}${r.added.length ? `; ${t("added")}: ${r.added.join(", ")}` : ""}${r.removed.length ? `; ${t("removed")}: ${r.removed.join(", ")}` : ""}` : t("rereadDone"), 7000);
@@ -1144,6 +1171,7 @@ async function viewStation() {
   current.onAgent(agent);
 
   $("#testJob").onclick = run(async () => {
+    await ensureConnected();
     const job = await api("POST", "/api/station/test-job");
     location.hash = "#/job/" + job.id;
   });
@@ -1288,6 +1316,7 @@ async function viewSettings() {
 
   const loadChecks = run(async () => {
     const r = await api("GET", "/api/settings/checks");
+    if (!$("#checks")) return;  // the page was left (e.g. restart) while checking
     const icon = (c) => (c.ok === true ? `<span class="b-Marked">✓</span>` : c.ok === false ? `<span class="b-Failed">✗</span>` : `<span class="muted">ⓘ</span>`);
     const line = (c) => `<div>${icon(c)} <span class="muted">${esc(c.group)}:</span> ${esc(c.text)}</div>`;
     const todo = r.checks.filter((c) => c.group === "To confirm on site").length;  // marked ● on the settings below
@@ -1316,6 +1345,7 @@ async function viewSettings() {
   $("#search").onclick = run(async () => {
     $("#found").innerHTML = `<p class="muted">${t("setSearching")}</p>`;
     const r = await api("POST", "/api/settings/search");
+    if (!$("#found")) return;
     const cands = r.candidates.map((c, i) => `<tr><td><code>${esc(c.dir)}</code>
         ${i === 0 ? `<span class="badge b-Marked">${t("setBest")}</span>` : ""}${c.running ? ` <span class="badge b-Open">${t("setRunning")}</span>` : ""}</td>
         <td>${esc(c.bits || "?")}-bit</td><td class="muted">${esc(c.sources.join(", "))}</td>
@@ -1348,6 +1378,7 @@ async function viewSettings() {
   });
   $("#restart").onclick = run(async () => {
     await api("POST", "/api/restart");
+    current = {};
     main.innerHTML = `<div class="card"><p>${t("setRestarting")}</p></div>`;
     const t0 = Date.now();
     const wait = async () => {
