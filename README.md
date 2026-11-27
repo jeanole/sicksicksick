@@ -152,6 +152,8 @@ more entries than fit become several runs. Each plate keeps its own job and log 
   saved as `door_input_bit`), and *Find an output*: switches one output briefly (confirmation
   first) and saves it as `door_close_output_bit` if it closed the door. Saved settings take effect
   after a restart.
+- **Settings:** folder settings (`laser.ezcad_dir`, `backup.dir`) have *Choose folder*: the portal lists the
+  laser PC's drives and folders (only at the station) and marks folders that hold `MarkEzd.dll`.
 - Font: Barlow Semi Condensed (SIL OFL, `static/fonts/OFL.txt`), bundled so it works offline;
   Bahnschrift is the fallback.
 

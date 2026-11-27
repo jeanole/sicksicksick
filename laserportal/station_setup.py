@@ -13,6 +13,7 @@ import importlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -81,6 +82,58 @@ def dll_exports(path: str) -> Optional[set]:
         return out
     except (OSError, struct.error, ValueError):
         return None
+
+
+def folder_parent(path: str, windows: bool) -> Optional[str]:
+    """The folder one level up; "" = the list of drives (Windows), None = nothing above."""
+    import ntpath
+    import posixpath
+
+    if windows:
+        if re.fullmatch(r"[A-Za-z]:\\?", path):
+            return ""
+        if path.startswith("\\\\") and path.rstrip("\\").count("\\") <= 3:
+            return None  # \\server\share
+        head = ntpath.dirname(path.rstrip("\\/"))
+        return head + "\\" if re.fullmatch(r"[A-Za-z]:", head) else (head or None)
+    head = posixpath.dirname(path.rstrip("/")) or "/"
+    return None if path in ("/", "") else head
+
+
+def list_folders(path: str = "", mark_file: str = "MarkEzd.dll", limit: int = 400) -> Dict:
+    """One level of this PC's folders, for picking a folder in the browser (settings screen, station only).
+
+    path "" = the drives (Windows) or "/" (elsewhere). Each folder says whether it holds MARK_FILE.
+    """
+    def entry(p: str, name: str) -> Dict:
+        return {"name": name, "path": p, "marked": os.path.isfile(os.path.join(p, mark_file))}
+
+    if not path:
+        if sys.platform == "win32":
+            import string
+
+            drives = ["%s:\\" % c for c in string.ascii_uppercase if os.path.isdir("%s:\\" % c)]
+            return {"path": "", "parent": None, "marked": False, "folders": [entry(d, d) for d in drives]}
+        path = "/"
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isdir(path):
+        raise FileNotFoundError("no such folder: %s" % path)
+    folders, error = [], None
+    try:
+        with os.scandir(path) as it:
+            for e in it:
+                try:
+                    if e.is_dir() and not e.name.startswith((".", "$")) and e.name.lower() not in (
+                            "system volume information", "recovery", "config.msi"):
+                        folders.append(entry(e.path, e.name))
+                except OSError:
+                    continue
+    except PermissionError as e:
+        error = "no access: %s" % e
+    folders.sort(key=lambda f: (not f["marked"], f["name"].lower()))
+    parent = folder_parent(path, sys.platform == "win32")
+    return {"path": path, "parent": parent, "marked": os.path.isfile(os.path.join(path, mark_file)),
+            "folders": folders[:limit], "more": max(0, len(folders) - limit), "error": error}
 
 
 def port_free(port: int, host: str = "127.0.0.1") -> bool:

@@ -1175,6 +1175,8 @@ Object.assign(T.de, {
   setRunning: "läuft gerade", setBest: "bester Fund",
   setOk: "in Ordnung", setReadOnly: "nur lesbar", setUnclearMarked: "Einstellungen noch zu klären (unten markiert)",
   setSearchShort: "Findet MarkEzd.dll und liest den SDK-Header – übernommen wird erst beim Speichern.",
+  pickFolder: "Ordner wählen …", pickTitle: "Ordner wählen", pickUp: "Eine Ebene höher", pickThis: "Diesen Ordner wählen",
+  pickDrives: "Laufwerke", pickEmpty: "Keine Unterordner.", pickHasDll: "enthält MarkEzd.dll", pickMore: "{n} weitere nicht gezeigt",
 });
 Object.assign(T.en, {
   "nav.settings": "Settings", setChecks: "Checks", setRecheck: "Check again", setSearch: "Set up automatically",
@@ -1187,6 +1189,8 @@ Object.assign(T.en, {
   setRunning: "running now", setBest: "best find",
   setOk: "OK", setReadOnly: "read-only", setUnclearMarked: "settings still to confirm (marked below)",
   setSearchShort: "Finds MarkEzd.dll and reads the SDK header – nothing changes until you save.",
+  pickFolder: "Choose folder …", pickTitle: "Choose a folder", pickUp: "One level up", pickThis: "Choose this folder",
+  pickDrives: "Drives", pickEmpty: "No subfolders.", pickHasDll: "holds MarkEzd.dll", pickMore: "{n} more not shown",
 });
 
 const shown = (v) => (Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v));
@@ -1215,6 +1219,37 @@ function readInput(el, it) {
   return el.value;
 }
 
+/* Folder picker: the browser cannot hand over a local path, but the settings screen only works at the
+   laser PC, so the portal lists that PC's folders. Resolves to the chosen path, or null. */
+function pickFolder(start) {
+  const d = $("#dlg");
+  return new Promise((resolve) => {
+    let cur = null;
+    const show = run(async (path) => {
+      let r;
+      try { r = await api("GET", "/api/settings/folders?path=" + encodeURIComponent(path || "")); }
+      catch (e) { if (path) { r = await api("GET", "/api/settings/folders?path="); } else throw e; }
+      cur = r;
+      d.innerHTML = `<h2>${t("pickTitle")}</h2>
+        <p class="pickpath"><b>${esc(r.path || t("pickDrives"))}</b>${r.marked ? ` <span class="badge b-Marked">${t("pickHasDll")}</span>` : ""}</p>
+        <div class="row" style="margin:0 0 8px;justify-content:flex-start">${r.parent != null ? `<button type="button" class="small" id="pkUp">${t("pickUp")}</button>` : ""}</div>
+        <div class="picklist">${r.folders.length ? r.folders.map((f, i) => `<button type="button" data-i="${i}">
+            <span>${esc(f.name)}</span>${f.marked ? `<span class="badge b-Marked">MarkEzd.dll</span>` : ""}</button>`).join("")
+          : `<p class="muted">${r.error ? esc(r.error) : t("pickEmpty")}</p>`}
+          ${r.more ? `<p class="muted small-text">${tf("pickMore", { n: r.more })}</p>` : ""}</div>
+        <div class="row"><button type="button" id="pkCancel">${t("cancel")}</button>
+          <button type="button" class="primary" id="pkOk" ${r.path ? "" : "disabled"}>${t("pickThis")}</button></div>`;
+      d.querySelectorAll(".picklist button").forEach((b) => (b.onclick = () => show(r.folders[b.dataset.i].path)));
+      if ($("#pkUp")) $("#pkUp").onclick = () => show(r.parent);
+      $("#pkCancel").onclick = () => { d.close(); resolve(null); };
+      $("#pkOk").onclick = () => { d.close(); resolve(cur.path); };
+    });
+    d.onclose = () => resolve(null);
+    if (!d.open) d.showModal();
+    show(start);
+  });
+}
+
 async function viewSettings() {
   const s = await api("GET", "/api/settings");
   const main = $("#main");
@@ -1224,9 +1259,11 @@ async function viewSettings() {
   const name = (it) => it.key.split(".").pop();
   // Paths, the connection string and lists get a whole row; short values share one.
   const wide = (it) => it.type === "list" || /(^|_)dir$|file$|connection$/.test(name(it));
+  const isDir = (it) => it.editable && /(^|_)dir$/.test(name(it));
   const item = (it) => `<div class="sitem${wide(it) ? " wide" : ""}">
       <label title="${esc(it.help)}">${it.unclear ? `<span class="todo">●</span>` : ""}${esc(name(it))}</label>
-      ${settingInput(it, !s.can_save)}
+      ${isDir(it) ? `<div class="withbtn">${settingInput(it, !s.can_save)}<button type="button" class="pick" data-for="${esc(it.key)}" ${s.can_save ? "" : "disabled"}>${t("pickFolder")}</button></div>`
+        : settingInput(it, !s.can_save)}
       ${it.unclear ? `<div class="note">${esc(gist(it.help))}</div>` : ""}</div>`;
   const section = (sec) => {
     const edit = sec.items.filter((it) => it.editable), ro = sec.items.filter((it) => !it.editable);
@@ -1271,6 +1308,11 @@ async function viewSettings() {
     const d = el.closest("details");
     if (d) d.open = true;  // show what was filled in
   };
+  main.querySelectorAll("button.pick").forEach((b) => (b.onclick = run(async () => {
+    const input = main.querySelector(`[data-key="${CSS.escape(b.dataset.for)}"]`);
+    const chosen = await pickFolder(input.value.trim());
+    if (chosen) setField(b.dataset.for, chosen);
+  })));
   $("#search").onclick = run(async () => {
     $("#found").innerHTML = `<p class="muted">${t("setSearching")}</p>`;
     const r = await api("POST", "/api/settings/search");

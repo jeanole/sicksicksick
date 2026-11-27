@@ -556,6 +556,17 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         candidates = station_setup.find_ezcad(cfg)
         return {"candidates": candidates, "suggestions": station_setup.suggestions(cfg, candidates)}
 
+    @app.get("/api/settings/folders")
+    def settings_folders(path: str = "", _u: Dict = Depends(station_admin)):
+        """Subfolders of PATH on the laser PC, for the folder picker (only at the station)."""
+        from .. import station_setup
+
+        dll = settings_cfg().v["laser"]["dll_name"] if settings_path else "MarkEzd.dll"
+        try:
+            return station_setup.list_folders(path, dll)
+        except FileNotFoundError as e:
+            raise HTTPException(404, str(e))
+
     @app.put("/api/settings")
     def settings_save(body: Dict[str, Any], _u: Dict = Depends(station_admin)):
         from .. import station_setup

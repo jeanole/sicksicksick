@@ -204,6 +204,16 @@ ul.todo { margin:0; padding-left:20px; } ul.todo li { margin:4px 0; }
 .btn.small { min-height:40px; padding:0 14px; font-size:15px; }
 label.btn input[type=file] { display:none; }
 
+/* ---------------------------------------------------------------- folder picker */
+.withbtn { display:flex; gap:8px; align-items:center; min-width:0; }
+.withbtn input { flex:1; min-width:0; }
+.withbtn button { flex:none; white-space:nowrap; }
+dialog .pickpath { word-break:break-all; }
+.picklist { display:flex; flex-direction:column; gap:4px; max-height:min(50vh, 420px); overflow:auto; min-width:min(520px, 86vw);
+  border:1px solid var(--rule); border-radius:4px; padding:4px; background:var(--panel); }
+.picklist button { justify-content:space-between; min-height:44px; border-color:transparent; background:var(--white); font-weight:600; }
+.picklist button:hover { border-color:var(--ink); }
+
 /* ---------------------------------------------------------------- settings (desk screen: denser) */
 .settings .card { padding:12px 16px; margin-bottom:10px; }
 .settings h2 { font-size:18px; margin:0; }

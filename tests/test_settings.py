@@ -162,3 +162,30 @@ def test_command_output_in_another_code_page_does_not_crash():
 
     r = oscmd.run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'Regel \\x81bereinstimmen')"])
     assert r.returncode == 0 and r.stdout.startswith("Regel ") and r.stdout.endswith("bereinstimmen")
+
+
+def test_folder_picker_lists_subfolders_and_marks_the_dll(env, settings_file, tmp_path):
+    sic = tmp_path / "pick" / "SIC LASER PC 3.1.0 -E"
+    sic.mkdir(parents=True)
+    (sic / "MarkEzd.dll").write_bytes(b"MZ")
+    (tmp_path / "pick" / "other").mkdir()
+    (tmp_path / "pick" / ".hidden").mkdir()
+    station = login(TestClient(create_app(env["portal"], env["auth"], ["testclient"], settings_path=settings_file)),
+                    "admin", "admin-pass")
+    r = station.get("/api/settings/folders", params={"path": str(tmp_path / "pick")})
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert [(f["name"], f["marked"]) for f in got["folders"]] == [("SIC LASER PC 3.1.0 -E", True), ("other", False)]
+    assert got["parent"] == str(tmp_path) and got["marked"] is False
+    assert station.get("/api/settings/folders", params={"path": str(sic)}).json()["marked"] is True
+    assert station.get("/api/settings/folders", params={"path": str(tmp_path / "nope")}).status_code == 404
+    office = login(TestClient(create_app(env["portal"], env["auth"], [], settings_path=settings_file)), "admin", "admin-pass")
+    assert office.get("/api/settings/folders").status_code == 403  # only at the laser PC
+
+
+def test_folder_parent_on_windows():
+    p = station_setup.folder_parent
+    assert p("C:\\", True) == "" and p("C:\\Users", True) == "C:\\"
+    assert p("C:\\Users\\Laser\\Desktop", True) == "C:\\Users\\Laser"
+    assert p("\\\\srv\\share", True) is None
+    assert p("/", False) is None and p("/home", False) == "/"
