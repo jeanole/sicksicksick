@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import queue
@@ -157,14 +158,22 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     def events():
         q = c.subscribe()
 
-        def stream():
+        # Async, polling the queue: a blocking q.get() would hold one of the server's worker threads
+        # per open stream (one per browser tab), and with enough tabs /stop itself would wait.
+        async def stream():
             try:
+                idle = 0.0
                 while True:
                     try:
-                        event = q.get(timeout=15)
+                        event = q.get_nowait()
                     except queue.Empty:
-                        yield ": keep-alive\n\n"
+                        await asyncio.sleep(0.05)
+                        idle += 0.05
+                        if idle >= 15:
+                            idle = 0.0
+                            yield ": keep-alive\n\n"
                         continue
+                    idle = 0.0
                     yield "data: %s\n\n" % json.dumps(event)
             finally:
                 c.unsubscribe(q)

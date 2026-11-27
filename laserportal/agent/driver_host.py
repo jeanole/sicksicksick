@@ -18,6 +18,7 @@ it is killed mid-mark. The emergency stop remains the primary means (section 8).
 from __future__ import annotations
 
 import multiprocessing
+import os
 import threading
 import time
 from typing import Dict, List, Optional, Tuple
@@ -64,7 +65,15 @@ def child_main(cmd_conn, stop_conn, driver_name: str, kwargs: Dict) -> None:
             try:
                 msg = stop_conn.recv()
             except (EOFError, OSError):
-                return
+                # The agent is gone (ended, killed by End/Restart, crashed). Nobody else can stop
+                # a mark or red light that is running now, and this process would keep holding
+                # the board: stop the laser, then end.
+                try:
+                    driver.stop_mark()
+                except BaseException:  # noqa: B902 - nothing may keep this process alive
+                    pass
+                time.sleep(0.5)
+                os._exit(0)
             if msg == "stop":
                 reply = _reply(driver, driver.stop_mark)
                 if reply[0] == "crash":
@@ -208,6 +217,9 @@ class ProcessDriver(Driver):
 
     def set_text(self, name: str, value: str) -> None:
         self._call("set_text", name, value)
+
+    def check_text(self, value: str) -> Optional[str]:
+        return self._call("check_text", value)
 
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
         return self._call("preview_image", width, height)

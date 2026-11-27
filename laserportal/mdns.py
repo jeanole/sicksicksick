@@ -188,8 +188,37 @@ class Responder:
         except OSError as e:
             log.debug("mdns: send via %s failed: %s", via_ip, e)
 
+    REJOIN_SECONDS = 30.0
+
+    def rejoin(self) -> List[str]:
+        """Join the group on network cards that have an address now but did not at start (DHCP not
+        done at logon, cable plugged in later, a new address). Returns the addresses added."""
+        added = []
+        for ip in local_ipv4():
+            if ip in self.joined:
+                continue
+            try:
+                self._sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                                      socket.inet_aton(GROUP) + socket.inet_aton(ip))
+            except OSError as e:
+                log.debug("mdns: cannot join on %s: %s", ip, e)
+                continue
+            self.joined.add(ip)
+            added.append(ip)
+            self._send_multicast(answer_packet(self.fqdn, ip, TTL), ip)
+        if added:
+            log.info("mdns: now also answering on %s", ", ".join(added))
+        return added
+
     def _run(self) -> None:
+        next_rejoin = time.time() + self.REJOIN_SECONDS
         while not self._stop.is_set():
+            if time.time() >= next_rejoin:
+                next_rejoin = time.time() + self.REJOIN_SECONDS
+                try:
+                    self.rejoin()
+                except Exception as e:  # noqa: BLE001 - answering on the known cards goes on
+                    log.debug("mdns: rejoin failed: %s", e)
             try:
                 data, (src, sport) = self._sock.recvfrom(9000)
             except socket.timeout:

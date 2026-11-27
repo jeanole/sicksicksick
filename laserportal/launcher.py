@@ -67,11 +67,25 @@ def load(path: str):
     return cfg
 
 
+def rotating_log(path: str) -> logging.Handler:
+    """A log file that is moved to .1 (up to .5) at 5 MB: a PC that runs for months must not fill its disk."""
+    import logging.handlers
+
+    return logging.handlers.RotatingFileHandler(path, maxBytes=5_000_000, backupCount=5, encoding="utf-8")
+
+
+def quiet_http_client_logs() -> None:
+    """The portal asks the agent every few seconds; a line per request would bury what matters in the
+    log. Problems of those requests are still logged (WARNING and above), and by the portal itself."""
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def setup_logging(cfg, name: str) -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
-        handlers=[logging.StreamHandler(),
-                  logging.FileHandler(os.path.join(cfg.data_dir, "logs", name + ".log"), encoding="utf-8")])
+        handlers=[logging.StreamHandler(), rotating_log(os.path.join(cfg.data_dir, "logs", name + ".log"))])
+    quiet_http_client_logs()
 
 
 # ------------------------------------------------------------------------------------ init / check
@@ -159,11 +173,28 @@ def _exit_with_parent() -> None:
     if not pid:
         return
 
+    handle = None
+    if sys.platform == "win32":
+        import ctypes
+
+        # A handle opened now keeps the parent's process id from being given to another process
+        # (asking by id every few seconds could find an unrelated program and never stop).
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = ctypes.c_void_p
+        k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        handle = k32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            log.warning("the program that started the agent is already gone; agent stops")
+            os._exit(0)
+
     def watch():
-        while _process_alive(pid):
-            time.sleep(2)
+        if handle:
+            k32.WaitForSingleObject(handle, 0xFFFFFFFF)  # INFINITE: returns when the parent ends
+        else:
+            while _process_alive(pid):
+                time.sleep(2)
         log.warning("the program that started the agent has ended; agent stops")
-        os._exit(0)  # the DLL's child process ends with its pipes
+        os._exit(0)  # the DLL's child process ends with its pipes (and stops the laser)
 
     threading.Thread(target=watch, name="parent-watch", daemon=True).start()
 
@@ -249,15 +280,26 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
     if hasattr(app, "state"):
         app.state.request_restart = lambda: stop(True)  # the Settings screen's "Restart now"
     lan = lan_urls(host, port, mdns_name, url.split(":", 1)[0])
-    responder = None
+    mdns = {"responder": None}
+    mdns_stop = threading.Event()
     if lan and mdns_name:
         from .mdns import Responder
 
         try:
-            responder = Responder(mdns_name).start()
+            mdns["responder"] = Responder(mdns_name).start()
         except Exception as e:  # the portal stays reachable by the PC's name and IP
-            log.warning("name %s.local not announced: %s", mdns_name, e)
-            lan = lan[1:]
+            log.warning("name %s.local not announced: %s; trying again every 30 s", mdns_name, e)
+            lan = lan[1:]  # not shown as an address while it does not work
+
+            def retry():  # e.g. no network address yet at logon: announce once there is one
+                while not mdns_stop.wait(30):
+                    try:
+                        mdns["responder"] = Responder(mdns_name).start()
+                        return
+                    except Exception as e2:  # noqa: BLE001
+                        log.debug("mdns: still not possible: %s", e2)
+
+            threading.Thread(target=retry, name="mdns-retry", daemon=True).start()
     if lan:
         print("Office PCs: %s" % "  or  ".join(lan), flush=True)
     tray = None
@@ -279,7 +321,8 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
                 sockets = listen_sockets(port, v4=host, v6=None)
             else:
                 sockets = None  # an unusual setting: uvicorn binds it itself
-        except OSError as e:
+        except (OSError, OverflowError) as e:
+            log.error("cannot listen on port %s: %s", port, e)  # the console may close at once
             sys.exit(port_taken_message(port, e))
         if sockets:
             server.run(sockets=sockets)
@@ -288,8 +331,9 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
     finally:
         if tray:
             tray.close()
-        if responder:
-            responder.stop()
+        mdns_stop.set()
+        if mdns["responder"]:
+            mdns["responder"].stop()
     return wanted["restart"]
 
 
@@ -301,7 +345,8 @@ def run_portal(cfg, open_browser: bool = False) -> bool:
     pc = cfg.portal()
     _db, auth, portal = build(pc)
     portal.start_background()
-    app = create_app(portal, auth, pc.station_hosts, secure_cookie=bool(pc.ssl_certfile), settings_path=cfg.path)
+    app = create_app(portal, auth, pc.station_hosts, secure_cookie=bool(pc.ssl_certfile), settings_path=cfg.path,
+                     log_dir=os.path.join(cfg.data_dir, "logs"), extra_logs=[_startup_log_path()])
     url = web_url("127.0.0.1", pc.port, "https" if pc.ssl_certfile else "http")
     return serve(app, pc.host, pc.port, url, ssl_certfile=pc.ssl_certfile, ssl_keyfile=pc.ssl_keyfile,
                  open_browser=open_browser, mdns_name=pc.mdns_name)
@@ -340,16 +385,27 @@ def cmd_run(path: str) -> bool:
     state = {"proc": None}
 
     def supervise():
+        delay = 5.0
         while not stop.is_set():
             env = dict(os.environ, LASERPORTAL_PARENT_PID=str(os.getpid()))
-            state["proc"] = subprocess.Popen(self_command("agent", "--config", cfg.path), env=env)
+            started = time.time()
+            try:
+                state["proc"] = subprocess.Popen(self_command("agent", "--config", cfg.path), env=env)
+            except Exception:  # noqa: BLE001 - e.g. the exe quarantined or replaced: keep trying
+                log.exception("agent could not be started; trying again in %.0f s", delay)
+                stop.wait(delay)
+                delay = min(delay * 2, 60.0)
+                continue
             log.info("agent started (pid %s)", state["proc"].pid)
             while state["proc"].poll() is None and not stop.is_set():
                 time.sleep(0.5)
             if stop.is_set():
                 break
-            log.warning("agent ended with code %s; restarting in 5 s", state["proc"].returncode)
-            stop.wait(5)
+            # Ending again and again (port taken, broken DLL): wait longer each time, up to a minute;
+            # after a run of more than a minute, from 5 s again.
+            delay = 5.0 if time.time() - started > 60 else min(delay * 2, 60.0)
+            log.warning("agent ended with code %s; restarting in %.0f s", state["proc"].returncode, delay)
+            stop.wait(delay)
 
     import signal
 
@@ -401,8 +457,17 @@ def cmd_install(path: str) -> int:
     cfg = load(path)
     _remove_old_install()
     cmd = subprocess.list2cmdline(self_command("run", "--config", cfg.path))
-    with open(_startup_file(), "w", encoding="utf-8") as f:
-        f.write('@echo off\r\ncd /d "%s"\r\nstart "%s" %s\r\n' % (program_dir(), APP_NAME, cmd))
+    # cmd.exe reads a batch file in the console's (OEM) code page, not UTF-8: a folder like
+    # C:\Users\Jürgen must be written in it, and a % in a path doubled.
+    script = '@echo off\r\ncd /d "%s"\r\nstart "%s" %s\r\n' % (
+        program_dir().replace("%", "%%"), APP_NAME, cmd.replace("%", "%%"))
+    try:
+        data = script.encode("oem")
+    except UnicodeEncodeError:
+        sys.exit("The program's folder %s has characters a batch file cannot hold: move the folder "
+                 "(e.g. to C:\\SickShitServer) and run install again." % program_dir())
+    with open(_startup_file(), "wb") as f:
+        f.write(data)
     print("Starts at logon of %s: %s" % (os.environ.get("USERNAME", "this user"), _startup_file()))
     b = cfg.v["backup"]
     if b["dir"]:
@@ -428,10 +493,15 @@ def _install_firewall(cfg) -> None:
         return
     print("Firewall: allowing office PCs in - Windows asks for admin rights ...")
     lines = winfw.rule_commands(pc.port, bool(pc.mdns_name), winfw.program_path())
-    winfw.run_elevated(lines)
+    ok = winfw.run_elevated(lines)
     rules = [winfw.PORTAL_RULE] + ([winfw.MDNS_RULE] if pc.mdns_name else [])
     missing = [r for r in rules if not winfw.rule_exists(r)]
-    if missing:
+    if not ok and not missing:
+        # Old rules exist, but the new ones were not written (admin prompt refused): they may be
+        # for another port or program.
+        print("Firewall: the admin prompt was refused or failed; the existing rules may not match "
+              "port %d. Run install again and confirm the prompt." % pc.port)
+    elif missing:
         print("Firewall rule(s) not created: %s. Run install again and confirm the admin prompt,\n"
               "or click 'Allow' when Windows asks on the first start." % ", ".join(missing))
     else:
@@ -541,7 +611,9 @@ def menu(path: str) -> None:
                 print("%s  (Ctrl+C / Fenster schließen = stop)" % web_url("127.0.0.1", load(path).v["station"]["port"]))
                 if cmd_run(path):
                     _restart_self("run", "--config", path)
-                    return
+                # Ended from the tray: end the program too. Its server threads, the agent's port and
+                # background loops would otherwise stay behind and get in the way of the next start.
+                return
             elif choice == "3":
                 cmd_check(path)
             elif choice == "4":
@@ -569,16 +641,55 @@ def menu(path: str) -> None:
                 demo_dir = os.path.join(program_dir(), "demo-data")
                 if demo_main(demo_dir, open_browser=True):
                     _restart_self("demo", "--dir", demo_dir)
-                    return
+                return  # as for 2: the demo's servers end with the program
         except SystemExit as e:  # a command that stops with a message must not close the window
             if e.code not in (None, 0):
                 print(e.code if isinstance(e.code, str) else "")
         except KeyboardInterrupt:
             pass
+        except Exception as e:  # noqa: BLE001 - e.g. no write access in Program Files: say so, stay
+            import traceback
+
+            traceback.print_exc()
+            _log_startup_error("menu %s" % choice, e)
         _ask(t["enter"])
 
 
+def _startup_log_path() -> str:
+    return os.path.join(program_dir(), "startup-error.log")
+
+
+def _log_startup_error(what: str, err) -> None:
+    """Why the program stopped, in a file next to it: started at logon its window closes at once."""
+    import traceback
+
+    if not FROZEN:  # from source the console stays open; no file in the working folder
+        return
+    text = err if isinstance(err, str) else "".join(traceback.format_exception(type(err), err, err.__traceback__))
+    try:
+        with open(_startup_log_path(), "a", encoding="utf-8") as f:
+            f.write("%s %s %s\n%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), __version__, what, text.rstrip()))
+    except OSError:
+        pass
+
+
 def main(argv: Optional[List[str]] = None) -> None:
+    """Any stop with a message or an error is also written to startup-error.log (see _main)."""
+    raw = list(sys.argv[1:] if argv is None else argv)
+    try:
+        _main(raw)
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            _log_startup_error(" ".join(raw[:1]) or "menu", e.code)
+        raise
+    except KeyboardInterrupt:
+        raise
+    except Exception as e:  # noqa: BLE001
+        _log_startup_error(" ".join(raw[:1]) or "menu", e)
+        raise
+
+
+def _main(raw: List[str]) -> None:
     import multiprocessing
 
     multiprocessing.freeze_support()  # the DLL's child process starts this program again
@@ -605,7 +716,6 @@ def main(argv: Optional[List[str]] = None) -> None:
     sp = sub.add_parser("check-header")
     sp.add_argument("header")
 
-    raw = list(sys.argv[1:] if argv is None else argv)
     if "smoke-test" in raw:  # everything after it belongs to the smoke test, unchanged
         i = raw.index("smoke-test")
         pre = p.parse_args(raw[:i])

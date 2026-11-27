@@ -55,9 +55,8 @@ def valid_date(s: Optional[str]) -> Optional[str]:
     """'YYYY-MM-DD' or None; raises ValueError otherwise."""
     if s is None or str(s).strip() == "":
         return None
-    s = str(s).strip()
-    dt.datetime.strptime(s, "%Y-%m-%d")
-    return s
+    # Stored zero-padded ("2026-9-1" -> "2026-09-01"): due dates are compared as text.
+    return dt.datetime.strptime(str(s).strip(), "%Y-%m-%d").date().isoformat()
 
 
 def build_groups(items: List[Dict], group_info: Callable[[Optional[str]], Dict]) -> List[Dict]:

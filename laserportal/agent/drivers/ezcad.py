@@ -49,6 +49,9 @@ ERROR_NAMES = {
 }
 USERSTOP = 8
 NAME_BUFFER = 256
+# lmc1_GetTextByName writes the object's whole text with no length argument: room for the
+# largest code a field may hold (a Data Matrix takes up to 1556 bytes) and long sample texts.
+TEXT_BUFFER = 16384
 
 # function: (return type, [argument types]) in C terms. Must stay identical to C_SIGS in
 # tools/smoke_test.py (tests/test_ezcad_sigs.py checks it); `smoke_test.py --check-header`
@@ -99,7 +102,8 @@ class EzCadDriver(Driver):
         if string_encoding not in ("unicode", "ansi"):
             raise ValueError("string_encoding must be unicode or ansi")
         # Every DLL call, written BEFORE it runs: after a hang the last line names the call.
-        self.trace_path = trace_path
+        # Absolute now: _load() changes the working directory to the EzCad folder.
+        self.trace_path = os.path.abspath(trace_path) if trace_path else ""
         self.ezcad_dir = os.path.abspath(ezcad_dir)
         self.dll_path = os.path.join(self.ezcad_dir, dll_name)
         self.owner_window = owner_window
@@ -143,8 +147,18 @@ class EzCadDriver(Driver):
     def _s(self, text: str):
         return text.encode("mbcs") if self.ansi else text
 
-    def _buf(self):
-        return ctypes.create_string_buffer(NAME_BUFFER) if self.ansi else ctypes.create_unicode_buffer(NAME_BUFFER)
+    def _buf(self, size: int = NAME_BUFFER):
+        return ctypes.create_string_buffer(size) if self.ansi else ctypes.create_unicode_buffer(size)
+
+    def check_text(self, value: str) -> Optional[str]:
+        if "\x00" in value:
+            return "contains a NUL character"
+        if self.ansi:
+            try:
+                value.encode("mbcs")
+            except UnicodeEncodeError as e:
+                return "character %r cannot be marked by this DLL (ANSI code page)" % value[e.start:e.end]
+        return None
 
     def _text(self, buf) -> str:
         return buf.value.decode("mbcs") if self.ansi else buf.value
@@ -205,7 +219,7 @@ class EzCadDriver(Driver):
             if not hasattr(dll, "lmc1_GetTextByName"):  # 2009 SDK: cannot tell text objects apart
                 objects.append(TextObject(name, None, None))
                 continue
-            text_buf = self._buf()
+            text_buf = self._buf(TEXT_BUFFER)
             if self._raw("lmc1_GetTextByName", self._s(name), text_buf) != 0:
                 continue  # named, but not a text object (NOTTEXT)
             # The SDK gives no reliable flag for variable text (serial/date); the
@@ -261,12 +275,12 @@ class EzCadDriver(Driver):
         return ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0) if box else None
 
     def red_light_once(self) -> None:
-        code = self._load().lmc1_RedLightMark()
+        code = self._raw("lmc1_RedLightMark")  # traced: a hang names the call
         if code not in (0, USERSTOP):
             raise DriverError("lmc1_RedLightMark", code, ERROR_NAMES.get(code, ""))
 
     def mark(self) -> None:
-        code = self._load().lmc1_Mark(False)
+        code = self._raw("lmc1_Mark", False)
         if code not in (0, USERSTOP):
             raise DriverError("lmc1_Mark", code, ERROR_NAMES.get(code, ""))
 

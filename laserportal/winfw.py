@@ -44,8 +44,10 @@ def rule_exists(name: str) -> bool:
 def run_elevated(lines: List[str], timeout_s: int = 120) -> bool:
     """Run the command lines in one admin cmd.exe (Windows asks the user). False if refused or failed."""
     fd, path = tempfile.mkstemp(suffix=".cmd", prefix="sickshitserver-fw-")
-    with os.fdopen(fd, "w") as f:
-        f.write("@echo off\r\n" + "\r\n".join(lines) + "\r\nexit /b %errorlevel%\r\n")
+    # cmd.exe reads the batch file in the OEM code page: a path like C:\Users\Jürgen\... must be
+    # written in it, or the rule is bound to a program that does not exist.
+    with os.fdopen(fd, "wb") as f:
+        f.write(("@echo off\r\n" + "\r\n".join(lines) + "\r\nexit /b %errorlevel%\r\n").encode("oem", "replace"))
     try:
         return _shell_execute_runas("cmd.exe", '/c "%s"' % path, timeout_s)
     finally:

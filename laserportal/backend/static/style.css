@@ -366,3 +366,12 @@ dialog .pickpath { word-break:break-all; }
   .plan .pitem { flex-wrap:wrap; }
   .plan .pvals { order:5; flex-basis:100%; padding-left:4px; }
 }
+
+/* ---------------------------------------------------------------- logs (admins) */
+.logbar { align-items:end; gap:10px 14px; }
+.logbar input[type=search] { flex:1 1 200px; }
+.logview { margin:0; max-height:70vh; overflow:auto; font:500 13px/1.4 Consolas, "Cascadia Mono", "Courier New", monospace;
+  white-space:pre-wrap; word-break:break-word; }
+.logview > div { padding:2px 6px; border-bottom:1px solid var(--hover); }
+.logview .lwarn { background:var(--amber-soft); }
+.logview .lerr { background:var(--stop-soft); color:var(--stop); }

@@ -151,8 +151,17 @@ def read_settings_file(path: str) -> Tuple[Dict, bool]:
     Then every backslash that is not \\, \" or \uXXXX is taken literally. Any other mistake is
     reported with its line, so it can be found in Notepad.
     """
-    with open(path, "r", encoding="utf-8-sig") as f:
-        text = f.read()
+    with open(path, "rb") as f:
+        raw = f.read()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):  # Notepad's "Unicode"
+        text = raw.decode("utf-16")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError as e:
+            line = raw[:e.start].count(b"\n") + 1
+            raise ValueError("line %d: not UTF-8 text (an umlaut saved as ANSI?). In Notepad: Save as, "
+                             "Encoding UTF-8. Or use the settings screen in the portal." % line)
     try:
         return json.loads(text), False
     except json.JSONDecodeError as e:
@@ -185,17 +194,37 @@ class AppConfig:
     @classmethod
     def load(cls, path: str) -> "AppConfig":
         data, lone = read_settings_file(path)
+        if not isinstance(data, dict):
+            raise ValueError("%s must hold one JSON object: { \"station\": {...}, ... }" % path)
         unknown = []
+        defaults = _strip_comments(DEFAULTS)
         for section, values in _strip_comments(data).items():
-            if section not in _strip_comments(DEFAULTS):
+            if section not in defaults:
                 unknown.append(section)
-            elif isinstance(values, dict):
-                unknown += ["%s.%s" % (section, k) for k in values if k not in _strip_comments(DEFAULTS)[section]]
+            elif isinstance(defaults[section], dict):
+                if not isinstance(values, dict):
+                    raise ValueError("%s: \"%s\" must be an object { ... }" % (path, section))
+                unknown += ["%s.%s" % (section, k) for k in values if k not in defaults[section]]
         if unknown:
             raise ValueError("unknown setting(s) in %s: %s" % (path, ", ".join(unknown)))
         cfg = cls(path, data)
         cfg.lone_backslashes = lone
+        cfg.check_values()
         return cfg
+
+    def check_values(self) -> None:
+        """Wrong value types and impossible ports, found now with the setting's name, instead of a
+        traceback when the server starts (or an agent that crashes every few seconds)."""
+        try:
+            portal, agent = self.portal(), self.agent()
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
+            raise ValueError("%s: a setting has a value of the wrong kind (%s)" % (self.path, e))
+        for key, port in (("station.port", portal.port), ("station.agent_port", agent.port)):
+            if not 1 <= port <= 65535:
+                raise ValueError("%s: %s must be 1..65535, not %d" % (self.path, key, port))
+        if portal.port == agent.port:
+            raise ValueError("%s: station.port and station.agent_port must differ (both %d)"
+                             % (self.path, portal.port))
 
     @staticmethod
     def write_default(path: str) -> Dict:
@@ -277,6 +306,8 @@ class AppConfig:
         c.host = st["listen"]
         c.port = int(st["port"])
         c.mdns_name = (st.get("mdns_name") or "").strip()
+        if c.mdns_name.lower().endswith(".local"):  # "laser.local" means the name "laser"
+            c.mdns_name = c.mdns_name[:-6]
         c.ssl_certfile = st["ssl_certfile"]
         c.ssl_keyfile = st["ssl_keyfile"]
         c.session_hours = float(st["session_hours"])

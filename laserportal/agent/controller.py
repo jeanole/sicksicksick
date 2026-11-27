@@ -14,7 +14,10 @@ Spec section 5:
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
+import functools
 import logging
+import math
 import os
 import queue
 import re
@@ -26,6 +29,7 @@ from typing import Callable, Dict, List, Optional
 from ..common import states as S
 from ..common.preview import layout_svg, values_svg
 from ..common.validation import FieldSpec, validate_fields
+from .driver_host import DIED, HUNG
 from .drivers.base import TEST_TEXTS, Driver, DriverError
 
 log = logging.getLogger("laserportal.agent")
@@ -33,9 +37,19 @@ log = logging.getLogger("laserportal.agent")
 NO_ALIGN = {"dx": 0.0, "dy": 0.0, "angle": 0.0, "cx": 0.0, "cy": 0.0}
 ALIGN_LIMIT_MM = 50.0   # sanity limits for the alignment nudges
 ALIGN_LIMIT_DEG = 45.0
+PLACE_LIMIT_MM = 1000.0  # a plate's place in a run: far beyond any lens field, but finite
 
 # A DLL call that takes longer than this is treated as a hang (risk table, section 11).
 DEFAULT_CALL_TIMEOUT = 30.0
+
+
+def _serialised(fn):
+    """Run a state-changing command under the controller's command lock (see Controller._op_lock)."""
+    @functools.wraps(fn)
+    def wrapper(self, *a, **kw):
+        with self._op():
+            return fn(self, *a, **kw)
+    return wrapper
 
 
 class AgentError(Exception):
@@ -93,6 +107,7 @@ class Attempt:
     error_code: Optional[int] = None
     error_message: Optional[str] = None
     acked: bool = False
+    closed: bool = field(default=False, repr=False)  # its result is set (see Controller._close)
     # One entry per plate of the run: slot, key, values, result (marked | stopped | failed |
     # not_fired), error_code, error_message, started_at, finished_at.
     slots: List[Dict] = field(default_factory=list)
@@ -133,6 +148,14 @@ class LoadedJob:
     def values(self) -> Dict[str, str]:
         return self.slots[0]["values"]
 
+    def texts_of(self, sl: Dict) -> Dict[str, str]:
+        """The texts to set for one plate of a run: every object any plate fills, so a value
+        of the plate before (an optional field this plate leaves out) is not marked again."""
+        names = []
+        for other in self.slots:
+            names.extend(n for n in other["values"] if n not in names)
+        return {n: sl["values"].get(n, "") for n in names}
+
     @property
     def multi(self) -> bool:
         return len(self.slots) > 1 or any(sl["dx"] or sl["dy"] for sl in self.slots)
@@ -162,6 +185,7 @@ class Controller:
         call_timeout: float = DEFAULT_CALL_TIMEOUT,
         input_poll_seconds: float = 1.0,
         keep_attempts: int = 200,
+        mark_timeout: Optional[float] = None,
     ):
         self.driver = driver
         self.template_dir = os.path.abspath(template_dir)
@@ -175,9 +199,17 @@ class Controller:
         self.board_owner_check = board_owner_check
         self.call_timeout = call_timeout
         self.keep_attempts = keep_attempts
+        # Seconds per plate after which a mark that has not returned is ended (fault). Only needed
+        # without the driver process, which kills itself on a hung mark (ProcessDriver.mark_timeout).
+        self.mark_timeout = mark_timeout
 
         self.worker = Worker()
         self._lock = threading.RLock()
+        # Commands that change the board's state (connect, disconnect, reset, load, unload, mark,
+        # red light, outputs) run one at a time: each checks the state, works, then sets the new
+        # state, and two at once could both pass the check (e.g. two Marks firing the same plate).
+        # Stop never takes it. Re-entrant: e.g. an output pulse ends and restarts the red light.
+        self._op_lock = threading.RLock()
         self.state = S.OFFLINE
         self.job: Optional[LoadedJob] = None
         self.last_error: Optional[Dict] = None
@@ -227,6 +259,15 @@ class Controller:
 
     # -- helpers ------------------------------------------------------------------
 
+    @contextlib.contextmanager
+    def _op(self):
+        if not self._op_lock.acquire(timeout=self.call_timeout + 10):
+            raise AgentError(409, "another laser command is still running")
+        try:
+            yield
+        finally:
+            self._op_lock.release()
+
     def _require(self, *allowed: str) -> None:
         if self.state not in allowed:
             raise AgentError(409, "not allowed in state %s (needs %s)" % (self.state, " or ".join(allowed)))
@@ -247,6 +288,15 @@ class Controller:
         log.error("fault in %s: code %s, %s", call, code, message)
         with self._lock:
             self.job = None
+            was_preview = self.state == S.PREVIEW
+        # A running red light must end with the fault: its loop would hold the worker (and the
+        # board) and every later call, Reset included, would time out behind it.
+        self._preview_stop.set()
+        if was_preview:
+            try:
+                self.driver.stop_mark()
+            except Exception as e:  # noqa: BLE001 - best effort
+                log.warning("stop of the red light after a fault failed: %s", e)
         self._set_state(S.ERROR)
 
     def start_pressed(self) -> Optional[bool]:
@@ -273,12 +323,17 @@ class Controller:
                 value = self.worker.run(self.driver.read_inputs, timeout=self.call_timeout)
             except Exception:  # noqa: BLE001 - polling is best effort
                 continue
-            if value != self.inputs:
-                self.inputs = value
-                self._emit({"type": "state", **self.status()})
+            try:
+                if value != self.inputs:
+                    self.inputs = value
+                    self._emit({"type": "state", **self.status()})
+            except Exception:  # noqa: BLE001 - the door and start button must keep updating
+                log.exception("input poll")
 
     def _has_unacked(self) -> Optional[Attempt]:
-        for a in self.attempts.values():
+        with self._lock:  # mark() adds attempts from another thread
+            attempts = list(self.attempts.values())
+        for a in attempts:
             if a.done.is_set() and not a.acked:
                 return a
         return None
@@ -314,6 +369,7 @@ class Controller:
 
     # -- board ownership ----------------------------------------------------------
 
+    @_serialised
     def connect(self) -> Dict:
         with self._lock:
             self._require(S.OFFLINE)
@@ -330,6 +386,7 @@ class Controller:
             self.outputs = None
         return self.status()
 
+    @_serialised
     def disconnect(self) -> Dict:
         with self._lock:
             if self.state == S.MARKING:
@@ -338,6 +395,8 @@ class Controller:
                 return self.status()
         if self.state == S.PREVIEW:
             self._end_preview()
+        elif self.state == S.ERROR:
+            self._preview_stop.set()  # a red light still running after a fault
         try:
             self.worker.run(self.driver.close, timeout=self.call_timeout)
         except Exception as e:  # noqa: BLE001 - releasing must not fail halfway
@@ -348,9 +407,11 @@ class Controller:
         self._set_state(S.OFFLINE)
         return self.status()
 
+    @_serialised
     def reset(self) -> Dict:
         with self._lock:
             self._require(S.ERROR)
+        self._preview_stop.set()  # a red light still running after a fault would hold the worker
         try:
             self.worker.run(self.driver.close, timeout=self.call_timeout)
         except Exception as e:  # noqa: BLE001
@@ -363,12 +424,28 @@ class Controller:
 
     # -- outputs: motorized door, finding an output on site -------------------------
 
+    @_serialised
     def _pulse(self, bit: int, ms: int, what: str) -> Dict:
         """Switch output BIT on, and off again after MS (0 = leave it on). Other outputs keep their state."""
         if not 0 <= int(bit) <= 15:
             raise AgentError(422, "output bit must be 0..15")
         with self._lock:
             self._require(S.IDLE, S.LOADED, S.PREVIEW)
+            resume_preview = self.state == S.PREVIEW
+        if resume_preview:
+            # The red-light loop holds the one worker thread until it is stopped: queued behind
+            # it the pulse would time out and fault the agent. Pause it, pulse, then go on.
+            self.preview_stop()
+            if self.state != S.LOADED:
+                raise AgentError(409, "state changed to %s" % self.state)
+        try:
+            self._pulse_now(bit, ms, what)
+        finally:
+            if resume_preview and self.state == S.LOADED:
+                self.preview_start()
+        return self.status()
+
+    def _pulse_now(self, bit: int, ms: int, what: str) -> Dict:
         mask = 1 << int(bit)
 
         def work():
@@ -424,6 +501,7 @@ class Controller:
                 self.driver.set_text(name, value)
         return restore
 
+    @_serialised
     def inspect_template(self, template: str) -> Dict:
         """Load an .ezd file and list its named text objects. In Idle, or Loaded (the job is put back)."""
         path = self._template_path(template)
@@ -440,6 +518,7 @@ class Controller:
         objects = self._dll(work)
         return {"template": template, "objects": [asdict(o) for o in objects]}
 
+    @_serialised
     def make_test_template(self, template: str) -> Dict:
         """Create a test .ezd in the template folder through the DLL, then list its objects (Idle or Loaded)."""
         if not re.fullmatch(r"[A-Za-z0-9_\-]{1,80}\.ezd", template):
@@ -471,6 +550,7 @@ class Controller:
 
     # -- jobs ---------------------------------------------------------------------
 
+    @_serialised
     def load_job(self, job_id: str, template: str, values: Optional[Dict[str, str]] = None,
                  fields: Optional[List[Dict]] = None, slots: Optional[List[Dict]] = None,
                  plate: Optional[Dict] = None, align: Optional[Dict] = None) -> Dict:
@@ -487,6 +567,11 @@ class Controller:
                   "dx": float(sl.get("dx") or 0), "dy": float(sl.get("dy") or 0)} for i, sl in enumerate(slots)]
         if not slots:
             raise AgentError(422, "no plates to load")
+        for sl in slots:
+            if not all(math.isfinite(sl[k]) and abs(sl[k]) <= PLACE_LIMIT_MM for k in ("dx", "dy")):
+                raise AgentError(422, "plate place beyond %.0f mm" % PLACE_LIMIT_MM)
+            if any("\x00" in str(v) for v in sl["values"].values()):
+                raise AgentError(422, "a value contains a NUL character")
         single = len(slots) == 1
 
         def errors_of(results):
@@ -513,6 +598,16 @@ class Controller:
             bad_ = errors_of([validate_fields(sl["values"], specs, known_objects=names) for sl in slots])
             if bad_:
                 return {"errors": bad_}
+            # Text the DLL cannot take (e.g. outside its ANSI code page) is refused here, as a
+            # field error: set_text would fail with a driver error and fault the board.
+            enc = {}
+            for sl in slots:
+                for name, value in sl["values"].items():
+                    why = self.driver.check_text(str(value))
+                    if why:
+                        enc.setdefault(sl["key"], {}).setdefault(name, []).append(why)
+            if enc:
+                return {"errors": enc[slots[0]["key"]] if single else enc}
             for name, value in slots[0]["values"].items():
                 self.driver.set_text(name, value)
             if not (job.align["cx"] or job.align["cy"]):
@@ -546,6 +641,8 @@ class Controller:
         for k, v in (align or {}).items():
             if k in a and v is not None:
                 a[k] = float(v)
+        if not all(math.isfinite(x) for x in a.values()):  # NaN passes every "abs(x) > limit" test
+            raise AgentError(422, "alignment must be a finite number")
         if abs(a["dx"]) > ALIGN_LIMIT_MM or abs(a["dy"]) > ALIGN_LIMIT_MM or abs(a["angle"]) > ALIGN_LIMIT_DEG:
             raise AgentError(422, "alignment beyond %.0f mm / %.0f degrees" % (ALIGN_LIMIT_MM, ALIGN_LIMIT_DEG))
         return a
@@ -567,6 +664,7 @@ class Controller:
         self._emit({"type": "state", **self.status()})
         return self.status()
 
+    @_serialised
     def unload_job(self) -> Dict:
         with self._lock:
             self._require(S.LOADED, S.IDLE)
@@ -576,6 +674,7 @@ class Controller:
 
     # -- red light ----------------------------------------------------------------
 
+    @_serialised
     def preview_start(self) -> Dict:
         with self._lock:
             self._require(S.LOADED)
@@ -594,7 +693,7 @@ class Controller:
                             break
                         if sl is not None:  # outline each plate's place in turn
                             if job.multi:
-                                for name, value in sl["values"].items():
+                                for name, value in job.texts_of(sl).items():
                                     self.driver.set_text(name, value)
                             self._place(job, sl)
                             moved = True
@@ -628,7 +727,12 @@ class Controller:
 
     def _end_preview(self) -> None:
         self._preview_stop.set()
-        self.driver.stop_mark()  # aborts the pass that is running
+        try:
+            self.driver.stop_mark()  # aborts the pass that is running
+        except DriverError as e:
+            # No lmc1_StopMark (2009 SDK) or no answer: the loop still ends after this pass,
+            # and the red light must never be impossible to leave.
+            log.warning("stop of the red-light pass failed: %s", e)
         fut = self._preview_future
         if fut is not None:
             try:
@@ -642,19 +746,24 @@ class Controller:
         with self._lock:
             self._require(S.PREVIEW)
         self._end_preview()
-        if self.state == S.PREVIEW:
+        with self._lock:
+            # A pass that failed just now has faulted the agent (Error, no job): keep that.
+            back = self.state == S.PREVIEW and self.job is not None
+        if back:
             self._set_state(S.LOADED)
         return self.status()
 
     # -- marking ------------------------------------------------------------------
 
+    @_serialised
     def mark(self, attempt_id: str) -> Dict:
         with self._lock:
             self._require(S.LOADED)
             if attempt_id in self.attempts:
                 raise AgentError(409, "attempt id %s already used" % attempt_id)
             job = self.job
-            assert job is not None
+            if job is None:
+                raise AgentError(409, "no job loaded")
         if self.door_input_bit is not None:
             self.inputs = self._dll(self.driver.read_inputs)
             if self.door_open():
@@ -666,13 +775,16 @@ class Controller:
                           "result": None, "error_code": None, "error_message": None,
                           "started_at": None, "finished_at": None} for i, sl in enumerate(job.slots)]
         with self._lock:
-            if self.state != S.LOADED:
+            if self.state != S.LOADED or self.job is not job:
                 raise AgentError(409, "state changed to %s" % self.state)
             self.attempts[attempt_id] = attempt
             self._current_attempt = attempt
             self._stop_requested = False
             self._trim_attempts()
-        self._set_state(S.MARKING)
+            # Claimed under the same lock as the check: a second Mark can never also pass it.
+            self.state = S.MARKING
+        log.info("state %s -> %s", S.LOADED, S.MARKING)
+        self._emit({"type": "state", **self.status()})
 
         def work():
             fault = None
@@ -684,7 +796,7 @@ class Controller:
                     rec["started_at"] = time.time()
                     try:
                         if job.multi:
-                            for name, value in sl["values"].items():
+                            for name, value in job.texts_of(sl).items():
                                 self.driver.set_text(name, value)
                         if job.transformed:
                             self._place(job, sl)
@@ -704,6 +816,8 @@ class Controller:
                     except DriverError as e:
                         fault = (e.call, e.code, str(e))
             finally:
+                if not self._close(attempt):
+                    return  # the watchdog has ended it already (the DLL returned much too late)
                 results = [r["result"] for r in attempt.slots]
                 if fault is not None:
                     attempt.result = S.RESULT_FAILED
@@ -713,17 +827,54 @@ class Controller:
                 else:
                     attempt.result = S.RESULT_STOPPED
                 attempt.finished_at = time.time()
-                if fault is not None:
-                    self._fault(*fault)
-                else:
-                    with self._lock:
-                        self.job = None
-                    self._set_state(S.IDLE)
-                attempt.done.set()
-                self._emit({"type": "attempt", **attempt.to_dict()})
+                try:
+                    if fault is not None:
+                        self._fault(*fault)
+                    else:
+                        with self._lock:
+                            self.job = None
+                        self._set_state(S.IDLE)
+                finally:
+                    # Always: the back-end waits for this result before the next job.
+                    attempt.done.set()
+                    self._emit({"type": "attempt", **attempt.to_dict()})
 
         self.worker.submit(work)
+        if self.mark_timeout:
+            threading.Thread(target=self._mark_watchdog, args=(attempt, self.mark_timeout * len(job.slots) + 5),
+                             name="mark-watchdog", daemon=True).start()
         return {"attempt_id": attempt_id, **self.status()}
+
+    def _close(self, attempt: Attempt) -> bool:
+        """Claim the right to finish ATTEMPT (the mark itself or the watchdog, whichever is first)."""
+        with self._lock:
+            if attempt.closed:
+                return False
+            attempt.closed = True
+            return True
+
+    def _mark_watchdog(self, attempt: Attempt, limit: float) -> None:
+        """Without the driver process (isolate_driver false) nothing else ends a mark that never
+        returns: then the agent would show Marking for ever. Stop it, and fault after LIMIT s."""
+        if attempt.done.wait(limit) or not self._close(attempt):
+            return
+        try:
+            self.driver.stop_mark()
+        except Exception as e:  # noqa: BLE001
+            log.warning("stop after the mark time limit failed: %s", e)
+        msg = "the mark did not end within %.0f s; restart the program" % limit
+        for rec in attempt.slots:
+            if rec["result"] is None:
+                rec["result"] = S.RESULT_FAILED if rec["started_at"] else "not_fired"
+                rec["error_code"], rec["error_message"] = -1, msg
+        attempt.result = S.RESULT_FAILED
+        attempt.error_call, attempt.error_code, attempt.error_message = "mark", -1, msg
+        attempt.finished_at = time.time()
+        try:
+            self._fault("mark", -1, msg)
+        finally:
+            attempt.done.set()
+            self._emit({"type": "attempt", **attempt.to_dict()})
 
     def stop(self) -> Dict:
         """Abort marking or red light at once. Always accepted."""
@@ -738,6 +889,11 @@ class Controller:
                 try:
                     self.driver.stop_mark()
                 except DriverError as e:
+                    if e.code in (HUNG, DIED):
+                        # The driver process did not answer Stop and was killed: the laser is
+                        # stopped with it, and the attempt ends as failed (driver died).
+                        log.error("stop: %s", e)
+                        break
                     self._stop_requested = False  # the mark runs on: it must not be logged as stopped
                     raise AgentError(501, "this laser DLL cannot stop a mark: use the emergency stop", str(e))
                 if attempt is None or attempt.done.wait(0.1) or time.time() > deadline:
@@ -780,10 +936,10 @@ class Controller:
 
     def shutdown(self) -> None:
         self._poll_stop.set()
-        if self.state == S.MARKING:
-            self.stop()
         try:
+            if self.state == S.MARKING:
+                self.stop()
             self.disconnect()
-        except AgentError:
-            pass
+        except Exception as e:  # noqa: BLE001 - the worker must be ended whatever happened
+            log.warning("shutdown: %s", e)
         self.worker.shutdown()

@@ -214,6 +214,8 @@ Object.assign(T.de, {
   loadedRun: "Lauf #{id} · {n} Platten", loadedJob: "Auftrag #{id}", openLoaded: "Geladenen Auftrag öffnen",
   takeOverTitle: "Laser ist belegt", takeOver: "Übernehmen",
   takeOverBody: "Auf dem Laser ist {job} von {by} geladen (seit {at}). Übernehmen? Dann kann {by} diesen Auftrag erst nach erneutem Laden markieren.",
+  takeOverUnknown: "Auf dem Laser ist {job} geladen (vor dem Neustart des Programms, von wem ist nicht bekannt). Übernehmen?",
+  badNumber: "Keine gültige Zahl im Feld {f} (Komma statt Punkt?). Nichts gespeichert.",
   dlgClose: "Schließen", orderStatus: "Status", allStatus: "alle Status", "os.review": "In Prüfung", "os.hold": "Zurückgestellt",
   "os.ready": "Bereit zum Lasern", "os.progress": "In Arbeit", "os.done": "Erledigt",
   osHint: "Nur „Bereit zum Lasern“ und „In Arbeit“ stehen in der Warteschlange. In Arbeit und Erledigt setzt das Markieren selbst.",
@@ -224,7 +226,7 @@ Object.assign(T.de, {
   partTplHint: "Für dieses Teil gibt es keine Vorlage: alle Vorlagen stehen zur Wahl.", removeAssign: "Zuordnung entfernen",
   changes: "Änderungen", orderChanges: "Änderungen am Auftrag", noChanges: "Keine Änderungen.",
   tabMarks: "Markierungen", tabChanges: "Änderungen", area: "Bereich", subject: "Gegenstand", field: "Feld", oldNew: "Alt → neu",
-  "area.order": "Auftrag", "area.queue": "Warteschlange", "area.template": "Vorlage", "area.user": "Benutzer", "area.setting": "Einstellung",
+  "area.order": "Auftrag", "area.queue": "Warteschlange", "area.template": "Vorlage", "area.user": "Benutzer", "area.setting": "Einstellung", "area.job": "Markierauftrag",
   planRun: "Lauf {n}", planFill: "{k}/{c} Platten", planPos: "{n} Pos.", runOne: "Lauf", runMany: "Läufe", planCap: "{c} Platten je Lauf", planCap1: "1 Platte je Lauf",
   noTplGroup: "Ohne Vorlage", noTplGroupHint: "Diese Positionen haben noch keine Vorlage: auf eine Vorlage ziehen oder über ⋯ eine wählen.",
   noPlateRun: "Plattengröße fehlt (Vorlagen → Schritt 3): jede Position ist ein eigener Lauf.",
@@ -259,6 +261,8 @@ Object.assign(T.en, {
   loadedRun: "Run #{id} · {n} plates", loadedJob: "Job #{id}", openLoaded: "Open the loaded job",
   takeOverTitle: "The laser is in use", takeOver: "Take over",
   takeOverBody: "{job} is loaded on the laser by {by} (since {at}). Take over? Then {by} can only mark it after loading it again.",
+  takeOverUnknown: "{job} is loaded on the laser (from before the program restarted; by whom is not known). Take over?",
+  badNumber: "Not a valid number in field {f} (comma instead of point?). Nothing saved.",
   dlgClose: "Close", orderStatus: "Status", allStatus: "all statuses", "os.review": "In review", "os.hold": "On hold",
   "os.ready": "Ready to laser", "os.progress": "In progress", "os.done": "Done",
   osHint: "Only “Ready to laser” and “In progress” are in the queue. Marking sets In progress and Done by itself.",
@@ -269,7 +273,7 @@ Object.assign(T.en, {
   partTplHint: "This part has no template: all templates are offered.", removeAssign: "Remove assignment",
   changes: "Changes", orderChanges: "Changes to the order", noChanges: "No changes.",
   tabMarks: "Markings", tabChanges: "Changes", area: "Area", subject: "Subject", field: "Field", oldNew: "Old → new",
-  "area.order": "Order", "area.queue": "Queue", "area.template": "Template", "area.user": "User", "area.setting": "Setting",
+  "area.order": "Order", "area.queue": "Queue", "area.template": "Template", "area.user": "User", "area.setting": "Setting", "area.job": "Marking job",
   planRun: "Run {n}", planFill: "{k}/{c} plates", planPos: "{n} pos.", runOne: "run", runMany: "runs", planCap: "{c} plates per run", planCap1: "1 plate per run",
   noTplGroup: "No template", noTplGroupHint: "These positions have no template yet: drag them onto a template or choose one with ⋯.",
   noPlateRun: "Plate size missing (Templates → step 3): every position is a run of its own.",
@@ -309,6 +313,7 @@ function toast(msg, ms = 4000, bad = false) {
    text (input: true) or null when cancelled. */
 function ask({ title, body = "", input = false, choices = null, okLabel = null, danger = false }) {
   const d = $("#dlg");
+  if (d.open) return Promise.resolve(null);  // one question at a time (e.g. the foot switch pressed again)
   const btns = choices || [{ value: "ok", label: okLabel || t("ok"), cls: danger ? "danger" : "primary" }];
   d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ""}
     ${input ? `<textarea id="dlgIn" required></textarea>` : ""}
@@ -333,14 +338,35 @@ async function api(method, path, body, isForm) {
     else { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
   }
   const r = await fetch(path, opt);
-  if (r.status === 401 && path !== "/api/login") { me = null; renderLogin(); throw new Error("401"); }
+  if (r.status === 401 && path !== "/api/login") {
+    // Signed out (session expired): the page shown and its live updates end with it.
+    me = null; current = {};
+    if (events) { events.close(); events = null; }
+    renderLogin();
+    throw new Error("401");
+  }
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
   if (!r.ok) {
-    const msg = (data && (data.error || data.detail)) || r.statusText;
-    const d = data && data.detail;
+    const d = data && typeof data === "object" ? data.detail : null;
+    // The message: "error", or a string "detail", or the "error" inside an object "detail".
+    const msg = (data && typeof data === "object" && (data.error || (typeof d === "string" && d)
+      || (d && !Array.isArray(d) && typeof d === "object" && d.error))) || (typeof data === "string" && data.trim()
+      && data.length < 300 ? data.trim() : "") || r.statusText || String(r.status);
     let text = typeof msg === "string" ? msg : JSON.stringify(msg);
-    let detail = d && typeof d === "object" ? ": " + (Array.isArray(d) ? d.map((x) => x.msg || JSON.stringify(x)).join("; ") : Object.keys(d).join(", ")) : "";
+    let detail = "";
+    if (Array.isArray(d)) {  // FastAPI's 422: [{loc, msg}, ...]: only the messages, with the field
+      text = d.map((x) => (x && x.msg ? (x.loc ? x.loc.slice(-1)[0] + ": " : "") + x.msg : JSON.stringify(x))).join("; ");
+    } else if (d && typeof d === "object") {
+      // Field errors {FIELD: ["required", ...]} are worth showing; flags like {already_marked: true} are not.
+      const strs = (v) => typeof v === "string" || (Array.isArray(v) && v.every((x) => typeof x === "string"));
+      const fields = Object.entries(d).filter(([k, v]) => k !== "refs" && k !== "error"
+        && (strs(v) || (v && typeof v === "object" && !Array.isArray(v))));  // per plate: {job: {FIELD: [...]}}
+      if (fields.length) {
+        detail = ": " + fields.map(([k, v]) => k + " " + (strs(v) ? [].concat(v).join(", ")
+          : Object.entries(v).map(([f, e]) => f + " " + [].concat(e).join(", ")).join(", "))).join("; ");
+      }
+    }
     if (d && typeof d === "object" && "code" in d && "call" in d) detail = " " + explainError({ last_error: d });  // laser driver error
     if (lang === "de") text = deMessage(text);
     const e = new Error(text + detail);
@@ -352,6 +378,7 @@ async function api(method, path, body, isForm) {
 /* German for the server's messages (they are English in the logs). [pattern, text]; $1.. are the matches. */
 const DE_MESSAGES = [
   [/^wrong user name or password$/, "Benutzername oder Passwort falsch."],
+  [/^too many wrong passwords/, "Zu oft ein falsches Passwort. Bitte eine Minute warten."],
   [/^needs role (\w+)$/, "Dafür fehlt die Berechtigung (Rolle $1)."],
   [/^only the station at the machine can do this$/, "Das geht nur an der Station an der Maschine."],
   [/^settings can only be changed at the laser PC$/, "Einstellungen lassen sich nur am Laser-PC selbst ändern."],
@@ -412,7 +439,19 @@ function deMessage(msg) {
   return msg;
 }
 
-const run = (fn) => async (...a) => { try { await fn(...a); } catch (e) { if (e.message !== "401") toast(e.message, 7000, true); } };
+// A button (or the submit button of a form) is disabled while its call runs: a double tap on the
+// touch screen must not send it twice.
+const run = (fn) => async (...a) => {
+  const ev = a[0];
+  const tg = ev && typeof ev === "object" && "currentTarget" in ev ? ev.currentTarget : null;
+  const btn = tg && tg.tagName === "BUTTON" ? tg : (ev && ev.type === "submit" && ev.submitter) || null;
+  if (btn) {
+    if (btn.dataset.busy) { if (ev.type === "submit") ev.preventDefault(); return; }
+    btn.dataset.busy = "1"; btn.disabled = true;
+  }
+  try { await fn(...a); } catch (e) { if (e.message !== "401") toast(e.message, 7000, true); }
+  finally { if (btn) { delete btn.dataset.busy; btn.disabled = false; } }
+};
 
 /* ------------------------------------------------------------ chrome */
 
@@ -536,7 +575,7 @@ function startEvents() {
       // Start button / foot switch (laser.start_input_bit): a press marks the loaded job.
       if (ev.start_pressed && !was && me && me.is_station) {
         const b = document.querySelector("#bMark");
-        if (b && !b.disabled) b.click();
+        if (b && !b.disabled && !$("#dlg").open) b.click();  // not while a question is open (e.g. the re-mark reason)
       }
     }
     else if (ev.type === "agent_offline") { agent = null; renderAgent(); }
@@ -580,7 +619,8 @@ async function loadOnLaser(url, body, { auto = false } = {}) {
     if (auto) return null;
     const run_ = /^B(\d+)$/.exec(b.job_id || "");
     const what = run_ ? tf("loadedRun", { id: run_[1], n: "?" }).replace(/ · .*$/, "") : loadedNames[b.job_id] || tf("loadedJob", { id: b.job_id });
-    const ok = await ask({ title: t("takeOverTitle"), body: tf("takeOverBody", { job: what, by: b.by, at: fmtTime(b.at) }),
+    const ok = await ask({ title: t("takeOverTitle"),
+      body: b.by ? tf("takeOverBody", { job: what, by: b.by, at: fmtTime(b.at) }) : tf("takeOverUnknown", { job: what }),
       okLabel: t("takeOver"), danger: true });
     if (!ok) return null;
     return api("POST", url + (url.includes("?") ? "&" : "?") + "force=true", body);
@@ -1146,6 +1186,22 @@ function openAlign(templateId) {
   refreshAlign();
 }
 
+// The job and run pages are drawn again only when something they show changes: the agent sends an
+// event on every input change (start button, other inputs), and a full redraw reloads the preview
+// image (it flickers) and replaces the buttons under the operator's finger. The alignment window
+// still follows every event.
+const agentKey = (a) => (a ? JSON.stringify([a.state, a.job && a.job.job_id, a.job && (a.job.slots || []).length,
+  a.door_open, a.door_close_supported, a.stop_supported, a.layout_supported, a.last_error && a.last_error.at]) : "offline");
+function drawOnChange(draw) {
+  let last = agentKey(agent);
+  return (a) => {
+    const k = agentKey(a);
+    if (k === last) { refreshAlign(); return; }
+    last = k;
+    draw();
+  };
+}
+
 function refreshAlign() {
   const d = $("#alDlg");
   if (!d || !d.open) return;
@@ -1164,21 +1220,38 @@ function refreshAlign() {
 
 function bindAlign(templateId) {
   if (!$("#alignCard")) return;
-  current.align = {
-    nudge: run(async (dx, dy, dr) => {
-      const a = (agent && agent.job && agent.job.align) || { dx: 0, dy: 0, angle: 0 };
+  // Each nudge sends an absolute position. Quick taps must add up, so they build on the last value
+  // sent (not on the last agent event, which may not have arrived yet) and go out one after another.
+  // A held arrow key repeats: at most two nudges wait, the rest are dropped.
+  const agentAlign = () => (agent && agent.job && agent.job.align) || { dx: 0, dy: 0, angle: 0 };
+  const r6 = (v) => Math.round(v * 1e6) / 1e6;
+  let pending = null, lastSent = null, chain = Promise.resolve(), waiting = 0;
+  const send = (a) => {
+    pending = a;
+    waiting++;
+    chain = chain.then(run(async () => {
       if (agent && agent.state === "Loaded") await api("POST", "/api/preview/start");  // live view
-      const r6 = (v) => Math.round(v * 1e6) / 1e6;
-      await api("POST", "/api/align", { dx: r6(a.dx + dx * alignStep), dy: r6(a.dy + dy * alignStep), angle: r6(a.angle + dr * angleStep) });
-    }),
+      await api("POST", "/api/align", { dx: a.dx, dy: a.dy, angle: a.angle });
+      lastSent = a;
+    })).then(() => { waiting--; if (pending === a) pending = null; });
+  };
+  current.align = {
+    nudge: (dx, dy, dr) => {
+      if (waiting >= 2) return;
+      const a = pending || agentAlign();
+      send({ ...a, dx: r6(a.dx + dx * alignStep), dy: r6(a.dy + dy * alignStep), angle: r6(a.angle + dr * angleStep) });
+    },
   };
   document.querySelectorAll("#alignCard .nud").forEach((b) => (b.onclick = () =>
     current.align.nudge(Number(b.dataset.x || 0), Number(b.dataset.y || 0), Number(b.dataset.r || 0))));
-  $("#alZero").onclick = run(() => api("POST", "/api/align", { dx: 0, dy: 0, angle: 0 }));
+  $("#alZero").onclick = () => send({ ...agentAlign(), dx: 0, dy: 0, angle: 0 });
   $("#alStep").onchange = (e) => { alignStep = Number(e.target.value); localStorage.setItem("alignStep", alignStep); };
   $("#alAng").onchange = (e) => { angleStep = Number(e.target.value); localStorage.setItem("angleStep", angleStep); };
   $("#alSave").onclick = run(async () => {
-    const a = agent.job.align;
+    await chain;  // the nudges still on their way first
+    if (!agent || !agent.job) return;
+    // The last position sent, even if its agent event has not arrived yet (cx/cy from the agent).
+    const a = { ...agent.job.align, ...(lastSent ? { dx: lastSent.dx, dy: lastSent.dy, angle: lastSent.angle } : {}) };
     await api("PUT", `/api/templates/${templateId}/align`, { dx: a.dx, dy: a.dy, angle: a.angle, cx: a.cx, cy: a.cy });
     toast(t("alignSaved"));
   });
@@ -1227,25 +1300,35 @@ function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, ex
 function bindFlow({ load, markUrl, needsReason, st, templateId }) {
   if ($("#bAlign")) $("#bAlign").onclick = () => openAlign(templateId);
   refreshAlign();  // the page was drawn again after an agent change: follow it in the open window
-  $("#bStop").onclick = run(() => api("POST", "/api/stop"));
+  // Stop is never held back while an earlier Stop is on its way (no event passed: run() does not disable it).
+  $("#bStop").onclick = () => run(() => api("POST", "/api/stop"))();
   $("#bLoad").onclick = run(load);
   if ($("#bDoor")) $("#bDoor").onclick = run(() => api("POST", "/api/door/close"));
   $("#bRed").onclick = run(() => api("POST", st === "Preview" ? "/api/preview/stop" : "/api/preview/start"));
   $("#bMark").onclick = run(async () => {
-    let reason = null;
-    if (needsReason) {
-      reason = await ask({ title: t("remarkTitle"), body: t("reason") + " " + t("remarkBody"), input: true, okLabel: t("remark") });
-      if (!reason) return;
-    }
-    if (agent && agent.state === "Preview") await api("POST", "/api/preview/stop");  // red light off, then mark
-    await api("POST", markUrl, { remark_reason: reason });
+    // The page is drawn again on every agent event, so the button may be a new one while the first
+    // tap's request is still on its way: one Mark at a time across redraws.
+    if (markBusy) return;
+    markBusy = true;
+    try {
+      let reason = null;
+      if (needsReason) {
+        reason = await ask({ title: t("remarkTitle"), body: t("reason") + " " + t("remarkBody"), input: true, okLabel: t("remark") });
+        if (!reason) return;
+      }
+      if (agent && agent.state === "Preview") await api("POST", "/api/preview/stop");  // red light off, then mark
+      await api("POST", markUrl, { remark_reason: reason });
+    } finally { markBusy = false; }
   });
 }
+let markBusy = false;
 
 /* ------------------------------------------------------------ batch: several plates in one run */
 
 async function viewBatch(id) {
+  const here = current;
   let b = await api("GET", "/api/batches/" + id);
+  if (left(here)) return;
   const main = $("#main");
   const station = stationOp();
   const key = "B" + b.id;
@@ -1290,17 +1373,21 @@ async function viewBatch(id) {
       markUrl: `/api/batches/${b.id}/mark`, needsReason: anyMarked, st, templateId: b.template.id });
   };
 
-  current.onAgent = draw;
-  current.onData = run(async () => { b = await api("GET", "/api/batches/" + id); draw(); });
+  current.onAgent = drawOnChange(draw);  // not on every input change: the preview would flicker
+  current.onData = run(async () => { const nb = await api("GET", "/api/batches/" + id); if (left(here)) return; b = nb; draw(); });
   current.onAttempt = run(async (ev) => {
     if (ev.job_id !== key || !ev.finished) return;
     await new Promise((r) => setTimeout(r, 500));
-    b = await api("GET", "/api/batches/" + b.id);
+    if (left(here)) return;
+    const nb = await api("GET", "/api/batches/" + b.id);
+    if (left(here)) return;
+    b = nb;
     draw();
     const res = (ev.slots || []).map((x) => jsLabel(x.result));
     if (ev.result === "marked") {
       toast(`${t("marked_ok")} ${res.length} ${t("plates")}`);
-      if (b.next_batch_id && station) setTimeout(() => (location.hash = "#/batch/" + b.next_batch_id), 1500);
+      // On to the next run – unless the operator went to another page meanwhile.
+      if (b.next_batch_id && station) setTimeout(() => { if (!left(here)) location.hash = "#/batch/" + b.next_batch_id; }, 1500);
     } else toast(`${ev.result === "stopped" ? t("stopped") : t("failed")}: ${res.join(", ")}`, 8000, true);
   });
   draw();
@@ -1316,10 +1403,14 @@ async function viewBatch(id) {
 const ORDER_ST = ["review", "hold", "ready", "progress", "done"];
 
 async function viewOrders() {
+  const here = current;
   const info = await api("GET", "/api/source");
+  if (left(here)) return;
   const main = $("#main");
   if (!info.writable) { main.innerHTML = `<div class="card"><p>${t("readOnlySource")}</p></div>`; return; }
   const [parts, tpls] = await Promise.all([api("GET", "/api/parts"), activeTemplates()]);
+  if (left(here)) return;
+  let listSeq = 0;  // only the newest search draws the list
   const tplNames = [...new Set(tpls.map((x) => x.name))].sort((a, b) => a.localeCompare(b));
   main.innerHTML = `<div class="card"><h2>${t("newOrder")}</h2>
       <div class="row oform">
@@ -1433,19 +1524,23 @@ async function viewOrders() {
     list();
   });
   $("#csvIn").onchange = run(async (e) => {
+    const inp = e.target;
+    if (!inp.files.length) return;
     const fd = new FormData();
-    fd.append("file", e.target.files[0]);
-    const rep = await api("POST", "/api/source/import", fd, true);
-    toast(`${t("imported")}: +${rep.created} / ~${rep.updated}` + (rep.skipped.length ? ` · ${rep.skipped.map((x) => x.line + ": " + x.reason).join("; ")}` : ""), 9000);
-    e.target.value = "";
+    fd.append("file", inp.files[0]);
+    try {
+      const rep = await api("POST", "/api/source/import", fd, true);
+      toast(`${t("imported")}: +${rep.created} / ~${rep.updated}` + (rep.skipped.length ? ` · ${rep.skipped.map((x) => x.line + ": " + x.reason).join("; ")}` : ""), 9000);
+    } finally { inp.value = ""; }  // the same file can be picked again after fixing it
     list();
   });
 
   const list = run(async () => {
+    const seq = ++listSeq;
     const fs = $("#fStatus").value;  // "Erledigt" orders have no open positions: show closed ones for that filter
     const items = (await api("GET", `/api/source/items?q=${encodeURIComponent($("#fq").value.trim())}&closed=${$("#fClosed").checked || fs === "done"}`))
       .filter((x) => !fs || x.status === fs);
-    if (!$("#olist")) return;
+    if (left(here) || seq !== listSeq || !$("#olist")) return;
     // One block per order: head (template, laser date), then its positions with the order's own
     // columns: first what its templates read, then other values it has (greyed).
     const orders = [], byNo = {};
@@ -1455,7 +1550,7 @@ async function viewOrders() {
     });
     const tplOf = (x) => x.item_template_name || x.template_name || "";
     await Promise.all([...new Set(items.map(tplOf).filter(Boolean))].map((n) => colsOf(n).catch(() => [])));
-    if (!$("#olist")) return;
+    if (left(here) || seq !== listSeq || !$("#olist")) return;
     const needOf = (x) => new Set(colCache[tplOf(x)] || []);
     const orderCols = (o) => {
       const needed = [], extra = [];
@@ -1588,7 +1683,9 @@ async function viewOrders() {
 }
 
 async function viewManual() {
+  const here = current;
   const data = await api("GET", "/api/templates");
+  if (left(here)) return;
   const active = data.templates.filter((x) => x.active);
   const main = $("#main");
   main.innerHTML = `<div class="card"><h1>${t("manual")}</h1>
@@ -1613,12 +1710,13 @@ async function viewManual() {
 /* ------------------------------------------------------------ job */
 
 async function viewJob(id) {
+  const here = current;  // before the first await: the page this call draws
   let job = await api("GET", "/api/jobs/" + id);
+  if (left(here)) return;
   const main = $("#main");
   const station = stationOp();
   let redSeen = false;
   let changes = null;  // the order's change-log rows, loaded after the first draw
-  const here = current;
 
   const draw = () => {
     const loadedHere = agent && agent.job && agent.job.job_id === String(job.id);
@@ -1662,19 +1760,23 @@ async function viewJob(id) {
     }
   };
 
-  current.onAgent = draw;
-  current.onData = run(async () => { job = await api("GET", "/api/jobs/" + id); draw(); });
+  current.onAgent = drawOnChange(draw);  // not on every input change: the preview would flicker
+  current.onData = run(async () => { const nj = await api("GET", "/api/jobs/" + id); if (left(here)) return; job = nj; draw(); });
   current.onAttempt = run(async (ev) => {
     if (ev.job_id !== String(job.id) || !ev.finished) return;
     // The back-end logs the result before acking; give it a moment, then reload.
     await new Promise((r) => setTimeout(r, 400));
-    job = await api("GET", "/api/jobs/" + job.id);
+    if (left(here)) return;
+    const nj = await api("GET", "/api/jobs/" + job.id);
+    if (left(here)) return;
+    job = nj;
     draw();
     if (ev.result === "marked") {
       toast(t("marked_ok"));
       if (job.next_ref && station) {
         toast(t("nextItem"));
-        setTimeout(run(() => openRef(job.next_ref)), 1200);
+        // On to the next position – unless the operator went to another page meanwhile.
+        setTimeout(run(async () => { if (!left(here)) await openRef(job.next_ref); }), 1200);
       }
     } else toast(ev.result === "stopped" ? t("stopped") : t("failed") + ": " + (ev.error_message || ""), 8000, true);
   });
@@ -1765,12 +1867,12 @@ async function viewChanges() {
       <input name="user" placeholder="${t("user")}" aria-label="${t("user")}"><input name="subject" placeholder="${t("order")}" aria-label="${t("order")}">
       <button class="primary">${t("filter")}</button><a class="btn" id="csv" style="display:inline-flex;align-items:center">${t("csv")}</a></form></div>
     <div class="card" id="cres"></div>`;
-  // The dates are local days; the server takes epoch seconds (to = end of that day).
+  // The dates are local days (YYYY-MM-DD); the server takes the whole "to" day, also on the days the
+  // clocks change (a day is then 23 or 25 hours long).
   const query = () => {
     const f = new FormData($("#cf")), p = new URLSearchParams();
-    const day = (s) => new Date(s + "T00:00:00").getTime() / 1000;
-    if (f.get("from")) p.set("date_from", String(day(f.get("from"))));
-    if (f.get("to")) p.set("date_to", String(day(f.get("to")) + 86399.999));
+    if (f.get("from")) p.set("date_from", String(f.get("from")));
+    if (f.get("to")) p.set("date_to", String(f.get("to")));
     ["user", "subject"].forEach((k) => { const v = String(f.get(k) || "").trim(); if (v) p.set(k, v); });
     return p.toString();
   };
@@ -1805,7 +1907,9 @@ async function uploadTemplate(form) {
 }
 
 async function viewTemplates() {
+  const here = current;
   const data = await api("GET", "/api/templates");
+  if (left(here)) return;
   const main = $("#main");
   const groups = {};
   data.templates.forEach((tp) => (groups[tp.name] = groups[tp.name] || []).push(tp));  // newest version first
@@ -1866,7 +1970,9 @@ function generalProblems(tp) {
 const stepHead = (n, key) => `<h2 class="step"><span class="num">${n}</span>${t(key)}</h2>`;
 
 async function viewTemplate(id) {
+  const here = current;
   const [data, src] = await Promise.all([api("GET", "/api/templates"), api("GET", "/api/source")]);
+  if (left(here)) return;
   const tp = data.templates.find((x) => String(x.id) === String(id));
   if (!tp) { location.hash = "#/templates"; return; }
   const main = $("#main");
@@ -1934,9 +2040,14 @@ async function viewTemplate(id) {
     });
   };
   const save = async () => {
-    if (tp.fields.length) await api("PUT", `/api/templates/${tp.id}/fields`, collect());
     const body = {};
-    main.querySelectorAll(".lay").forEach((i) => (body[i.name] = i.value === "" ? null : Number(i.value)));
+    main.querySelectorAll(".lay").forEach((i) => {
+      // A number field the browser cannot read (e.g. "12,5" in an English browser) reports "": that
+      // must not quietly clear the plate size. Checked before anything is saved.
+      if (i.validity && i.validity.badInput) { i.focus(); throw new Error(tf("badNumber", { f: i.name })); }
+      body[i.name] = i.value === "" ? null : Number(i.value);
+    });
+    if (tp.fields.length) await api("PUT", `/api/templates/${tp.id}/fields`, collect());
     await api("PUT", `/api/templates/${tp.id}/layout`, body);
   };
   $("#save").onclick = run(async () => { await save(); toast(t("saved")); viewTemplate(tp.id); });
@@ -1954,10 +2065,12 @@ async function viewTemplate(id) {
     viewTemplate(tp.id);
   });
   $("#nvFile").onchange = run(async (e) => {
+    const inp = e.target;
+    if (!inp.files.length) return;
     const fd = new FormData();
     fd.append("name", tp.name);
-    fd.append("file", e.target.files[0]);
-    await uploadTemplate(fd);
+    fd.append("file", inp.files[0]);
+    try { await uploadTemplate(fd); } finally { inp.value = ""; }
   });
   $("#pf").onsubmit = run(async (e) => {
     e.preventDefault();
@@ -1980,9 +2093,11 @@ async function saveSettings(changes) {
 }
 
 async function viewStation() {
+  const here = current;
   const s = await api("GET", "/api/station");
   const users = isAdmin() ? await api("GET", "/api/users") : [];
   if (s.agent !== undefined) agent = s.agent;
+  if (left(here)) return;  // the agent's answer was slow and the user went on
   const main = $("#main");
   const station = s.is_station;
   let baseline = null;  // inputs when the page opened (or "Start again"): changes are outlined
@@ -2091,6 +2206,95 @@ async function viewStation() {
 }
 T.de.version = "Version"; T.en.version = "Version";
 
+/* ------------------------------------------------------------ logs (admins: debugging) */
+
+Object.assign(T.de, {
+  "nav.logs": "Protokolle", logsTitle: "Protokolldateien", logsHint: "Zur Fehlersuche: was Portal, Agent und Laser-DLL "
+    + "aufgeschrieben haben. Neueste Einträge oben. Passwörter und Schlüssel sind ausgeblendet.",
+  logFile: "Datei", logLevel: "Stufe", logAll: "alles", logWarn: "Warnungen und Fehler", logErr: "nur Fehler",
+  logSearch: "Suchen …", logLines: "Einträge", logLive: "Live", logDownload: "Ganze Datei herunterladen",
+  logNone: "Keine Protokolldateien gefunden.", logEmpty: "Keine Einträge (mit diesem Filter).",
+  logPartial: "Nur das Ende der Datei durchsucht (die letzten 4 MB).", logRotated: "ältere Datei",
+  "log.portal": "Portal (Webseiten, Datenbank, Verbindung zum Agenten)", "log.agent": "Agent (Laserzustand, Fehler, Verbinden)",
+  "log.dll_calls": "Jeder Aufruf der Laser-DLL mit Ergebnis", "log.dll_trace": "DLL-Aufrufe vor dem Start (bei Hängern)",
+  "log.startup": "Warum das Programm nicht startete", "log.other": "",
+});
+Object.assign(T.en, {
+  "nav.logs": "Logs", logsTitle: "Log files", logsHint: "For finding faults: what the portal, the agent and the laser DLL "
+    + "wrote down. Newest entries first. Passwords and keys are hidden.",
+  logFile: "File", logLevel: "Level", logAll: "everything", logWarn: "warnings and errors", logErr: "errors only",
+  logSearch: "Search …", logLines: "Entries", logLive: "Live", logDownload: "Download the whole file",
+  logNone: "No log files found.", logEmpty: "No entries (with this filter).",
+  logPartial: "Only the end of the file was searched (the last 4 MB).", logRotated: "older file",
+  "log.portal": "Portal (pages, database, connection to the agent)", "log.agent": "Agent (laser state, faults, connecting)",
+  "log.dll_calls": "Every laser DLL call with its result", "log.dll_trace": "DLL calls before they start (for hangs)",
+  "log.startup": "Why the program did not start", "log.other": "",
+});
+
+const fmtBytes = (n) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB");
+
+async function viewLogs() {
+  const here = current;
+  const data = await api("GET", "/api/logs");
+  if (left(here)) return;
+  const main = $("#main");
+  if (!data.files.length) {
+    main.innerHTML = `<div class="card"><h1>${t("logsTitle")}</h1><p class="muted">${t("logNone")}</p>
+      <p class="muted small-text">${esc(data.dir)}</p></div>`;
+    return;
+  }
+  const saved = JSON.parse(localStorage.getItem("logView") || "{}");
+  const names = data.files.map((f) => f.name);
+  const pick = names.includes(saved.file) ? saved.file : names[0];
+  main.innerHTML = `<div class="card"><h1>${t("logsTitle")}</h1><p class="muted">${t("logsHint")}</p>
+      <form id="lgf" class="row logbar">
+        <label>${t("logFile")} <select id="lgFile">${data.files.map((f) => `<option value="${esc(f.name)}" ${f.name === pick ? "selected" : ""}>
+          ${esc(f.name)} – ${fmtBytes(f.size)}${f.rotated ? " (" + t("logRotated") + ")" : ""}</option>`).join("")}</select></label>
+        <label>${t("logLevel")} <select id="lgLevel">
+          <option value="">${t("logAll")}</option><option value="warning">${t("logWarn")}</option><option value="error">${t("logErr")}</option></select></label>
+        <input id="lgQ" type="search" placeholder="${t("logSearch")}" aria-label="${t("logSearch")}">
+        <label>${t("logLines")} <select id="lgLines">${[200, 500, 2000].map((n) => `<option>${n}</option>`).join("")}</select></label>
+        <label class="row" style="gap:6px"><input type="checkbox" id="lgLive">${t("logLive")}</label>
+        <a class="btn" id="lgDl">${t("logDownload")}</a>
+      </form>
+      <p class="muted small-text" id="lgAbout"></p></div>
+    <div class="card"><pre class="logview" id="lgOut"></pre></div>`;
+  if (saved.level) $("#lgLevel").value = saved.level;
+  if (saved.lines) $("#lgLines").value = String(saved.lines);
+
+  let seq = 0;
+  const load = run(async () => {
+    const my = ++seq;
+    const file = $("#lgFile").value, level = $("#lgLevel").value, lines = $("#lgLines").value;
+    localStorage.setItem("logView", JSON.stringify({ file, level, lines }));
+    const p = new URLSearchParams({ lines, level, q: $("#lgQ").value.trim() });
+    const r = await api("GET", `/api/logs/${encodeURIComponent(file)}?` + p);
+    if (left(here) || my !== seq || !$("#lgOut")) return;  // only the newest answer, only on this page
+    const f = data.files.find((x) => x.name === file);
+    $("#lgAbout").textContent = [f && t("log." + f.kind), fmtBytes(r.size) + ", " + fmtTime(r.mtime),
+      r.partial ? t("logPartial") : ""].filter(Boolean).join(" · ");
+    $("#lgDl").href = `/api/logs/${encodeURIComponent(file)}/download`;
+    // One block per entry; warnings and errors marked. Text only: the log is never read as HTML.
+    $("#lgOut").innerHTML = r.entries.length ? r.entries.map((e) => {
+      const head = e.split("\n", 1)[0];
+      const cls = / (ERROR|CRITICAL) /.test(head) ? "lerr" : / WARNING /.test(head) ? "lwarn" : "";
+      return `<div class="${cls}">${esc(e)}</div>`;
+    }).join("") : `<span class="muted">${t("logEmpty")}</span>`;
+  });
+  let timer;
+  ["#lgFile", "#lgLevel", "#lgLines"].forEach((s) => ($(s).onchange = load));
+  $("#lgQ").oninput = () => { clearTimeout(timer); timer = setTimeout(load, 300); };
+  $("#lgf").onsubmit = (e) => { e.preventDefault(); load(); };
+  // Live: read again every 3 s while this page is shown (and the tab is visible).
+  const tick = () => {
+    if (left(here)) return;
+    if ($("#lgLive").checked && !document.hidden) load();
+    setTimeout(tick, 3000);
+  };
+  setTimeout(tick, 3000);
+  await load();
+}
+
 /* ------------------------------------------------------------ settings */
 
 Object.assign(T.de, {
@@ -2180,7 +2384,9 @@ function pickFolder(start) {
 }
 
 async function viewSettings() {
+  const here = current;
   const s = await api("GET", "/api/settings");
+  if (left(here)) return;
   const main = $("#main");
   if (!s.available) { main.innerHTML = `<div class="card"><p class="muted">${t("setNoFile")}</p></div>`; return; }
   const items = {};
@@ -2293,6 +2499,9 @@ async function viewSettings() {
 /* ------------------------------------------------------------ router */
 
 let current = {};
+// A view keeps the `current` it started with; once the user has gone to another page (route()
+// made a new one) a late answer must not draw over that page or act for it.
+const left = (here) => current !== here;
 
 // Several people at once: every 4 s ask whether anything changed (a number that grows with every
 // change and mark). If so, the page shown reloads its data (current.onData) – but not while
@@ -2301,6 +2510,8 @@ let seenRev = null;
 const pageBusy = () => {
   if (document.querySelector("dialog[open]") || document.body.classList.contains("dnd")) return true;
   const a = document.activeElement;
+  // The queue's search field keeps the focus (barcode scanner): reloading keeps what it holds.
+  if (a && a.id === "q") return false;
   return !!(a && $("#main") && $("#main").contains(a) && ["INPUT", "SELECT", "TEXTAREA"].includes(a.tagName));
 };
 setInterval(async () => {
@@ -2327,6 +2538,7 @@ const route = run(async () => {
   else if (view === "templates" && isAdmin()) await (arg ? viewTemplate(arg) : viewTemplates());
   else if (view === "station" && isAdmin()) await viewStation();
   else if (view === "settings" && isAdmin()) await viewSettings();
+  else if (view === "logs" && isAdmin()) await viewLogs();
   else await viewQueue();
   renderAgent();
 });
@@ -2342,7 +2554,12 @@ async function boot() {
 }
 
 window.addEventListener("hashchange", route);
-$("#logout").onclick = run(async () => { await api("POST", "/api/logout"); me = null; if (events) events.close(); renderLogin(); });
+$("#logout").onclick = run(async () => {
+  await api("POST", "/api/logout");
+  me = null; current = {};
+  if (events) { events.close(); events = null; }
+  renderLogin();
+});
 $("#lang").onclick = run(async () => {
   lang = lang === "de" ? "en" : "de";
   localStorage.setItem("lang", lang);

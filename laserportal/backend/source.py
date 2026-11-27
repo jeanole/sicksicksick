@@ -15,11 +15,14 @@ import contextlib
 import csv
 import io
 import json
+import logging
 import re
 import sqlite3
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
+
+log = logging.getLogger("laserportal.source")
 
 
 class SourceUnavailable(Exception):
@@ -92,8 +95,10 @@ class SqliteSource(SourceAdapter):
     def _open_filter(self) -> str:
         try:
             conn = sqlite3.connect("file:%s?mode=ro" % self.path, uri=True, timeout=5)
-            cols = [r[1] for r in conn.execute("PRAGMA table_info(%s)" % self.table)]
-            conn.close()
+            try:
+                cols = [r[1] for r in conn.execute("PRAGMA table_info(%s)" % self.table)]
+            finally:
+                conn.close()
         except sqlite3.Error as e:
             raise SourceUnavailable(str(e))
         return " AND open = 1" if "open" in cols else ""
@@ -161,11 +166,31 @@ class SqlSource(SourceAdapter):
                 return ":%d" % len(names)
             return ":" + m.group(1)  # named
 
+        if style in ("format", "pyformat"):
+            # These drivers read '%' as the start of a parameter: a literal one (LIKE 'X%') is '%%'.
+            sql = sql.replace("%", "%%")
         # '::type' casts are left alone; do not write ':name' inside string literals.
         out = re.sub(r"(?<![:\w]):([A-Za-z_]\w*)", repl, sql)
+        unknown = [n for n in names if n not in params]
+        if unknown:
+            raise SourceUnavailable("query uses :%s, which is not one of %s"
+                                    % (unknown[0], ", ".join(":" + k for k in params)))
         if style in ("named", "pyformat"):
             return out, {n: params[n] for n in names}
         return out, tuple(params[n] for n in names)
+
+    QUERY_TIMEOUT_S = 30
+
+    def _limit_time(self, conn) -> None:
+        """A company database that hangs must not hold the portal's request threads for ever: a query
+        time limit where the driver has one (a connect timeout only limits the login)."""
+        try:
+            if self.module.__name__ == "pyodbc":
+                conn.timeout = self.QUERY_TIMEOUT_S  # seconds, per statement
+            elif hasattr(conn, "call_timeout"):  # oracledb / cx_Oracle: milliseconds
+                conn.call_timeout = self.QUERY_TIMEOUT_S * 1000
+        except Exception as e:  # noqa: BLE001 - best effort, driver specific
+            log.debug("no query time limit: %s", e)
 
     def _query(self, key: str, params: Dict) -> List[SourceRecord]:
         sql, args = self._convert(self.queries[key], params)
@@ -174,6 +199,7 @@ class SqlSource(SourceAdapter):
         except Exception as e:  # noqa: BLE001 - each driver has its own error classes
             raise SourceUnavailable("cannot connect: %s" % e)
         try:
+            self._limit_time(conn)
             cur = conn.cursor()
             cur.execute(sql, args)
             cols = [d[0].lower() for d in cur.description]
@@ -342,12 +368,17 @@ class LocalSource(SourceAdapter):
     @classmethod
     def parse_csv(cls, data: bytes) -> List[Dict]:
         """CSV with a header row; ';' or ',' separated; UTF-8 or Windows-1252 (Excel)."""
-        try:
-            text = data.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            text = data.decode("cp1252")
+        if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # Excel's "Unicode text" is UTF-16
+            text = data.decode("utf-16")
+        else:
+            try:
+                text = data.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = data.decode("cp1252")
         first = text.splitlines()[0] if text.strip() else ""
         delim = ";" if first.count(";") >= first.count(",") else ","
+        if first.count("\t") > first.count(delim):  # Excel "Unicode text" is tab-separated
+            delim = "\t"
         reader = csv.DictReader(io.StringIO(text), delimiter=delim)
         if not reader.fieldnames:
             raise ValueError("empty file")

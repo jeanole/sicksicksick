@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import os
+import re
 import threading
 import time
 from typing import Any, Dict, List, Optional
 
+import anyio
+import anyio.to_thread
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -169,6 +173,15 @@ def _day(s: Optional[str], end: bool = False) -> Optional[float]:
     return time.mktime(d.timetuple())
 
 
+def _secret_setting(key: str, *values) -> bool:
+    """A setting whose value must not reach the change log (which every viewer can read): passwords,
+    keys, and connection strings that may carry one (ODBC ...;PWD=...;)."""
+    k = key.lower()
+    if any(s in k for s in ("password", "api_key", "secret", "token", "sql_connection", "dsn")):
+        return True
+    return any(isinstance(v, str) and re.search(r"(?i)\b(pwd|password)\s*=", v) for v in values)
+
+
 def _when(s: Optional[str], end: bool = False) -> Optional[float]:
     """Epoch seconds, or a day YYYY-MM-DD (end: the whole day included)."""
     if s is None or str(s).strip() == "":
@@ -185,8 +198,11 @@ def _when(s: Optional[str], end: bool = False) -> Optional[float]:
 
 
 def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cookie: bool = False,
-               settings_path: Optional[str] = None) -> FastAPI:
+               settings_path: Optional[str] = None, log_dir: Optional[str] = None,
+               extra_logs: Optional[List[str]] = None) -> FastAPI:
     """SETTINGS_PATH: the settings file the Settings screen shows and edits (none in the demo).
+    LOG_DIR: the log folder for the Logs page (default: "logs" next to the database); EXTRA_LOGS:
+    single log files elsewhere (startup-error.log next to the program).
 
     The launcher sets app.state.request_restart once the server runs (restart after a change).
     """
@@ -234,8 +250,13 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     # -------------------------------------------------------------- session
 
     @app.post("/api/login")
-    def login(body: LoginBody, response: Response):
-        token = auth.login(body.username, body.password)
+    def login(body: LoginBody, request: Request, response: Response):
+        from .auth import TooManyAttempts
+
+        try:
+            token = auth.login(body.username, body.password, request.client.host if request.client else "")
+        except TooManyAttempts:
+            raise HTTPException(429, "too many wrong passwords; wait a minute")
         if token is None:
             raise HTTPException(401, "wrong user name or password")
         response.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=secure_cookie)
@@ -302,6 +323,12 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
                                    (user_id,)).fetchone()
                 if old is None:
                     raise HTTPException(404, "no such user")
+                demoted = ("role" in sets and sets["role"] != "admin") or body.active is False
+                if demoted and old["role"] == "admin" and old["active"] and conn.execute(
+                        "SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1 AND id != ?",
+                        (user_id,)).fetchone()[0] == 0:
+                    # Nobody could then manage users or settings except on the command line.
+                    raise HTTPException(409, "the last active admin cannot lose the admin role or be deactivated")
                 conn.execute("UPDATE users SET %s WHERE id = ?" % ", ".join(k + " = ?" for k in sets),
                              list(sets.values()) + [user_id])
                 if body.active is False or body.password:
@@ -474,8 +501,8 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.get_job(job_id)
 
     @app.post("/api/jobs/{job_id}/cancel")
-    def cancel(job_id: int, _u: Dict = Depends(role("operator"))):
-        return portal.cancel_job(job_id)
+    def cancel(job_id: int, user: Dict = Depends(role("operator"))):
+        return portal.cancel_job(job_id, user)
 
     @app.post("/api/jobs/{job_id}/load")
     def load(job_id: int, force: bool = False, user: Dict = Depends(station_operator)):
@@ -524,7 +551,11 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def history(date_from: Optional[str] = None, date_to: Optional[str] = None, order: Optional[str] = None,
                 operator: Optional[str] = None, result: Optional[str] = None, format: str = "json",
                 _u: Dict = Depends(current_user)):
-        rows = portal.history(_day(date_from), _day(date_to, end=True), order, operator, result)
+        try:
+            day_from, day_to = _day(date_from), _day(date_to, end=True)
+        except ValueError:  # e.g. 27.11.2026: a clean 422, not a 500
+            raise HTTPException(422, "date: YYYY-MM-DD")
+        rows = portal.history(day_from, day_to, order, operator, result)
         if format == "csv":
             return Response(content="﻿" + portal.history_csv(rows), media_type="text/csv; charset=utf-8",
                             headers={"Content-Disposition": "attachment; filename=mark_log.csv"})
@@ -650,21 +681,68 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.pulse_output(bit, ms)
 
     @app.get("/api/events")
-    def events(_u: Dict = Depends(current_user)):
+    async def events(_u: Dict = Depends(current_user)):
         """Relays the agent's live state stream to the browser."""
 
-        def stream():
+        # Async, with the blocking reads of the agent's stream in threads of their own limiter: every
+        # open browser tab keeps one stream, and they must never use up the server's shared worker
+        # threads (then every other request, Stop included, would wait).
+        if getattr(app.state, "sse_limiter", None) is None:
+            app.state.sse_limiter = anyio.CapacityLimiter(500)
+        limiter = app.state.sse_limiter
+
+        async def stream():
             while True:
+                it = portal.agent.events()
                 try:
-                    for line in portal.agent.events():
+                    while True:
+                        line = await anyio.to_thread.run_sync(next, it, None, limiter=limiter)
+                        if line is None:
+                            break
                         if line:
                             yield line + "\n\n"
                 except AgentUnavailable:
                     pass
+                finally:
+                    try:
+                        it.close()
+                    except Exception:  # noqa: BLE001 - still running in its thread: it ends there
+                        pass
                 yield "data: %s\n\n" % json.dumps({"type": "agent_offline"})
-                time.sleep(3)
+                await asyncio.sleep(3)
 
         return StreamingResponse(stream(), media_type="text/event-stream")
+
+    # -------------------------------------------------------------- logs (admins, for debugging)
+
+    from .logs import LogFiles
+
+    logs = LogFiles(log_dir or os.path.join(os.path.dirname(os.path.abspath(portal.db.path)), "logs"),
+                    extra=extra_logs, secrets=[getattr(portal.agent, "headers", {}).get("X-API-Key", "")])
+
+    def _log_path_or_404(name: str) -> None:
+        try:
+            logs.path(name)
+        except KeyError:
+            raise HTTPException(404, "no log file %r" % name)
+
+    @app.get("/api/logs")
+    def log_list(_u: Dict = Depends(role("admin"))):
+        """The program's log files: portal, agent, laser DLL calls (read only, from any PC)."""
+        return {"dir": logs.log_dir, "files": logs.list()}
+
+    @app.get("/api/logs/{name}")
+    def log_tail(name: str, lines: int = 500, level: str = "", q: str = "", _u: Dict = Depends(role("admin"))):
+        _log_path_or_404(name)
+        if level not in ("", "warning", "error"):
+            raise HTTPException(422, "level: warning or error")
+        return logs.tail(name, lines, level, q)
+
+    @app.get("/api/logs/{name}/download")
+    def log_download(name: str, _u: Dict = Depends(role("admin"))):
+        _log_path_or_404(name)
+        return StreamingResponse(logs.stream(name), media_type="text/plain; charset=utf-8",
+                                 headers={"Content-Disposition": "attachment; filename=%s" % name})
 
     # -------------------------------------------------------------- settings (laser PC setup)
 
@@ -722,6 +800,8 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
         before = flat(settings_cfg())
         changes = body.get("changes") or {}
+        if not isinstance(changes, dict):
+            raise HTTPException(422, "changes: an object {key: value}")
         try:
             cfg = station_setup.save_settings(settings_path, changes)
         except ValueError as e:
@@ -730,7 +810,7 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         with portal.db.connect() as conn:  # the file is written; its log rows follow at once
             for key in sorted(changes):
                 if before.get(key) != after.get(key):
-                    secret = any(s in key.lower() for s in ("password", "api_key", "secret", "token"))
+                    secret = _secret_setting(key, before.get(key), after.get(key))
                     log_change(conn, user["username"], "setting", key, "value",
                                None if secret else before.get(key), None if secret else after.get(key),
                                note="value not logged" if secret else None)

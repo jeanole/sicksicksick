@@ -4,4 +4,4 @@ Agent and portal are versioned together (spec section 9); the version is shown o
 the Station screen and stored with every mark_log entry.
 """
 
-__version__ = "0.3.2"
+__version__ = "0.4.0"

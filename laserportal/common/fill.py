@@ -37,9 +37,12 @@ def names_used(source: Optional[str]) -> List[str]:
     if not is_composed(source):
         return [source]
     out = []
-    for _lit, name, _spec, _conv in string.Formatter().parse(source[1:]):
-        if name is not None and name != "" and name not in out:
-            out.append(name)
+    try:
+        for _lit, name, _spec, _conv in string.Formatter().parse(source[1:]):
+            if name is not None and name != "" and name not in out:
+                out.append(name)
+    except ValueError:  # unbalanced braces: check() names the problem; nothing is read
+        return []
     return out
 
 
@@ -69,10 +72,13 @@ def fill(source: Optional[str], record: Dict[str, str], now: Optional[dt.date] =
     values.update({k: "" if v is None else str(v) for k, v in record.items()})
     missing = [n for n in names_used(source) if n not in values]
     out = []
-    for lit, name, _spec, _conv in string.Formatter().parse(source[1:]):
-        out.append(lit)
-        if name is not None:
-            out.append(values.get(name, ""))
+    try:
+        for lit, name, _spec, _conv in string.Formatter().parse(source[1:]):
+            out.append(lit)
+            if name is not None:
+                out.append(values.get(name, ""))
+    except ValueError:  # unbalanced braces (saved before they were checked): the text as written
+        return source[1:], missing
     return "".join(out), missing
 
 

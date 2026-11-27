@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import threading
@@ -25,20 +26,53 @@ from .backend.service import Portal
 from .backend.source import LocalSource
 
 KEY = "demo-key"
+AGENT_PORT = 8701
+MARKER = ".sickshitserver-demo"
 
 
 def main(root: str = "demo-data", open_browser: bool = False) -> None:
     ROOT = os.path.abspath(root)
+    marker = os.path.join(ROOT, MARKER)
+    demo_files = {MARKER, "templates", "logs", "portal.sqlite", "portal.sqlite-wal", "portal.sqlite-shm"}
+    if os.path.isdir(ROOT) and not os.path.isfile(marker) and not set(os.listdir(ROOT)) <= demo_files:
+        # Rebuilt on every start: never delete a folder the demo did not make.
+        raise SystemExit("%s is not a demo folder (no %s in it): choose another --dir" % (ROOT, MARKER))
     shutil.rmtree(ROOT, ignore_errors=True)
     tdir = os.path.join(ROOT, "templates")
-    os.makedirs(tdir)
+    os.makedirs(tdir, exist_ok=True)
+    with open(marker, "w", encoding="utf-8") as f:
+        f.write("Made by the SickShitServer demo; deleted and rebuilt on each start.\n")
+    # A log as on the laser PC, for the Logs page.
+    from .launcher import quiet_http_client_logs, rotating_log
+
+    os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
+                        handlers=[logging.StreamHandler(), rotating_log(os.path.join(ROOT, "logs", "portal.log"))])
+    quiet_http_client_logs()
 
     # Like production: the (mock) DLL runs in a child process the agent can kill.
     driver = ProcessDriver("mock", {"mark_seconds": 3, "red_light_seconds": 0.3, "door_output_bit": 1, "door_bit": 0})
     ctl = Controller(driver, tdir, door_input_bit=0, door_close_output_bit=1, door_close_pulse_ms=400, call_timeout=40)
-    threading.Thread(target=uvicorn.run, args=(create_agent_app(ctl, KEY),),
-                     kwargs={"host": "127.0.0.1", "port": 8701, "log_level": "warning"}, daemon=True).start()
-    time.sleep(1)
+    agent_server = uvicorn.Server(uvicorn.Config(create_agent_app(ctl, KEY), host="127.0.0.1", port=AGENT_PORT,
+                                                 log_level="warning"))
+    agent_thread = threading.Thread(target=agent_server.run, name="demo-agent", daemon=True)
+    agent_thread.start()
+    while not agent_server.started and agent_thread.is_alive():
+        time.sleep(0.05)
+    if not agent_server.started:
+        # Otherwise the demo portal would talk to whatever holds the port (e.g. the real program).
+        ctl.shutdown()
+        driver.close()
+        raise SystemExit("port %d is in use (is SickShitServer running?): end it before the demo" % AGENT_PORT)
+    try:
+        return _run(ROOT, tdir, ctl, driver, open_browser)
+    finally:
+        agent_server.should_exit = True
+        agent_thread.join(10)
+        driver.close()  # the mock DLL's child process ends with the demo
+
+
+def _run(ROOT, tdir, ctl, driver, open_browser):
     ctl.connect()
 
     db = Database(os.path.join(ROOT, "portal.sqlite"))
@@ -46,7 +80,7 @@ def main(root: str = "demo-data", open_browser: bool = False) -> None:
     auth.create_user("admin", "admin-demo", "admin", "de")
     auth.create_user("op", "operator-demo", "operator", "de")
     source = LocalSource(db)  # orders kept in the portal; swap for the company database later
-    portal = Portal(db, AgentClient("http://127.0.0.1:8701", KEY), source, tdir,
+    portal = Portal(db, AgentClient("http://127.0.0.1:%d" % AGENT_PORT, KEY), source, tdir,
                     field_width_mm=120, field_height_mm=80)
 
     # Sample orders, as they would be entered on the Orders screen or imported from CSV.
@@ -85,9 +119,10 @@ def main(root: str = "demo-data", open_browser: bool = False) -> None:
 
     app = create_app(portal, auth, ["127.0.0.1", "::1"])
     print("\nPortal: http://127.0.0.1:8700   users: admin / admin-demo, op / operator-demo\n")
-    restart = serve(app, "127.0.0.1", 8700, "http://127.0.0.1:8700", log_level="warning", open_browser=open_browser)
-    driver.close()  # the mock DLL's child process ends with the demo
-    return restart
+    try:
+        return serve(app, "127.0.0.1", 8700, "http://127.0.0.1:8700", log_level="warning", open_browser=open_browser)
+    finally:
+        portal.stop_background()
 
 
 if __name__ == "__main__":

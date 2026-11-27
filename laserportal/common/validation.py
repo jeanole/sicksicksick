@@ -69,6 +69,15 @@ class ValidationResult:
         self.errors.setdefault(name, []).append(message)
 
 
+def _charset(pattern: str):
+    """The compiled pattern, or None if it is not a valid regular expression (a bad setting must
+    show as a field error, not break every job of the template)."""
+    try:
+        return re.compile(pattern)
+    except re.error:
+        return None
+
+
 def validate_fields(
     values: Dict[str, str],
     specs: List[FieldSpec],
@@ -107,13 +116,19 @@ def validate_fields(
             result.add(s.name, "unknown field kind %r" % s.kind)
             continue
         if s.kind == KIND_TEXT:
-            pattern = re.compile(s.charset or DEFAULT_TEXT_CHARSET)
+            pattern = _charset(s.charset or DEFAULT_TEXT_CHARSET)
+            if pattern is None:
+                result.add(s.name, "the field's allowed characters (charset) are not a valid pattern")
+                continue
             bad = sorted({c for c in value if not pattern.fullmatch(c)})
             if bad:
                 result.add(s.name, "characters not in the font's set: %s" % " ".join(repr(c) for c in bad))
         else:
             if s.charset:
-                pattern = re.compile(s.charset)
+                pattern = _charset(s.charset)
+                if pattern is None:
+                    result.add(s.name, "the field's allowed characters (charset) are not a valid pattern")
+                    continue
                 bad = sorted({c for c in value if not pattern.fullmatch(c)})
                 if bad:
                     result.add(s.name, "characters not allowed: %s" % " ".join(repr(c) for c in bad))

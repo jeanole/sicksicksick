@@ -18,6 +18,7 @@ import shutil
 import socket
 import struct
 import sys
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -142,7 +143,7 @@ def port_free(port: int, host: str = "127.0.0.1") -> bool:
     try:
         s.bind((host, port))
         return True
-    except OSError:
+    except (OSError, OverflowError):  # OverflowError: a port beyond 65535
         return False
     finally:
         s.close()
@@ -471,6 +472,16 @@ def save_settings(path: str, changes: Dict[str, Any]) -> AppConfig:
     Checked first: known, editable keys of the right type, and a file the program can still start
     with. The previous file is kept as <file>.bak. Takes effect after a restart.
     """
+    with _SAVE_LOCK:  # two saves at once: one after the other, neither change lost
+        return _save_settings(path, changes)
+
+
+_SAVE_LOCK = threading.Lock()
+
+
+def _save_settings(path: str, changes: Dict[str, Any]) -> AppConfig:
+    if not isinstance(changes, dict):
+        raise ValueError("changes must be {setting: value}")
     defaults = _defaults_flat()
     raw, _lone = read_settings_file(path)  # saving writes the paths back with \\
     new = copy.deepcopy(raw)
@@ -488,12 +499,13 @@ def save_settings(path: str, changes: Dict[str, Any]) -> AppConfig:
         sec, _, name = key.rpartition(".")
         (new.setdefault(sec, {}) if sec else new)[name] = v
     cfg = AppConfig(path, new)
-    cfg.portal()  # raises on settings the program could not start with
-    cfg.agent()
+    cfg.check_values()  # raises on settings the program could not start with (types, ports)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(new, f, indent=2, ensure_ascii=False)
         f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())  # on disk before it replaces the old file (power cut at the machine)
     if os.path.exists(path):
         shutil.copy2(path, path + ".bak")
     os.replace(tmp, path)  # one step: the file is never missing or half written

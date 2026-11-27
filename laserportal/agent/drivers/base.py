@@ -87,6 +87,11 @@ class Driver(abc.ABC):
     @abc.abstractmethod
     def set_text(self, name: str, value: str) -> None: ...
 
+    def check_text(self, value: str) -> Optional[str]:
+        """Why VALUE cannot be passed to set_text (e.g. a character the DLL's code page lacks), or None.
+        Checked when a job is loaded, so bad input is refused instead of faulting the board."""
+        return None
+
     @abc.abstractmethod
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
         """Rendered preview of the loaded job as (bytes, mime type), or None."""

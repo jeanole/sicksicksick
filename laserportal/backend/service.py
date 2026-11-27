@@ -21,7 +21,7 @@ from .. import __version__
 from ..common import states as S
 from ..common import fill as fill_rules
 from ..common.preview import layout_svg, values_svg
-from ..common.validation import FieldSpec, validate_fields
+from ..common.validation import KINDS, FieldSpec, validate_fields
 from . import plan as P
 from .agent_client import AgentClient, AgentRefused, AgentUnavailable
 from .changelog import log_change, query_changes
@@ -92,8 +92,10 @@ class Portal:
         self._watch_lock = threading.Lock()
         self._stop_bg = threading.Event()
         self._fields_lock = threading.Lock()
-        # Who loaded what is on the laser now: {"job_id", "username", "at"} (kept in memory; after a
-        # restart nothing is loaded anyway). Loading over another person's job asks first.
+        self._template_lock = threading.RLock()
+        # Who loaded what is on the laser now: {"job_id", "username", "at"}. Kept in memory: the agent
+        # keeps its job when the portal restarts, so then the loaded job's owner is unknown
+        # (_take_over asks before replacing it). Loading over another person's job asks first.
         self.loaded_by: Optional[Dict] = None
         self._load_lock = threading.Lock()
 
@@ -140,15 +142,18 @@ class Portal:
     def upload_template(self, name: str, data: bytes, user: Dict) -> Dict:
         """Keep the file whatever the laser is doing; its fields are read now if the agent is
         Idle, otherwise as soon as it is (read_template_fields)."""
-        name, prev, version, filename = self._next_version(name)
-        with open(os.path.join(self.template_dir, filename), "wb") as f:
-            f.write(data)
-        try:
-            objects = self.agent.inspect_template(filename)["objects"]
-        except (AgentUnavailable, AgentRefused) as e:
-            log.info("fields of %s not read yet: %s", filename, e)
-            objects = None
-        return self._register_template(name, version, filename, prev, user, objects)
+        # One upload at a time: two of the same name would both take version N+1, the second
+        # overwriting the first's file, and fail on the database's unique version.
+        with self._template_lock:
+            name, prev, version, filename = self._next_version(name)
+            with open(os.path.join(self.template_dir, filename), "wb") as f:
+                f.write(data)
+            try:
+                objects = self.agent.inspect_template(filename).get("objects")
+            except (AgentUnavailable, AgentRefused) as e:
+                log.info("fields of %s not read yet: %s", filename, e)
+                objects = None
+            return self._register_template(name, version, filename, prev, user, objects)
 
     # A real .ezd made once in SIC Laser PC and shipped with the program: the test template then
     # needs no laser. Its named text objects must be exactly these (name, text in the file).
@@ -159,6 +164,10 @@ class Portal:
     def create_test_template(self, user: Dict) -> Dict:
         """A template "test" with named text objects TAG and DN: the built-in .ezd if the program
         has one (no laser needed), else written by the DLL."""
+        with self._template_lock:  # see upload_template
+            return self._create_test_template(user)
+
+    def _create_test_template(self, user: Dict) -> Dict:
         name, prev, version, filename = self._next_version("test")
         if os.path.isfile(self.BUILTIN_TEST_EZD):
             shutil.copyfile(self.BUILTIN_TEST_EZD, os.path.join(self.template_dir, filename))
@@ -318,9 +327,21 @@ class Portal:
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 meta = json.loads(z.read("template.json").decode("utf-8"))
-                ezd = z.read(meta.get("ezd_file") or "template.ezd")
+                if not isinstance(meta, dict):
+                    raise ValueError("template.json is not an object")
+                ezd = z.read(str(meta.get("ezd_file") or "template.ezd"))
         except (zipfile.BadZipFile, KeyError, ValueError) as e:
             raise PortalError(422, "not a template package (.zip with template.json and the .ezd): %s" % e)
+        # Its shape is checked before anything is stored, so a broken package is a 422, not a 500
+        # with a half-imported version left behind.
+        fields_ok = isinstance(meta.get("fields", []), list) and all(
+            isinstance(f, dict) and isinstance(f.get("object_name"), str) for f in meta.get("fields", []))
+        parts_ok = isinstance(meta.get("part_types", []), list) and all(
+            isinstance(p, str) for p in meta.get("part_types", []))
+        dicts_ok = all(isinstance(meta.get(k) or {}, dict) for k in ("layout", "align"))
+        if not (fields_ok and parts_ok and dicts_ok) or not isinstance(name or meta.get("name"), str):
+            raise PortalError(422, "the template package's template.json is damaged (name, fields, part_types, "
+                                   "layout or align)")
         if meta.get("format") != self.PACKAGE_FORMAT:
             raise PortalError(422, "not a SickShitServer template package")
         if meta.get("ezd_sha256") and hashlib.sha256(ezd).hexdigest() != meta["ezd_sha256"]:
@@ -378,6 +399,7 @@ class Portal:
                 sets = {k: f[k] for k in allowed if k in f}
                 if not sets:
                     continue
+                self._check_field(f["object_name"], sets)
                 conn.execute(
                     "UPDATE template_field SET %s WHERE template_id = ? AND object_name = ?"
                     % ", ".join("%s = ?" % k for k in sets),
@@ -389,6 +411,32 @@ class Portal:
                         log_change(conn, _uname(user), "template", subject, "%s.%s" % (f["object_name"], k),
                                    old.get(k), v)
             return self._template(conn, template_id)
+
+    @staticmethod
+    def _check_field(name: str, sets: Dict) -> None:
+        """Refuse field settings that would break later: every job, the Orders screen or the database."""
+        for k in ("required", "kind"):  # NOT NULL columns (variable may be None: "not confirmed yet")
+            if k in sets and sets[k] is None:
+                raise PortalError(422, "%s: %s must be set" % (name, k))
+        if "kind" in sets and sets["kind"] not in KINDS:
+            raise PortalError(422, "%s: kind must be one of %s" % (name, ", ".join(KINDS)))
+        if sets.get("charset"):
+            try:
+                re.compile(sets["charset"])
+            except (re.error, TypeError) as e:
+                raise PortalError(422, "%s: allowed characters are not a valid pattern: %s" % (name, e))
+        if sets.get("max_length") is not None:
+            try:
+                ok = int(sets["max_length"]) >= 0
+            except (TypeError, ValueError):
+                ok = False
+            if not ok:
+                raise PortalError(422, "%s: max_length must be a whole number >= 0" % name)
+        src = sets.get("source_column")
+        if src is not None and not isinstance(src, str):
+            raise PortalError(422, "%s: source_column must be text" % name)
+        # A =composed value with a mistake may be saved (work in progress): activation refuses it,
+        # and every reader of it (fill.names_used / fill.fill) copes with it until then.
 
     def update_layout(self, template_id: int, layout: Dict, user: Optional[Dict] = None) -> Dict:
         """Plate size and gap (mm), optionally the jig's columns and rows: for several plates per run."""
@@ -623,6 +671,9 @@ class Portal:
                 if t is None:
                     raise PortalError(409, "template %r has no active version" % name)
             values = self.fill_values(t["fields"], rec.values)
+            # Look up and create as one step: two people opening the same position at the same
+            # moment must get the same job, not two open ones.
+            conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
                 "SELECT id, status FROM job WHERE source_ref = ? AND template_id = ? AND status != 'Cancelled' "
                 "ORDER BY id DESC LIMIT 1", (ref, t["id"])).fetchone()
@@ -689,7 +740,16 @@ class Portal:
             job["fields"] = t["fields"]
             job["validation"] = validate_fields(job["values"], self._specs(t["fields"])).errors
             job["attempts"] = self._attempts(conn, "WHERE s.job_id = ?", (job_id,))
-            job["already_marked"] = any(a["result"] == S.RESULT_MARKED for a in job["attempts"])
+            # Marked is a property of the position, not of this job: a job for the same position on
+            # another template (version) may already have marked it, and marking again needs a reason.
+            job["already_marked"] = any(a["result"] == S.RESULT_MARKED for a in job["attempts"]) or bool(
+                job["source_ref"] and conn.execute(
+                    "SELECT 1 FROM job WHERE source_ref = ? AND id != ? AND status = 'Marked'",
+                    (job["source_ref"], job_id)).fetchone())
+            # A 'started' entry without its result: the laser may be marking this job right now.
+            job["marking"] = bool(conn.execute(
+                "SELECT 1 FROM mark_log s LEFT JOIN mark_log r ON r.attempt_id = s.attempt_id AND r.entry = 'result' "
+                "WHERE s.job_id = ? AND s.entry = 'started' AND r.id IS NULL", (job_id,)).fetchone())
         job["next_ref"] = self._next_ref(job)
         return job
 
@@ -712,12 +772,18 @@ class Portal:
                     return ref
         return None
 
-    def cancel_job(self, job_id: int) -> Dict:
+    def cancel_job(self, job_id: int, user: Optional[Dict] = None) -> Dict:
+        before = self.get_job(job_id)
+        if before["marking"]:
+            raise PortalError(409, "this job is being marked; stop the laser first")
         with self.db.connect() as conn:
             r = conn.execute("UPDATE job SET status = 'Cancelled' WHERE id = ? AND status IN ('Open', 'Failed')",
                              (job_id,))
             if r.rowcount == 0:
                 raise PortalError(409, "only open or failed jobs can be cancelled")
+            # Logged: an audit row, and other browsers see the change (rev() grows).
+            log_change(conn, _uname(user), "job", before["source_ref"] or "#%d" % job_id, "status",
+                       before["status"], "Cancelled", note="job #%d" % job_id)
             j = conn.execute("SELECT j.source_ref, t.name FROM job j JOIN template t ON t.id = j.template_id "
                              "WHERE j.id = ?", (job_id,)).fetchone()
             if j["source_ref"]:
@@ -771,7 +837,12 @@ class Portal:
         cur = (st.get("job") or {}).get("job_id")
         if st["state"] in (S.LOADED, S.PREVIEW) and cur and cur != key and not force:
             lb = self.loaded_by if self.loaded_by and self.loaded_by["job_id"] == cur else None
-            if lb and lb["username"] != _uname(user):
+            if lb is None:
+                # Loaded before the portal restarted (the agent keeps its job): whose it is is not
+                # known, so it may be someone else's: ask (by None) instead of replacing it silently.
+                raise PortalError(409, "loaded_by_other", body={
+                    "error": "loaded_by_other", "job_id": cur, "by": None, "at": None})
+            if lb["username"] != _uname(user):
                 raise PortalError(409, "loaded_by_other", body={
                     "error": "loaded_by_other", "job_id": cur, "by": lb["username"], "at": lb["at"]})
         if st["state"] == S.PREVIEW:
@@ -815,10 +886,13 @@ class Portal:
         remark_reason = (remark_reason or "").strip() or None
         job = self.get_job(job_id)
         self._check_markable(job, remark_reason)
-        st = self._agent(self.agent.status)
-        if st["state"] != S.LOADED or not st.get("job") or st["job"]["job_id"] != str(job_id):
-            raise PortalError(409, "load this job on the station first")
-        out = self._fire(st, {str(job_id): job}, user, remark_reason)
+        # Under the load lock: someone else's Laden (with take-over) must not swap the loaded job
+        # between this check and the agent firing, or the result would be logged on the wrong job.
+        with self._load_lock:
+            st = self._agent(self.agent.status)
+            if st["state"] != S.LOADED or not st.get("job") or st["job"]["job_id"] != str(job_id):
+                raise PortalError(409, "load this job on the station first")
+            out = self._fire(st, {str(job_id): job}, user, remark_reason)
         out["job_id"] = job_id
         return out
 
@@ -832,6 +906,40 @@ class Portal:
         a = st["job"].get("align") or {}
         note = ("aligned dx=%+.2f mm dy=%+.2f mm angle=%+.2f deg" % (a.get("dx", 0), a.get("dy", 0), a.get("angle", 0))
                 if any(a.get(k) for k in ("dx", "dy", "angle")) else None)
+        # Watched from before its 'started' rows exist: the recovery tick must not find them in the
+        # moment before the agent knows the attempt, ask it, get "unknown attempt" and set the jobs
+        # to Unknown.
+        with self._watch_lock:
+            self._watching.add(attempt_id)
+        try:
+            self._log_started(attempt_id, slots, jobs, user, remark_reason, note)
+        except BaseException:
+            with self._watch_lock:
+                self._watching.discard(attempt_id)
+            raise
+        try:
+            self.agent.mark(attempt_id)
+        except AgentRefused as e:
+            # The agent refused before firing (door open, wrong state): close every plate's attempt.
+            for i in range(len(slots)):
+                self._record_result("%s.%d" % (attempt_id, i), S.RESULT_FAILED, 0, None, None,
+                                    note="not fired: %s" % e.body.get("error", ""), set_job_status=False)
+            with self._watch_lock:
+                self._watching.discard(attempt_id)
+            raise PortalError(409, e.body.get("error", "agent refused"), e.body.get("detail"))
+        except AgentUnavailable as e:
+            # It may or may not have fired: the watcher or recovery settles it.
+            self._watch(attempt_id, reserved=True)
+            raise PortalError(503, "agent not reachable; the attempt is open until it answers", str(e))
+        except BaseException:
+            # Anything else (a bad answer): the attempt is open; the watcher or recovery settles it.
+            self._watch(attempt_id, reserved=True)
+            raise
+        self._watch(attempt_id, reserved=True)
+        return {"attempt_id": attempt_id, "plates": len(slots)}
+
+    def _log_started(self, attempt_id: str, slots, jobs: Dict[str, Dict], user: Dict,
+                     remark_reason: Optional[str], note: Optional[str]) -> None:
         with self.db.connect() as conn:
             for i, sl in enumerate(slots):
                 job = jobs[sl["key"]]
@@ -843,20 +951,6 @@ class Portal:
                      job["template"]["version"], json.dumps(sl["values"], ensure_ascii=False), remark_reason,
                      job["manual"], __version__, note),
                 )
-        try:
-            self.agent.mark(attempt_id)
-        except AgentRefused as e:
-            # The agent refused before firing (door open, wrong state): close every plate's attempt.
-            for i in range(len(slots)):
-                self._record_result("%s.%d" % (attempt_id, i), S.RESULT_FAILED, 0, None, None,
-                                    note="not fired: %s" % e.body.get("error", ""), set_job_status=False)
-            raise PortalError(409, e.body.get("error", "agent refused"), e.body.get("detail"))
-        except AgentUnavailable as e:
-            # It may or may not have fired: the watcher or recovery settles it.
-            self._watch(attempt_id)
-            raise PortalError(503, "agent not reachable; the attempt is open until it answers", str(e))
-        self._watch(attempt_id)
-        return {"attempt_id": attempt_id, "plates": len(slots)}
 
     # ================================================================ batches: several plates in one run
 
@@ -957,6 +1051,10 @@ class Portal:
                 for slot, jid in enumerate(chunk):
                     conn.execute("UPDATE job SET batch_id = ?, slot = ? WHERE id = ?", (bid, slot, jid))
                 batches.append(bid)
+            orders = [r["order_no"] for r in conn.execute(
+                "SELECT order_no FROM job WHERE id IN (%s)" % ",".join("?" * len(job_ids)), job_ids)]
+            log_change(conn, _uname(user), "job", _subject(orders), "run",
+                       None, {"runs": batches, "refs": refs, "template": "%s v%d" % (t["name"], t["version"])})
         return {"batches": batches, "capacity": layout["capacity"], "plates": len(job_ids)}
 
     def get_batch(self, batch_id: int) -> Dict:
@@ -1010,15 +1108,16 @@ class Portal:
 
     def mark_batch(self, batch_id: int, user: Dict, remark_reason: Optional[str] = None) -> Dict:
         remark_reason = (remark_reason or "").strip() or None
-        st = self._agent(self.agent.status)
-        if st["state"] != S.LOADED or not st.get("job") or st["job"]["job_id"] != "B%d" % batch_id:
-            raise PortalError(409, "load this run on the station first")
-        jobs = {}
-        for sl in st["job"]["slots"]:
-            job = self.get_job(int(sl["key"]))
-            self._check_markable(job, remark_reason)
-            jobs[sl["key"]] = job
-        out = self._fire(st, jobs, user, remark_reason)
+        with self._load_lock:  # see mark()
+            st = self._agent(self.agent.status)
+            if st["state"] != S.LOADED or not st.get("job") or st["job"]["job_id"] != "B%d" % batch_id:
+                raise PortalError(409, "load this run on the station first")
+            jobs = {}
+            for sl in st["job"]["slots"]:
+                job = self.get_job(int(sl["key"]))
+                self._check_markable(job, remark_reason)
+                jobs[sl["key"]] = job
+            out = self._fire(st, jobs, user, remark_reason)
         out["batch_id"] = batch_id
         return out
 
@@ -1046,7 +1145,10 @@ class Portal:
             except sqlite3.IntegrityError:
                 return False
             if set_job_status:
-                conn.execute("UPDATE job SET status = ? WHERE id = ?", (JOB_STATUS_FOR_RESULT[result], s["job_id"]))
+                # A failed or stopped result never revives a job someone cancelled meanwhile; a mark
+                # is a fact and always shows.
+                conn.execute("UPDATE job SET status = ? WHERE id = ? AND (status != 'Cancelled' OR ? = 'Marked')",
+                             (JOB_STATUS_FOR_RESULT[result], s["job_id"], JOB_STATUS_FOR_RESULT[result]))
             ref = conn.execute("SELECT source_ref FROM job WHERE id = ?", (s["job_id"],)).fetchone()["source_ref"]
             if set_job_status and result == S.RESULT_MARKED and ref:
                 self._clear_once(conn, ref, None, "marked (job #%d)" % s["job_id"])
@@ -1108,13 +1210,24 @@ class Portal:
                 done = conn.execute("SELECT 1 FROM mark_log WHERE attempt_id = ? AND entry = 'result'",
                                     (plate_id,)).fetchone()
                 if not done:
-                    conn.execute("UPDATE job SET status = 'Unknown' WHERE id = (SELECT job_id FROM mark_log "
-                                 "WHERE attempt_id = ? AND entry = 'started')", (plate_id,))
+                    # Not if a later attempt of the job has its result already (its status stays).
+                    changed = conn.execute(
+                        "UPDATE job SET status = 'Unknown' WHERE id = (SELECT job_id FROM mark_log "
+                        "WHERE attempt_id = ? AND entry = 'started') AND status NOT IN ('Cancelled', 'Unknown') "
+                        "AND NOT EXISTS (SELECT 1 FROM mark_log r WHERE r.job_id = job.id AND r.entry = 'result' "
+                        "AND r.timestamp > (SELECT timestamp FROM mark_log WHERE attempt_id = ? AND entry = 'started'))",
+                        (plate_id, plate_id)).rowcount
+                    if changed:  # logged once: other browsers show it, and it is on record
+                        j = conn.execute("SELECT j.id, j.source_ref FROM job j JOIN mark_log s ON s.job_id = j.id "
+                                         "WHERE s.attempt_id = ? AND s.entry = 'started'", (plate_id,)).fetchone()
+                        log_change(conn, "system", "job", j["source_ref"] or "#%d" % j["id"], "status", None,
+                                   "Unknown", note="no result from the agent for attempt %s" % plate_id)
         log.warning("run %s has plates without result; their jobs are set to Unknown", run_id)
 
-    def _watch(self, run_id: str) -> None:
+    def _watch(self, run_id: str, reserved: bool = False) -> None:
+        """reserved: _fire put the run in _watching before logging it (so recovery leaves it alone)."""
         with self._watch_lock:
-            if run_id in self._watching:
+            if run_id in self._watching and not reserved:
                 return
             self._watching.add(run_id)
         threading.Thread(target=self._watch_loop, args=(run_id,), name="watch-" + run_id[:8], daemon=True).start()
@@ -1132,8 +1245,15 @@ class Portal:
                     if e.status_code == 404:  # agent restarted: the outcome is lost
                         self._set_unknown(run_id)
                     return
-                if att["finished"]:
-                    self._settle(att)
+                except Exception:  # noqa: BLE001 - keep watching; recovery is the fallback
+                    log.exception("watching run %s", run_id)
+                    time.sleep(2)
+                    continue
+                if att.get("finished"):
+                    try:
+                        self._settle(att)
+                    except Exception:  # noqa: BLE001 - recovery retries in 30 s
+                        log.exception("settling run %s", run_id)
                     return
         finally:
             with self._watch_lock:
@@ -1252,8 +1372,13 @@ class Portal:
     def _ref_state(self, ref: str) -> Dict:
         with self.db.connect() as conn:
             rows = conn.execute("SELECT id, status FROM job WHERE source_ref = ?", (ref,)).fetchall()
+            marking = conn.execute(
+                "SELECT 1 FROM job j JOIN mark_log s ON s.job_id = j.id AND s.entry = 'started' "
+                "LEFT JOIN mark_log r ON r.attempt_id = s.attempt_id AND r.entry = 'result' "
+                "WHERE j.source_ref = ? AND r.id IS NULL", (ref,)).fetchone()
         return {"marked": any(r["status"] == "Marked" for r in rows),
-                "busy": any(r["status"] == "Unknown" for r in rows)}
+                # Unknown, or being marked right now: its values and template must not change.
+                "busy": any(r["status"] == "Unknown" for r in rows) or bool(marking)}
 
     def source_items(self, text: str = "", include_closed: bool = False) -> List[Dict]:
         src = self._local()
@@ -1350,10 +1475,10 @@ class Portal:
         if part_type:
             changes["part_type"] = part_type
         new_order = not src.order_records(order_no)
-        if status:
-            changes["status"] = status
-        elif new_order:
-            changes["status"] = "review"  # someone releases it to "Bereit zum Lasern"
+        if new_order:
+            # Status only for a new order: the form always sends one, and adding positions to an
+            # existing order must not set it back (e.g. "In Arbeit" to "In Prüfung", out of the queue).
+            changes["status"] = status or "review"  # someone releases it to "Bereit zum Lasern"
         with self.db.connect() as conn:
             if changes:
                 self._set_plan_fields(conn, order_no, changes, user)
@@ -1477,8 +1602,11 @@ class Portal:
         rec = self._local().get(ref, conn=conn)
         if rec is None:
             raise PortalError(404, "no position %r" % ref)
-        if self._ref_state(ref)["marked"]:
+        state = self._ref_state(ref)
+        if state["marked"]:
             raise PortalError(409, "position %s is already marked" % ref)
+        if state["busy"]:
+            raise PortalError(409, "position %s has an attempt without result; resolve it first" % ref)
         if name and not conn.execute("SELECT 1 FROM template WHERE name = ? AND active = 1", (name,)).fetchone():
             raise PortalError(422, "template %r has no active version" % name)
         op = conn.execute("SELECT template_name FROM order_plan WHERE order_no = ?", (rec.order_no,)).fetchone()
@@ -1522,8 +1650,11 @@ class Portal:
 
     def source_delete(self, ref: str, user: Optional[Dict] = None) -> None:
         src = self._local()
-        if self._ref_state(ref)["marked"]:
+        state = self._ref_state(ref)
+        if state["marked"]:
             raise PortalError(409, "position %s is marked: close it instead of deleting it" % ref)
+        if state["busy"]:
+            raise PortalError(409, "position %s has an attempt without result; resolve it first" % ref)
         with self.db.connect() as conn:
             old = src.get(ref, conn=conn)
             if old is None or not src.delete(ref, conn=conn):
@@ -1540,7 +1671,7 @@ class Portal:
         self._local()
         try:
             rows = LocalSource.parse_csv(data)
-        except ValueError as e:
+        except (ValueError, csv.Error) as e:  # csv.Error: NUL bytes, a field over the size limit
             raise PortalError(422, "CSV: %s" % e)
         report = {"created": 0, "updated": 0, "skipped": []}
         with self.db.connect() as conn:
@@ -1732,8 +1863,12 @@ class Portal:
         u = _uname(user)
         cancelled = []
         with self.db.connect() as conn:
+            if need:
+                # Values written back are read again inside this write: someone may have changed
+                # another value of the position since this request read it (lost update).
+                conn.execute("BEGIN IMMEDIATE")
             for r in need:
-                rec = recs[r]
+                rec = self._local().get(r, conn=conn) or recs[r]
                 vals = _item_values(rec.values)
                 vals.update({str(k): "" if v is None else str(v) for k, v in (supplied.get(r) or {}).items()})
                 self._save_item(conn, rec.order_no, rec.position, rec.part_type, vals, user, True,

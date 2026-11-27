@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import threading
 import time
 from typing import Dict, Optional
 
@@ -33,6 +34,14 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(calc.hex(), digest)
 
 
+# Checked against when the user name is unknown (same cost as a real check; matches no password).
+_DUMMY_HASH = "pbkdf2_sha256$%d$%s$%s" % (ITERATIONS, "00" * 16, "00" * 32)
+
+
+class TooManyAttempts(Exception):
+    """Too many wrong passwords from this PC just now."""
+
+
 def has_role(user: Dict, role: str) -> bool:
     return ROLE_RANK[user["role"]] >= ROLE_RANK[role]
 
@@ -41,6 +50,8 @@ class Auth:
     def __init__(self, db: Database, session_hours: float):
         self.db = db
         self.session_seconds = session_hours * 3600
+        self._fails: Dict = {}
+        self._fails_lock = threading.Lock()
 
     def create_user(self, username: str, password: str, role: str, language: str = "de",
                     by: Optional[str] = None) -> int:
@@ -62,10 +73,44 @@ class Auth:
                        {"role": role, "language": language, "active": True})
             return cur.lastrowid
 
-    def login(self, username: str, password: str) -> Optional[str]:
+    # Wrong passwords: after this many within FAIL_WINDOW seconds, from one PC for one user name (or
+    # from one PC in all), further tries wait until the window has passed (TooManyAttempts).
+    FAIL_WINDOW = 60.0
+    FAILS_PER_USER = 5
+    FAILS_PER_CLIENT = 20
+
+    def _recent_fails(self, key) -> list:
+        now = time.time()
+        fails = [t for t in self._fails.get(key, []) if now - t < self.FAIL_WINDOW]
+        if fails:
+            self._fails[key] = fails
+        else:
+            self._fails.pop(key, None)
+        return fails
+
+    def check_rate(self, username: str, client: str) -> None:
+        with self._fails_lock:
+            if (len(self._recent_fails((client, username.lower()))) >= self.FAILS_PER_USER
+                    or len(self._recent_fails((client, None))) >= self.FAILS_PER_CLIENT):
+                raise TooManyAttempts()
+
+    def _failed(self, username: str, client: str) -> None:
+        with self._fails_lock:
+            now = time.time()
+            for key in ((client, username.lower()), (client, None)):
+                self._fails.setdefault(key, []).append(now)
+            if len(self._fails) > 10000:  # many PCs or names: keep memory bounded
+                self._fails.clear()
+
+    def login(self, username: str, password: str, client: str = "") -> Optional[str]:
+        self.check_rate(username, client)
         with self.db.connect() as conn:
             row = conn.execute("SELECT * FROM users WHERE username = ? AND active = 1", (username,)).fetchone()
-            if row is None or not verify_password(password, row["password_hash"]):
+            # An unknown name costs the same hashing time as a known one: the answer time must not
+            # tell which user names exist.
+            ok = verify_password(password, row["password_hash"] if row is not None else _DUMMY_HASH)
+            if row is None or not ok:
+                self._failed(username, client)
                 return None
             token = secrets.token_urlsafe(32)
             now = time.time()

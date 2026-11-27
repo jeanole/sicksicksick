@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import logging.handlers
 import os
 
 import uvicorn
@@ -45,6 +46,7 @@ def build(cfg: AgentConfig) -> Controller:
         start_active_level=cfg.start_active_level,
         board_owner_check=make_board_owner_check(cfg.board_owner_processes),
         call_timeout=controller_timeout,
+        mark_timeout=None if cfg.isolate_driver else cfg.mark_timeout,
     )
 
 
@@ -60,7 +62,10 @@ def run(cfg: AgentConfig) -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
-        handlers=[logging.StreamHandler(), logging.FileHandler(os.path.join(cfg.log_dir, "agent.log"), encoding="utf-8")],
+        # Rotated at 5 MB (agent.log.1 .. .5): it runs for months on the laser PC.
+        handlers=[logging.StreamHandler(),
+                  logging.handlers.RotatingFileHandler(os.path.join(cfg.log_dir, "agent.log"), maxBytes=5_000_000,
+                                                       backupCount=5, encoding="utf-8")],
     )
     if cfg.host not in ("127.0.0.1", "::1", "localhost"):
         logging.warning("agent bound to %s; the spec expects 127.0.0.1 only", cfg.host)

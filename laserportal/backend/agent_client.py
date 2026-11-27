@@ -14,10 +14,11 @@ class AgentUnavailable(Exception):
 class AgentRefused(Exception):
     """The agent answered with an error."""
 
-    def __init__(self, status_code: int, body: Dict):
+    def __init__(self, status_code: int, body):
         self.status_code = status_code
-        self.body = body
-        super().__init__("agent %d: %s" % (status_code, body.get("error", body)))
+        # Always a dict: callers read body.get("error") / body.get("detail").
+        self.body = body if isinstance(body, dict) else {"error": str(body)}
+        super().__init__("agent %d: %s" % (status_code, self.body.get("error", self.body)))
 
 
 class AgentClient:
@@ -40,63 +41,75 @@ class AgentClient:
             raise AgentRefused(r.status_code, body)
         return r
 
+    def _json(self, method: str, path: str, **kw) -> Dict:
+        """The answer as a JSON object. Anything else (another program on the agent's port, an empty
+        or cut-off answer) counts as the agent not answering, not as a crash of the caller."""
+        r = self._req(method, path, **kw)
+        try:
+            body = r.json()
+        except ValueError:
+            raise AgentUnavailable("not a JSON answer from %s %s" % (method, path))
+        if not isinstance(body, dict):
+            raise AgentUnavailable("unexpected answer from %s %s" % (method, path))
+        return body
+
     def status(self) -> Dict:
-        return self._req("GET", "/status").json()
+        return self._json("GET", "/status")
 
     def connect(self) -> Dict:
-        return self._req("POST", "/connect").json()
+        return self._json("POST", "/connect")
 
     def disconnect(self) -> Dict:
-        return self._req("POST", "/disconnect").json()
+        return self._json("POST", "/disconnect")
 
     def reset(self) -> Dict:
-        return self._req("POST", "/reset").json()
+        return self._json("POST", "/reset")
 
     def close_door(self) -> Dict:
-        return self._req("POST", "/door/close").json()
+        return self._json("POST", "/door/close")
 
     def pulse_output(self, bit: int, ms: int = 500) -> Dict:
-        return self._req("POST", "/outputs/%d/pulse" % int(bit), params={"ms": int(ms)}).json()
+        return self._json("POST", "/outputs/%d/pulse" % int(bit), params={"ms": int(ms)})
 
     def inspect_template(self, template_file: str) -> Dict:
-        return self._req("GET", "/templates/" + template_file).json()
+        return self._json("GET", "/templates/" + template_file)
 
     def make_test_template(self, template_file: str) -> Dict:
-        return self._req("POST", "/templates/%s/test" % template_file).json()
+        return self._json("POST", "/templates/%s/test" % template_file)
 
     def load_job(self, job_id: str, template_file: str, fields: List[Dict], slots: List[Dict],
                  plate: Optional[Dict] = None, align: Optional[Dict] = None) -> Dict:
-        return self._req("POST", "/job", json={"job_id": job_id, "template": template_file, "fields": fields,
-                                               "slots": slots, "plate": plate, "align": align}).json()
+        return self._json("POST", "/job", json={"job_id": job_id, "template": template_file, "fields": fields,
+                                               "slots": slots, "plate": plate, "align": align})
 
     def align(self, values: Dict) -> Dict:
-        return self._req("POST", "/job/align", json=values).json()
+        return self._json("POST", "/job/align", json=values)
 
     def unload_job(self) -> Dict:
-        return self._req("DELETE", "/job").json()
+        return self._json("DELETE", "/job")
 
     def preview(self):
         r = self._req("GET", "/job/preview")
         return r.content, r.headers.get("content-type", "application/octet-stream")
 
     def preview_start(self) -> Dict:
-        return self._req("POST", "/preview/start").json()
+        return self._json("POST", "/preview/start")
 
     def preview_stop(self) -> Dict:
-        return self._req("POST", "/preview/stop").json()
+        return self._json("POST", "/preview/stop")
 
     def mark(self, attempt_id: str) -> Dict:
-        return self._req("POST", "/mark", json={"attempt_id": attempt_id}).json()
+        return self._json("POST", "/mark", json={"attempt_id": attempt_id})
 
     def stop(self) -> Dict:
-        return self._req("POST", "/stop").json()
+        return self._json("POST", "/stop")
 
     def attempt(self, attempt_id: str, wait: float = 0.0) -> Dict:
-        return self._req("GET", "/attempts/" + attempt_id, params={"wait": wait},
-                         timeout=wait + 10).json()
+        return self._json("GET", "/attempts/" + attempt_id, params={"wait": wait},
+                         timeout=wait + 10)
 
     def ack(self, attempt_id: str) -> Dict:
-        return self._req("POST", "/attempts/%s/ack" % attempt_id).json()
+        return self._json("POST", "/attempts/%s/ack" % attempt_id)
 
     def events(self) -> Iterator[str]:
         """Raw SSE lines from the agent."""

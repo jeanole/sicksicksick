@@ -29,6 +29,8 @@ TEXT = {
 WM_DESTROY, WM_CLOSE, WM_NULL, WM_APP = 0x0002, 0x0010, 0x0000, 0x8000
 WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_RBUTTONUP = 0x007B, 0x0203, 0x0205
 WM_TRAY = WM_APP + 1
+WM_TIMER = 0x0113
+RETRY_TIMER, RETRY_MS = 1, 5000  # icon refused (taskbar not ready at logon): try again
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP = 0x1, 0x2, 0x4
 MF_STRING, MF_SEPARATOR = 0x0, 0x800
@@ -76,6 +78,8 @@ def _api():
         (u.DispatchMessageW, [ctypes.POINTER(W.MSG)], LRESULT),
         (u.PostMessageW, [W.HWND, W.UINT, W.WPARAM, W.LPARAM], W.BOOL),
         (u.PostQuitMessage, [ctypes.c_int], None),
+        (u.SetTimer, [W.HWND, ctypes.c_size_t, W.UINT, W.LPVOID], ctypes.c_size_t),
+        (u.KillTimer, [W.HWND, ctypes.c_size_t], W.BOOL),
         (u.RegisterWindowMessageW, [W.LPCWSTR], W.UINT),
         (u.CreatePopupMenu, [], W.HMENU),
         (u.AppendMenuW, [W.HMENU, W.UINT, ctypes.c_size_t, W.LPCWSTR], W.BOOL),
@@ -161,7 +165,11 @@ class TrayIcon:
             self.msg_taskbar_created = self.u.RegisterWindowMessageW("TaskbarCreated")
             self.hicon = self._load_icon()
             if not self._notify(NIM_ADD):
-                raise RuntimeError("Shell_NotifyIcon refused the icon")
+                # The taskbar may still be starting at logon: keep the window and its message loop,
+                # and add the icon on a timer (or on "TaskbarCreated"), instead of no icon at all
+                # (it is the only way to end the server, besides closing the console).
+                log.warning("tray icon refused by the taskbar; trying again every %d s", RETRY_MS // 1000)
+                self.u.SetTimer(self.hwnd, RETRY_TIMER, RETRY_MS, None)
         except BaseException as e:  # reported by start()
             self._error = e
             self._ready.set()
@@ -202,6 +210,11 @@ class TrayIcon:
                 elif event == WM_LBUTTONDBLCLK:
                     self._do(CMD_OPEN)
                 return 0
+            if msg == WM_TIMER and wparam == RETRY_TIMER:
+                if self._notify(NIM_ADD):
+                    self.u.KillTimer(hwnd, RETRY_TIMER)
+                    log.info("tray icon added")
+                return 0
             if msg == WM_CLOSE:
                 self._notify(NIM_DELETE)
                 self.u.DestroyWindow(hwnd)
@@ -211,7 +224,8 @@ class TrayIcon:
                 self.u.PostQuitMessage(0)
                 return 0
             if self.msg_taskbar_created and msg == self.msg_taskbar_created:  # Explorer restarted: add it again
-                self._notify(NIM_ADD)
+                if self._notify(NIM_ADD):
+                    self.u.KillTimer(hwnd, RETRY_TIMER)
                 return 0
         except Exception:
             log.exception("tray icon")
