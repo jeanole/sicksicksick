@@ -212,6 +212,8 @@ Object.assign(T.de, {
   "fld.values": "Werte", "fld.open": "offen", "fld.create": "angelegt", "fld.delete": "gelöscht", "fld.move": "verschoben",
   "fld.template": "Vorlage", "fld.add": "in Warteschlange", "fld.remove": "aus Warteschlange", "fld.reset": "Reihenfolge zurückgesetzt",
   loadedRun: "Lauf #{id} · {n} Platten", loadedJob: "Auftrag #{id}", openLoaded: "Geladenen Auftrag öffnen",
+  takeOverTitle: "Laser ist belegt", takeOver: "Übernehmen",
+  takeOverBody: "Auf dem Laser ist {job} von {by} geladen (seit {at}). Übernehmen? Dann kann {by} diesen Auftrag erst nach erneutem Laden markieren.",
   dlgClose: "Schließen", orderStatus: "Status", allStatus: "alle Status", "os.review": "In Prüfung", "os.hold": "Zurückgestellt",
   "os.ready": "Bereit zum Lasern", "os.progress": "In Arbeit", "os.done": "Erledigt",
   osHint: "Nur „Bereit zum Lasern“ und „In Arbeit“ stehen in der Warteschlange. In Arbeit und Erledigt setzt das Markieren selbst.",
@@ -255,6 +257,8 @@ Object.assign(T.en, {
   "fld.values": "Values", "fld.open": "open", "fld.create": "created", "fld.delete": "deleted", "fld.move": "moved",
   "fld.template": "Template", "fld.add": "into the queue", "fld.remove": "out of the queue", "fld.reset": "order reset",
   loadedRun: "Run #{id} · {n} plates", loadedJob: "Job #{id}", openLoaded: "Open the loaded job",
+  takeOverTitle: "The laser is in use", takeOver: "Take over",
+  takeOverBody: "{job} is loaded on the laser by {by} (since {at}). Take over? Then {by} can only mark it after loading it again.",
   dlgClose: "Close", orderStatus: "Status", allStatus: "all statuses", "os.review": "In review", "os.hold": "On hold",
   "os.ready": "Ready to laser", "os.progress": "In progress", "os.done": "Done",
   osHint: "Only “Ready to laser” and “In progress” are in the queue. Marking sets In progress and Done by itself.",
@@ -459,6 +463,7 @@ const reconnect = run(async () => { await api("POST", "/api/station/reconnect");
 
 // Header: which job or run the laser has loaded, as a link to it ("B8" = run 8, "18" = job 18).
 const loadedNames = {};  // job id -> "V26-2003 / 010", looked up once
+let loadedBy = { id: "", user: "" };  // who loaded the job now on the laser
 function showLoadedJob(state) {
   const a = $("#agentjob");
   if (!a) return;
@@ -467,14 +472,21 @@ function showLoadedJob(state) {
   const run_ = /^B(\d+)$/.exec(id);
   const n = agent.job.slots ? agent.job.slots.length : 1;
   a.href = run_ ? `#/batch/${run_[1]}` : `#/job/${id}`;
-  a.textContent = run_ ? tf("loadedRun", { id: run_[1], n }) : loadedNames[id] || tf("loadedJob", { id });
+  const by = loadedBy.id === id && loadedBy.user ? ` · ${loadedBy.user}` : "";
+  a.textContent = (run_ ? tf("loadedRun", { id: run_[1], n }) : loadedNames[id] || tf("loadedJob", { id })) + by;
   a.title = t("openLoaded");
   a.hidden = false;
+  if (loadedBy.id !== id) {  // who loaded it: asked once per loaded job
+    loadedBy = { id, user: "" };
+    api("GET", "/api/station").then((s) => {
+      if (s.loaded_by && s.loaded_by.job_id === id) { loadedBy = { id, user: s.loaded_by.username }; showLoadedJob(agent ? agent.state : ""); }
+    }).catch(() => {});
+  }
   if (!run_ && !loadedNames[id] && /^\d+$/.test(id)) {
     loadedNames[id] = tf("loadedJob", { id });  // ask once
     api("GET", "/api/jobs/" + id).then((j) => {
       loadedNames[id] = j.order_no ? `${j.order_no}${j.position ? " / " + j.position : ""}` : tf("loadedJob", { id });
-      if (agent && agent.job && String(agent.job.job_id) === id) a.textContent = loadedNames[id];
+      if (agent && agent.job && String(agent.job.job_id) === id) showLoadedJob(agent.state);
     }).catch(() => {});
   }
 }
@@ -556,6 +568,23 @@ async function activeTemplates() {
 }
 
 // The body of a failed call ({error, missing, refs}), whether the server sends it flat or under "detail".
+// Load onto the laser. If another person's job is loaded, ask before taking the laser over
+// (their page then cannot mark any more: the server checks what is loaded). Resolves null if not.
+async function loadOnLaser(url, body) {
+  try {
+    return await api("POST", url, body);
+  } catch (e) {
+    const b = errBody(e);
+    if (b.error !== "loaded_by_other") throw e;
+    const run_ = /^B(\d+)$/.exec(b.job_id || "");
+    const what = run_ ? tf("loadedRun", { id: run_[1], n: "?" }).replace(/ · .*$/, "") : loadedNames[b.job_id] || tf("loadedJob", { id: b.job_id });
+    const ok = await ask({ title: t("takeOverTitle"), body: tf("takeOverBody", { job: what, by: b.by, at: fmtTime(b.at) }),
+      okLabel: t("takeOver"), danger: true });
+    if (!ok) return null;
+    return api("POST", url + (url.includes("?") ? "&" : "?") + "force=true", body);
+  }
+}
+
 function errBody(e) {
   const d = (e && e.data && typeof e.data === "object") ? e.data : {};
   const det = d.detail && typeof d.detail === "object" && !Array.isArray(d.detail) ? d.detail : {};
@@ -845,7 +874,11 @@ async function viewQueue() {
       if (it.source !== "local") return toast(tf("notEditable", { refs: ref }), 7000, true);
       const values = await askValues(it);
       if (!values) return;
-      await api("PUT", "/api/source/items", { order_no: it.order_no, position: it.position, part_type: it.part_type, values, open: true });
+      // Only what was changed in the dialog: someone else may have changed other values meanwhile.
+      const changed = {};
+      Object.entries(values).forEach(([k, v]) => { if (String((it.values || {})[k] || "") !== v) changed[k] = v; });
+      if (!Object.keys(changed).length) return;
+      await api("PATCH", "/api/source/items/values", { ref: it.ref, values: changed });
       toast(t("saved"));
       await load();
     } else if (v === "reset") await setPlan(await api("POST", "/api/plan/reset", { refs }));
@@ -1052,6 +1085,7 @@ async function viewQueue() {
     else await load();
   });
   if ($("#manualBtn")) $("#manualBtn").onclick = run(viewManual);
+  current.onData = load;  // someone else changed something: show it
   await load();
 }
 
@@ -1250,11 +1284,12 @@ async function viewBatch(id) {
       </div>${flow}</div>`;
     if (!station) return;
     $("#inclM").onchange = () => draw();
-    bindFlow({ load: () => api("POST", `/api/batches/${b.id}/load`, { include_marked: $("#inclM").checked }),
+    bindFlow({ load: () => loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: $("#inclM").checked }),
       markUrl: `/api/batches/${b.id}/mark`, needsReason: anyMarked, st, templateId: b.template.id });
   };
 
   current.onAgent = draw;
+  current.onData = run(async () => { b = await api("GET", "/api/batches/" + id); draw(); });
   current.onAttempt = run(async (ev) => {
     if (ev.job_id !== key || !ev.finished) return;
     await new Promise((r) => setTimeout(r, 500));
@@ -1270,7 +1305,7 @@ async function viewBatch(id) {
   const otherLoaded = agent && agent.state === "Loaded" && (!agent.job || agent.job.job_id !== key);
   if (station && agent && (agent.state === "Idle" || otherLoaded) && !b.jobs.every((j) => ["Marked", "Cancelled"].includes(j.status))
       && !b.jobs.some((j) => Object.keys(j.validation).length)) {
-    run(() => api("POST", `/api/batches/${b.id}/load`, { include_marked: false }))();
+    run(() => loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: false }))();
   }
 }
 
@@ -1480,7 +1515,7 @@ async function viewOrders() {
       const x = byRef.get(inp.dataset.ref), part = await pickPart(inp);
       if (part === undefined) { inp.value = x.part_type; return; }
       try {
-        await api("PUT", "/api/source/items", { order_no: x.order_no, position: x.position, part_type: part, values: x.values, open: x.open });
+        await api("PATCH", "/api/source/items/values", { ref: x.ref, part_type: part });  // the part only
       } catch (e) {
         inp.value = x.part_type;
         throw e;
@@ -1491,15 +1526,16 @@ async function viewOrders() {
     // Values are edited in place: saved when the field is left, logged like every change.
     document.querySelectorAll("#olist .ival").forEach((inp) => (inp.onchange = run(async () => {
       const x = byRef.get(inp.dataset.ref);
-      const values = Object.assign({}, x.values);
-      inp.closest("tr").querySelectorAll(".ival").forEach((i) => (values[i.dataset.col] = i.value));
+      let out;
       try {
-        await api("PUT", "/api/source/items", { order_no: x.order_no, position: x.position, part_type: x.part_type, values, open: x.open });
+        // Only this field: what others changed meanwhile in the same position stays.
+        out = await api("PATCH", "/api/source/items/values", { ref: x.ref, values: { [inp.dataset.col]: inp.value } });
       } catch (e) {
         inp.value = x.values[inp.dataset.col] || "";
         throw e;
       }
-      x.values = values;
+      x.values = out.values;
+      inp.closest("tr").querySelectorAll(".ival").forEach((i) => { if (i !== inp && document.activeElement !== i) i.value = x.values[i.dataset.col] || ""; });
       inp.closest("tr").querySelectorAll(".ival").forEach((i) => (i.className = "ival " + cellCls(x, i.dataset.col)));
       toast(t("saved"));
     })));
@@ -1543,6 +1579,7 @@ async function viewOrders() {
   $("#fq").oninput = () => { clearTimeout(timer); timer = setTimeout(list, 300); };
   $("#fClosed").onchange = list;
   $("#fStatus").onchange = list;
+  current.onData = list;  // someone else changed something: show it
   fillTpl();
   grid();
   await list();
@@ -1613,7 +1650,7 @@ async function viewJob(id) {
       </div>${flow}</div>`;
 
     if (station) {
-      bindFlow({ load: () => api("POST", `/api/jobs/${job.id}/load`), markUrl: `/api/jobs/${job.id}/mark`,
+      bindFlow({ load: () => loadOnLaser(`/api/jobs/${job.id}/load`), markUrl: `/api/jobs/${job.id}/mark`,
         needsReason: job.already_marked, st, templateId: job.template.id });
     }
     if ($("#bCancel")) $("#bCancel").onclick = run(async () => { job = await api("POST", `/api/jobs/${job.id}/cancel`); draw(); });
@@ -1624,6 +1661,7 @@ async function viewJob(id) {
   };
 
   current.onAgent = draw;
+  current.onData = run(async () => { job = await api("GET", "/api/jobs/" + id); draw(); });
   current.onAttempt = run(async (ev) => {
     if (ev.job_id !== String(job.id) || !ev.finished) return;
     // The back-end logs the result before acking; give it a moment, then reload.
@@ -1648,7 +1686,7 @@ async function viewJob(id) {
   const otherLoaded = agent && agent.state === "Loaded" && (!agent.job || agent.job.job_id !== String(job.id));
   if (station && agent && (agent.state === "Idle" || otherLoaded) && !Object.keys(job.validation).length
       && ["Open", "Failed", "Marked"].includes(job.status)) {
-    run(() => api("POST", `/api/jobs/${job.id}/load`))();
+    run(() => loadOnLaser(`/api/jobs/${job.id}/load`))();
   }
 }
 
@@ -2253,6 +2291,27 @@ async function viewSettings() {
 /* ------------------------------------------------------------ router */
 
 let current = {};
+
+// Several people at once: every 4 s ask whether anything changed (a number that grows with every
+// change and mark). If so, the page shown reloads its data (current.onData) – but not while
+// someone types in a field, has a window open or drags; then on the next check.
+let seenRev = null;
+const pageBusy = () => {
+  if (document.querySelector("dialog[open]") || document.body.classList.contains("dnd")) return true;
+  const a = document.activeElement;
+  return !!(a && $("#main") && $("#main").contains(a) && ["INPUT", "SELECT", "TEXTAREA"].includes(a.tagName));
+};
+setInterval(async () => {
+  if (!me || document.hidden) return;
+  let r;
+  try { r = (await (await fetch("/api/rev")).json()).rev; } catch (e) { return; }
+  if (r == null) return;
+  if (seenRev === null || !current.onData) { seenRev = r; return; }
+  if (r === seenRev || pageBusy()) return;
+  seenRev = r;
+  current.onData();
+}, 4000);
+
 const route = run(async () => {
   if (!me) return renderLogin();
   current = {};

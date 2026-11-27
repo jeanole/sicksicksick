@@ -92,6 +92,10 @@ class Portal:
         self._watch_lock = threading.Lock()
         self._stop_bg = threading.Event()
         self._fields_lock = threading.Lock()
+        # Who loaded what is on the laser now: {"job_id", "username", "at"} (kept in memory; after a
+        # restart nothing is loaded anyway). Loading over another person's job asks first.
+        self.loaded_by: Optional[Dict] = None
+        self._load_lock = threading.Lock()
 
     # ================================================================ templates
 
@@ -744,18 +748,37 @@ class Portal:
             raise PortalError(e.status_code if e.status_code < 500 else 502,
                               e.body.get("error", "agent refused"), e.body.get("detail"))
 
-    def load_job(self, job_id: int) -> Dict:
+    def load_job(self, job_id: int, user: Optional[Dict] = None, force: bool = False) -> Dict:
         job = self.get_job(job_id)
         if job["status"] in ("Cancelled", "Unknown"):
             raise PortalError(409, "job is %s" % job["status"])
         if job["template"]["changed_on_disk"]:
             raise PortalError(409, "template file changed outside the portal")
-        self._unload_if_loaded()
-        specs = [s.to_dict() for s in self._specs(job["fields"])]
-        slots = [{"key": str(job_id), "values": job["values"], "dx": 0.0, "dy": 0.0}]
-        with self.db.connect() as conn:
-            align = self.template_align(self._template(conn, job["template"]["id"]))
-        return self._agent(self.agent.load_job, str(job_id), job["template"]["ezd_file"], specs, slots, None, align)
+        with self._load_lock:  # two people pressing Laden at once: one after the other
+            self._take_over(str(job_id), user, force)
+            specs = [s.to_dict() for s in self._specs(job["fields"])]
+            slots = [{"key": str(job_id), "values": job["values"], "dx": 0.0, "dy": 0.0}]
+            with self.db.connect() as conn:
+                align = self.template_align(self._template(conn, job["template"]["id"]))
+            out = self._agent(self.agent.load_job, str(job_id), job["template"]["ezd_file"], specs, slots, None, align)
+            self.loaded_by = {"job_id": str(job_id), "username": _uname(user), "at": time.time()}
+            return out
+
+    def _take_over(self, key: str, user: Optional[Dict], force: bool) -> None:
+        """Before loading KEY: if another person's job is loaded (also with the red light on), refuse
+        unless force; then switch the red light off and unload."""
+        st = self._agent(self.agent.status)
+        cur = (st.get("job") or {}).get("job_id")
+        if st["state"] in (S.LOADED, S.PREVIEW) and cur and cur != key and not force:
+            lb = self.loaded_by if self.loaded_by and self.loaded_by["job_id"] == cur else None
+            if lb and lb["username"] != _uname(user):
+                raise PortalError(409, "loaded_by_other", body={
+                    "error": "loaded_by_other", "job_id": cur, "by": lb["username"], "at": lb["at"]})
+        if st["state"] == S.PREVIEW:
+            self._agent(self.agent.preview_stop)
+            st = self._agent(self.agent.status)
+        if st["state"] == S.LOADED:
+            self._agent(self.agent.unload_job)
 
     def _unload_if_loaded(self) -> None:
         st = self._agent(self.agent.status)
@@ -961,7 +984,8 @@ class Portal:
                 "fields": t["fields"], "layout": layout, "jobs": jobs,
                 "created_by": b["created_by"], "created_at": b["created_at"]}
 
-    def load_batch(self, batch_id: int, include_marked: bool = False) -> Dict:
+    def load_batch(self, batch_id: int, include_marked: bool = False, user: Optional[Dict] = None,
+                   force: bool = False) -> Dict:
         """Load the run on the agent. Plates already marked stay out unless asked (re-mark)."""
         b = self.get_batch(batch_id)
         if b["template"]["changed_on_disk"]:
@@ -972,13 +996,17 @@ class Portal:
         todo = [j for j in b["jobs"] if j["status"] != "Cancelled" and (include_marked or j["status"] != "Marked")]
         if not todo:
             raise PortalError(409, "every plate of this run is marked or cancelled")
-        self._unload_if_loaded()
-        specs = [s.to_dict() for s in self._specs(b["fields"])]
-        slots = [{"key": str(j["id"]), "values": j["values"], "dx": j["dx"], "dy": j["dy"]} for j in todo]
-        with self.db.connect() as conn:
-            align = self.template_align(self._template(conn, b["template"]["id"]))
-        return self._agent(self.agent.load_job, "B%d" % batch_id, b["template"]["ezd_file"], specs, slots,
-                           b["layout"]["plate"], align)
+        key = "B%d" % batch_id
+        with self._load_lock:
+            self._take_over(key, user, force)
+            specs = [s.to_dict() for s in self._specs(b["fields"])]
+            slots = [{"key": str(j["id"]), "values": j["values"], "dx": j["dx"], "dy": j["dy"]} for j in todo]
+            with self.db.connect() as conn:
+                align = self.template_align(self._template(conn, b["template"]["id"]))
+            out = self._agent(self.agent.load_job, key, b["template"]["ezd_file"], specs, slots,
+                              b["layout"]["plate"], align)
+            self.loaded_by = {"job_id": key, "username": _uname(user), "at": time.time()}
+            return out
 
     def mark_batch(self, batch_id: int, user: Dict, remark_reason: Optional[str] = None) -> Dict:
         remark_reason = (remark_reason or "").strip() or None
@@ -1878,8 +1906,34 @@ class Portal:
             error = None
         except (AgentUnavailable, AgentRefused) as e:
             agent, error = None, str(e)
+        job = (agent or {}).get("job") or {}
+        lb = self.loaded_by if self.loaded_by and job.get("job_id") == self.loaded_by["job_id"] else None
         return {"portal_version": __version__, "agent": agent, "agent_error": error,
-                "source": self.source.name, "dangling_attempts": len(self.dangling_attempts())}
+                "source": self.source.name, "dangling_attempts": len(self.dangling_attempts()),
+                "loaded_by": lb}
+
+    def rev(self) -> int:
+        """Grows with every change and every mark: browsers compare it to see that others changed something."""
+        with self.db.connect() as conn:
+            return int(conn.execute("SELECT (SELECT IFNULL(MAX(id), 0) FROM change_log)"
+                                    " + (SELECT IFNULL(MAX(id), 0) FROM mark_log)").fetchone()[0])
+
+    def source_patch(self, ref: str, values: Optional[Dict] = None, part_type: Optional[str] = None,
+                     user: Optional[Dict] = None) -> Dict:
+        """Change some values (and/or the part) of one position, keeping all others as they are now
+        in the database, not as an older page had them: two people editing one order lose nothing."""
+        src = self._local()
+        with self.db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")  # read and write as one step: a save at the same moment waits
+            rec = src.get(ref, conn=conn)
+            if rec is None:
+                raise PortalError(404, "no position %r" % ref)
+            vals = _item_values(rec.values)
+            vals.update({str(k): "" if v is None else str(v) for k, v in (values or {}).items()})
+            part = rec.part_type if part_type is None else str(part_type).strip()
+            open_ = bool(src.is_open(ref, conn=conn))
+            self._save_item(conn, rec.order_no, rec.position, part, vals, user, open_)
+        return {"ok": True, "values": vals, "part_type": part}
 
     def connect(self) -> Dict:
         st = self._agent(self.agent.connect)

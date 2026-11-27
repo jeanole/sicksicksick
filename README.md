@@ -150,6 +150,12 @@ there (a full run passes its last position on; another template asks *nur diese 
 run; each plate keeps its own job and log entries. The planning data lives in the portal
 database (`order_plan`, `queue_item`), so it works the same for the company database.
 
+**Several people at once**: value edits send only the changed field and are merged on the server,
+so nobody overwrites what someone else changed meanwhile. *Laden* asks before taking over a job
+another person has loaded (the header shows who loaded it); marking always checks what is
+loaded. Open pages (queue, orders, job, run) refresh within about 4 s when someone else changes
+something (`GET /api/rev`), but not while a field is being edited, a window is open or a drag runs.
+
 **Change log**: every change (orders, values, queue moves, templates, part assignments, users,
 settings) is written to the append-only `change_log` with time, user, old and new value; see
 *Verlauf → Änderungen* and each order's ⋯ → *Änderungen*.

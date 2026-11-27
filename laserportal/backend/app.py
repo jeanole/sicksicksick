@@ -94,6 +94,12 @@ class OrderBody(BaseModel):
     positions: List[Dict[str, Any]]  # [{"position": "10", "values": {...}}]
 
 
+class ItemPatchBody(BaseModel):
+    ref: str
+    values: Optional[Dict[str, Optional[str]]] = None  # only these values change
+    part_type: Optional[str] = None  # None = unchanged
+
+
 class ItemTemplateBody(BaseModel):
     ref: str
     template_name: Optional[str] = None  # None / "" = follow the order's template
@@ -343,6 +349,16 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     app.put("/api/source/orders/{order_no}/plan")(order_plan)  # the spec's name for it
 
+    @app.patch("/api/source/items/values")
+    def item_values_patch(body: ItemPatchBody, user: Dict = Depends(role("operator"))):
+        """Only the values (and/or part) given change; the rest stays as it is now in the database."""
+        return portal.source_patch(body.ref, body.values, body.part_type, user)
+
+    @app.get("/api/rev")
+    def rev(_u: Dict = Depends(current_user)):
+        """A number that grows with every change: browsers poll it to show what others changed."""
+        return {"rev": portal.rev()}
+
     @app.put("/api/source/items/template")
     def item_template(body: ItemTemplateBody, user: Dict = Depends(role("operator"))):
         """A position's own template; empty = the order's. Answers the columns it still lacks."""
@@ -385,8 +401,10 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.get_batch(batch_id)
 
     @app.post("/api/batches/{batch_id}/load")
-    def batch_load(batch_id: int, body: BatchLoadBody = BatchLoadBody(), _u: Dict = Depends(station_operator)):
-        return portal.load_batch(batch_id, body.include_marked)
+    def batch_load(batch_id: int, body: BatchLoadBody = BatchLoadBody(), force: bool = False,
+                   user: Dict = Depends(station_operator)):
+        """force: load even though another person's job is loaded (409 loaded_by_other otherwise)."""
+        return portal.load_batch(batch_id, body.include_marked, user, force)
 
     @app.get("/api/batches/{batch_id}/preview")
     def batch_preview(batch_id: int, _u: Dict = Depends(current_user)):
@@ -460,8 +478,9 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.cancel_job(job_id)
 
     @app.post("/api/jobs/{job_id}/load")
-    def load(job_id: int, _u: Dict = Depends(station_operator)):
-        return portal.load_job(job_id)
+    def load(job_id: int, force: bool = False, user: Dict = Depends(station_operator)):
+        """force: load even though another person's job is loaded (409 loaded_by_other otherwise)."""
+        return portal.load_job(job_id, user, force)
 
     @app.get("/api/jobs/{job_id}/preview")
     def preview(job_id: int, _u: Dict = Depends(current_user)):
