@@ -344,6 +344,9 @@ Object.assign(T.de, {
   pensBtn: "Laserparameter …", pensTitle2: "Laserparameter für diesen Durchgang", pensDlgHint: "Gilt nur für diesen Durchgang: beim nächsten Laden gelten wieder die Werte der Vorlage. Das Rotlicht geht dabei aus.",
   pensApply: "Übernehmen", pensReset: "Vorlage-Werte", pensCancel: "Abbrechen", pensSet: "Laserparameter übernommen.",
   pensTpl: "Vorlage {v}", pensRange: "{lo} – {hi}", pensChangedRun: "Laser angepasst: {list}", pensOffLaser: "Stiftänderung ist an diesem Laser ausgeschaltet.",
+  objBarcode: "Barcode", objFont: "{font}, {h} mm hoch, {w} mm breit",
+  "ow.barcode_as_text": "{obj} ist in der .ezd ein Barcode, hier aber „text“: datamatrix oder qr wählen, damit die Länge gegen die Kapazität des Codes geprüft wird.",
+  "ow.font_unknown": "{obj} nutzt die Schrift „{font}“, die SIC Laser PC auf diesem Laser nicht kennt: beim Lasern fehlt sie (Fehler NOFINDFONT) oder wird ersetzt.",
 });
 Object.assign(T.en, {
   renamedToast: "Unnamed text objects were given names: {names}. They can be filled now.",
@@ -392,6 +395,9 @@ Object.assign(T.en, {
   pensBtn: "Laser settings …", pensTitle2: "Laser settings for this run", pensDlgHint: "For this run only: the next load has the template's values again. The red light is switched off.",
   pensApply: "Apply", pensReset: "Template values", pensCancel: "Cancel", pensSet: "Laser settings applied.",
   pensTpl: "template {v}", pensRange: "{lo} – {hi}", pensChangedRun: "Laser adjusted: {list}", pensOffLaser: "Pen changes are switched off for this laser.",
+  objBarcode: "barcode", objFont: "{font}, {h} mm high, {w} mm wide",
+  "ow.barcode_as_text": "{obj} is a barcode in the .ezd but “text” here: choose datamatrix or qr so its length is checked against the code's capacity.",
+  "ow.font_unknown": "{obj} uses the font “{font}”, which SIC Laser PC on this laser does not know: marking fails (NOFINDFONT) or substitutes it.",
 });
 const tf =(k, vars) => Object.entries(vars || {}).reduce((s, [a, b]) => s.split("{" + a + "}").join(b), t(k));
 const fmtMm = (v) => (Math.round(Number(v) * 10) / 10).toLocaleString(lang === "de" ? "de-DE" : "en-GB");
@@ -406,6 +412,16 @@ function warnText(w) {
     w: fmtMm(s[0]), h: fmtMm(s[1]), pw: fmtMm(p[0]), ph: fmtMm(p[1]), cols: w.cols, rows: w.rows, n: w.count,
     unit: w.unit, ratio: w.unit_mm, pen: w.pen, pens: (w.pens || []).join(", ") });
 }
+// What the DLL told about a field's text object: barcode, font and character height.
+function objInfoHtml(info) {
+  if (!info) return "";
+  const f = info.font || {};
+  const parts = [];
+  if (info.barcode) parts.push(t("objBarcode"));
+  if (f.font) parts.push(tf("objFont", { font: f.font, h: fmtMm(f.height), w: fmtMm(f.width) }));
+  return parts.length ? `<div class="muted small-text">${esc(parts.join(" · "))}</div>` : "";
+}
+const objWarnText = (w) => tf("ow." + w.code, { obj: w.object, font: w.font || "" });
 const warnList = (ws) => `<ul class="todo">${ws.map((w) => `<li>${esc(warnText(w))}</li>`).join("")}</ul>`;
 // A pen setting as shown: frequency in kHz (the DLL gives Hz), the rest as the SDK gives them.
 const PEN_SHOWN = ["power", "speed", "freq", "q_pulse", "loops", "jump_speed"];
@@ -1401,12 +1417,14 @@ function openAlign(templateId) {
 // still follows every event.
 const agentKey = (a) => (a ? JSON.stringify([a.state, a.job && a.job.job_id, a.job && (a.job.slots || []).length,
   a.door_open, a.door_close_supported, a.stop_supported, a.layout_supported, a.last_error && a.last_error.at,
-  a.pen_adjust, a.job && JSON.stringify(a.job.pens || {})]) : "offline");
+  a.pen_adjust, a.job && JSON.stringify(a.job.pens || {}), a.job && (a.job.pens_off || []).join(","),
+  a.job && (a.job.objects || []).length, a.preview && a.preview.mode, a.preview && a.preview.entity,
+  (a.red_light_modes || []).join(","), a.entity_supported]) : "offline");
 function drawOnChange(draw) {
   let last = agentKey(agent);
-  return (a) => {
+  return (a, force = false) => {  // force: something on the page itself changed (e.g. the red-light object)
     const k = agentKey(a);
-    if (k === last) { refreshAlign(); return; }
+    if (k === last && !force) { refreshAlign(); return; }
     last = k;
     draw();
   };
@@ -1535,8 +1553,99 @@ const BULB = (on) => `<svg class="bulb${on ? " on" : ""}" viewBox="0 0 24 24" wi
 const redBtnInner = (on) => `${BULB(on)}<span>${t("redLight")}</span>`;  // the bulb shows on/off
 const redBtnAttrs = (on) => `class="redbtn${on ? " on" : ""}" aria-pressed="${on}" title="${on ? t("redStop") : t("redStart")}"`;
 
+Object.assign(T.de, {
+  redShows: "Rotlicht zeigt", "redMode.frame": "Rahmen", "redMode.contour": "Konturen", redObject: "Objekt",
+  redAll: "alle Objekte", markOne: "Nur dieses Objekt lasern", markedOneOk: "{obj} gelasert. Der Auftrag bleibt geladen.",
+  markOneHint: "Lasert nur {obj}. Der Auftrag bleibt geladen und gilt danach nicht als gelasert.",
+  pensOffBtn: "Stifte ausschalten …", pensOffTitle: "Stifte für diesen Durchgang ausschalten",
+  pensOffHint: "Objekte mit einem ausgeschalteten Stift werden nicht gelasert (z. B. ein Logo, das schon auf dem Teil ist). Gilt nur für diesen Durchgang; das Rotlicht geht dabei aus.",
+  pensOffRun: "Für diesen Durchgang ausgeschaltet: Stift {list}", pensOffSet: "Stifte übernommen.", pensOffAll: "Mindestens ein Stift muss an bleiben.",
+});
+Object.assign(T.en, {
+  redShows: "Red light shows", "redMode.frame": "Frame", "redMode.contour": "Shapes", redObject: "Object",
+  redAll: "all objects", markOne: "Mark this object only", markedOneOk: "{obj} marked. The job stays loaded.",
+  markOneHint: "Marks only {obj}. The job stays loaded and does not count as marked afterwards.",
+  pensOffBtn: "Switch pens off …", pensOffTitle: "Switch pens off for this run",
+  pensOffHint: "Objects with a pen switched off are not marked (e.g. a logo already on the part). For this run only; the red light is switched off.",
+  pensOffRun: "Switched off for this run: pen {list}", pensOffSet: "Pens applied.", pensOffAll: "At least one pen must stay on.",
+});
+
+// What the red light shows (mode, one object) and Mark of one object, chosen before or while it runs.
+// Kept per loaded job; the agent keeps the mode from job to job.
+let redPick = { key: null, mode: "frame", entity: "" };
+function syncRedPick() {
+  const key = agent && agent.job ? agent.job.job_id : null;
+  if (key !== redPick.key) {
+    const pv = (agent && agent.preview) || {};
+    redPick = { key, mode: pv.mode || "frame", entity: pv.entity || "" };
+  }
+  if (agent && agent.state === "Preview" && agent.preview) {  // the running red light, whoever switched it
+    redPick.mode = agent.preview.mode || "frame";
+    redPick.entity = agent.preview.entity || "";
+  }
+  const objs = (agent && agent.job && agent.job.objects) || [];
+  if (redPick.entity && !objs.includes(redPick.entity)) redPick.entity = "";
+}
+
+function redExtrasHtml(ready, oneObjOk) {
+  syncRedPick();
+  const modes = (agent && agent.red_light_modes) || ["frame"];
+  const objs = agent && agent.entity_supported ? (agent.job.objects || []) : [];
+  const used = agent.job.used_pens || [];
+  const off = agent.job.pens_off || [];
+  return `<div class="redextra">
+      ${modes.length > 1 ? `<label class="hint">${t("redShows")} <select id="redMode">${modes.map((m) =>
+        `<option value="${esc(m)}" ${redPick.mode === m ? "selected" : ""}>${esc(t("redMode." + m))}</option>`).join("")}</select></label>` : ""}
+      ${objs.length ? `<label class="hint">${t("redObject")} <select id="redObj"><option value="">${t("redAll")}</option>${objs.map((o) =>
+        `<option value="${esc(o)}" ${redPick.entity === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>` : ""}
+      ${oneObjOk && objs.length && redPick.entity ? `<button id="bMarkOne" class="small" ${ready ? "" : "disabled"}>${t("markOne")}</button>
+        <p class="muted small-text">${esc(tf("markOneHint", { obj: redPick.entity }))}</p>` : ""}
+      ${agent.pen_adjust && used.length > 1 ? `<button id="bPensOff" class="small" ${ready ? "" : "disabled"}>${t("pensOffBtn")}</button>` : ""}
+      ${off.length ? `<div class="warn">${esc(tf("pensOffRun", { list: off.join(", ") }))}</div>` : ""}
+    </div>`;
+}
+
+function openPensOff() {
+  let d = $("#penOffDlg");
+  if (!d) { d = document.createElement("dialog"); d.id = "penOffDlg"; d.className = "aldlg"; document.body.appendChild(d); }
+  const used = (agent && agent.job && agent.job.used_pens) || [];
+  const off = (agent && agent.job && agent.job.pens_off) || [];
+  d.innerHTML = `<form method="dialog"><h2>${t("pensOffTitle")}</h2><p class="muted">${t("pensOffHint")}</p>
+    ${used.map((p) => `<label style="display:flex;align-items:center;gap:8px;margin:6px 0"><input type="checkbox" class="poff" value="${p}" ${off.includes(p) ? "checked" : ""}>
+      <b>${t("penCol")} ${p}</b><span class="muted small-text">${esc(((agent.job.pen_objects || {})[p] || []).join(", "))}</span></label>`).join("")}
+    <div class="row" style="margin-top:16px"><span class="spacer"></span><button value="cancel">${t("pensCancel")}</button>
+      <button type="button" id="poApply" class="primary">${t("pensApply")}</button></div></form>`;
+  d.onclose = () => { d.innerHTML = ""; };
+  d.showModal();
+  $("#poApply").onclick = run(async () => {
+    const pens = [...d.querySelectorAll(".poff:checked")].map((el) => Number(el.value));
+    if (pens.length >= used.length) { toast(t("pensOffAll")); return; }
+    await api("POST", "/api/pens-off", { pens });
+    toast(t("pensOffSet"));
+    d.close();
+  });
+}
+window.addEventListener("hashchange", () => { const d = $("#penOffDlg"); if (d && d.open) d.close(); });
+
+// Mark (the whole layout, or ENTITY only): red light off first, a reason for a re-mark.
+async function markNow(markUrl, needsReason, entity) {
+  // The page is drawn again on every agent event, so the button may be a new one while the first
+  // tap's request is still on its way: one Mark at a time across redraws.
+  if (markBusy) return;
+  markBusy = true;
+  try {
+    let reason = null;
+    if (needsReason) {
+      reason = await ask({ title: t("remarkTitle"), body: t("reason") + " " + t("remarkBody"), input: true, okLabel: t("remark") });
+      if (!reason) return;
+    }
+    if (agent && agent.state === "Preview") await api("POST", "/api/preview/stop");  // red light off, then mark
+    await api("POST", markUrl, entity ? { remark_reason: reason, entity } : { remark_reason: reason });
+  } finally { markBusy = false; }
+}
+
 // Load, close the door, check with the red light, then mark. Shared by one job and a run of plates.
-function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, extraLoad = "", after = "", alignOk = false, pensOk = false }) {
+function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, extraLoad = "", after = "", alignOk = false, pensOk = false, oneObjOk = false }) {
   const door = agent ? agent.door_open : null;
   const canClose = agent && agent.door_close_supported;
   const ready = loadedHere && ["Loaded", "Preview"].includes(st);
@@ -1549,7 +1658,8 @@ function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, ex
       <li class="${ready ? "now" : ""}"><div><div class="redrow"><button id="bRed" ${!ready ? "disabled" : ""} ${redBtnAttrs(st === "Preview")}>${redBtnInner(st === "Preview")}</button>
         ${alignOk ? `<button id="bAlign" ${!ready ? "disabled" : ""}>${t("alignBtn")}</button>` : ""}</div>
         ${pensOk ? `<button id="bPens" class="pensbtn" ${!ready ? "disabled" : ""}>${t("pensBtn")}</button>` : ""}
-        ${loadedHere && agent.job && Object.keys(agent.job.pens || {}).length ? `<div class="warn">${esc(tf("pensChangedRun", { list: runPenText(agent.job.pens) }))}</div>` : ""}</div></li>
+        ${loadedHere && agent.job && Object.keys(agent.job.pens || {}).length ? `<div class="warn">${esc(tf("pensChangedRun", { list: runPenText(agent.job.pens) }))}</div>` : ""}
+        ${loadedHere && agent.job ? redExtrasHtml(ready, oneObjOk) : ""}</div></li>
     </ol>
     <button id="bMark" class="mark" ${markOk ? "" : "disabled"}>${markLabel}</button>
     <button id="bStop" class="stop">${t("stop")}</button>${after}</div>`;
@@ -1563,22 +1673,20 @@ function bindFlow({ load, markUrl, needsReason, st, templateId, pens = [] }) {
   $("#bStop").onclick = () => run(() => api("POST", "/api/stop"))();
   $("#bLoad").onclick = run(load);
   if ($("#bDoor")) $("#bDoor").onclick = run(() => api("POST", "/api/door/close"));
-  $("#bRed").onclick = run(() => api("POST", st === "Preview" ? "/api/preview/stop" : "/api/preview/start"));
-  $("#bMark").onclick = run(async () => {
-    // The page is drawn again on every agent event, so the button may be a new one while the first
-    // tap's request is still on its way: one Mark at a time across redraws.
-    if (markBusy) return;
-    markBusy = true;
-    try {
-      let reason = null;
-      if (needsReason) {
-        reason = await ask({ title: t("remarkTitle"), body: t("reason") + " " + t("remarkBody"), input: true, okLabel: t("remark") });
-        if (!reason) return;
-      }
-      if (agent && agent.state === "Preview") await api("POST", "/api/preview/stop");  // red light off, then mark
-      await api("POST", markUrl, { remark_reason: reason });
-    } finally { markBusy = false; }
+  $("#bRed").onclick = run(() => (st === "Preview" ? api("POST", "/api/preview/stop")
+    : api("POST", "/api/preview/start", { mode: redPick.mode, entity: redPick.entity || "" })));
+  // A new choice while the red light runs switches it at once; otherwise it is used at the next start.
+  const pick = run(async () => {
+    if ($("#redMode")) redPick.mode = $("#redMode").value;
+    if ($("#redObj")) redPick.entity = $("#redObj").value;
+    if (agent && agent.state === "Preview") await api("POST", "/api/preview/start", { mode: redPick.mode, entity: redPick.entity || "" });
+    else if (current.onAgent) current.onAgent(agent, true);  // show "mark this object" for the new choice
   });
+  if ($("#redMode")) $("#redMode").onchange = pick;
+  if ($("#redObj")) $("#redObj").onchange = pick;
+  if ($("#bMarkOne")) $("#bMarkOne").onclick = run(() => markNow(markUrl, needsReason, redPick.entity));
+  if ($("#bPensOff")) $("#bPensOff").onclick = () => openPensOff();
+  $("#bMark").onclick = run(() => markNow(markUrl, needsReason, null));
 }
 let markBusy = false;
 
@@ -1993,6 +2101,7 @@ async function viewJob(id) {
       after: cancel,
       alignOk: !!(agent && agent.layout_supported),
       pensOk: !!(agent && agent.pen_adjust && (job.template.pen_adjust || []).length),
+      oneObjOk: job.status !== "Unknown",
     }) : `<div class="card"><p>${t("notStation")}</p>${cancel}</div>`;
     main.innerHTML = `${laserBanner()}
       ${job.status === "Unknown" ? `<div class="warn">${t("unknown")}<div class="row">
@@ -2032,7 +2141,10 @@ async function viewJob(id) {
     if (left(here)) return;
     job = nj;
     draw();
-    if (ev.result === "marked") {
+    if (ev.result === "marked" && ev.entity) {
+      // One object only: the plate is not done, the job stays loaded for the rest.
+      toast(tf("markedOneOk", { obj: ev.entity }));
+    } else if (ev.result === "marked") {
       toast(t("marked_ok"));
       if (job.next_ref && station) {
         toast(t("nextItem"));
@@ -2269,13 +2381,14 @@ async function viewTemplate(id) {
         ${tp.fields_read ? "" : `<p class="muted">${t("fieldsAfterRead")}</p>`}
         ${tp.fields.length ? `<table class="fields"><thead><tr><th>${t("object")}</th><th>${t("sourceCol")}</th><th>${t("maxLen")}</th><th>${t("required")}</th><th>${t("kind")}</th></tr></thead><tbody>
         ${tp.fields.map((f) => { const p = fieldProblem(f, probs); return `<tr data-obj="${esc(f.object_name)}" data-var="${f.variable == null ? "" : f.variable}">
-          <td><b>${esc(f.object_name)}</b><div class="muted small-text" title="${t("example")}">${esc(f.example || "")}</div></td>
+          <td><b>${esc(f.object_name)}</b><div class="muted small-text" title="${t("example")}">${esc(f.example || "")}</div>${objInfoHtml((tp.object_info || {})[f.object_name])}</td>
           <td><input name="source_column" list="srcCols" value="${esc(f.source_column || "")}" aria-label="${t("sourceCol")} ${esc(f.object_name)}">
             ${p ? `<div class="err">${esc(p)}</div>` : ""}</td>
           <td><input name="max_length" type="number" min="1" style="width:96px" value="${f.max_length == null ? "" : f.max_length}" aria-label="${t("maxLen")}"></td>
           <td><input name="required" type="checkbox" ${f.required ? "checked" : ""} aria-label="${t("required")}"></td>
           <td><select name="kind" aria-label="${t("kind")}">${["text", "datamatrix", "qr"].map((k) => `<option ${k === f.kind ? "selected" : ""}>${k}</option>`).join("")}</select></td></tr>`; }).join("")}
         </tbody></table>
+        ${(tp.object_warnings || []).length ? `<div class="warn"><ul class="todo">${tp.object_warnings.map((w) => `<li>${esc(objWarnText(w))}</li>`).join("")}</ul></div>` : ""}
         <p class="muted small-text">${esc(t("composedHint"))}</p>
         <label class="row confirm"><input type="checkbox" id="confirmVar" ${allConfirmed ? "checked" : ""}>${t("confirmVar")}</label>` : ""}
         <datalist id="srcCols">${src.columns.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></section>
@@ -2455,6 +2568,7 @@ async function viewStation() {
           <label>${t("duration")} <select id="outMs">${[300, 500, 1000, 2000].map((m) => `<option value="${m}" ${m === 500 ? "selected" : ""}>${m} ms</option>`).join("")}</select></label>
           <button id="outGo" ${station ? "" : "disabled"}>${t("pulse")}</button></div></div>` : ""}
       </div></div></div>
+    <div class="grid2"><div class="card" id="boardBox"></div>${isAdmin() ? `<div class="card" id="burnBox"></div>` : ""}</div>
     <div class="card"><details><summary>${t("details")}</summary><div id="techBox" style="margin-top:12px"></div></details></div>
     ${isAdmin() ? `<div class="card"><h2>${t("users")}</h2><table><thead><tr><th>${t("user")}</th><th>${t("role")}</th><th></th></tr></thead><tbody>
       ${users.map((u) => `<tr><td>${esc(u.username)}</td><td>${esc(u.role)}</td><td>${u.active ? "" : "inactive"}</td></tr>`).join("")}</tbody></table>
@@ -2524,7 +2638,70 @@ async function viewStation() {
         <tr><th>Client</th><td>${s.is_station ? t("station") : t("office")}</td></tr></table></div>`;
   };
 
-  current.onAgent = (a) => { drawLaser(a); drawDoor(a); drawBits(a); drawTech(a); };
+  const drawBoard = (a) => {
+    const b = (a && a.board) || null;
+    const f = s.field || {};
+    const yesNo = (v) => (v == null ? "—" : v ? t("yes") : t("no"));
+    const fieldOff = b && b.field_mm && f.w && (Math.abs(b.field_mm - f.w) > 0.5 || Math.abs(b.field_mm - f.h) > 0.5);
+    const idle = a && ["Idle", "Loaded"].includes(a.state);
+    $("#boardBox").innerHTML = `<h2>${t("boardTitle")}</h2>
+      ${!b ? `<p class="muted">${t("boardUnknown")}</p>` : `<table class="kv">
+        <tr><th>${t("boardReady")}</th><td class="${b.laser_ready === false ? "warnval" : ""}">${yesNo(b.laser_ready)}${a.require_laser_ready ? ` <span class="muted small-text">(${t("boardReadyRequired")})</span>` : ""}</td></tr>
+        <tr><th>${t("boardField")}</th><td class="${fieldOff ? "warnval" : ""}">${b.field_mm ? fmtMm(b.field_mm) + " mm" : "—"}
+          <span class="muted small-text">${esc(tf("boardFieldSet", { w: fmtMm(f.w), h: fmtMm(f.h) }))}</span></td></tr>
+        <tr><th>${t("boardType")}</th><td>${b.board_type == null ? "—" : esc(b.board_type)}</td></tr>
+        <tr><th>${t("boardSn")}</th><td>${b.card_sn == null ? "—" : esc(b.card_sn)}</td></tr>
+        <tr><th>${t("boardDemo")}</th><td class="${b.demo ? "warnval" : ""}">${yesNo(b.demo)}</td></tr>
+        <tr><th>${t("boardFonts")}</th><td>${s.fonts == null ? "—" : esc(s.fonts)}</td></tr></table>`}
+      ${b && b.laser_ready === false ? `<div class="warn bad">${t("boardNotReady")}</div>` : ""}
+      ${b && b.demo ? `<div class="warn bad">${t("boardDemoWarn")}</div>` : ""}
+      ${fieldOff ? `<div class="warn">${esc(tf("boardFieldOff", { b: fmtMm(b.field_mm), w: fmtMm(f.w), h: fmtMm(f.h) }))}</div>` : ""}
+      <div class="row"><button id="bdRefresh" class="small" ${idle ? "" : "disabled"}>${t("boardRefresh")}</button>
+        ${isAdmin() ? `<button id="bdFonts" class="small" ${idle ? "" : "disabled"}>${t("boardFontsRead")}</button>` : ""}</div>`;
+    $("#bdRefresh").onclick = run(() => api("POST", "/api/station/board"));
+    if ($("#bdFonts")) $("#bdFonts").onclick = run(async () => {
+      const r = await api("POST", "/api/station/fonts");
+      s.fonts = r.fonts.length;
+      toast(tf("boardFontsDone", { n: r.fonts.length }));
+      drawBoard(agent);
+    });
+  };
+
+  // Test burns: what each kind asks for, with defaults (mm, ms).
+  const BURNS = { line: [["x1", -5], ["y1", 0], ["x2", 5], ["y2", 0], ["pen", 0]], point: [["x", 0], ["y", 0], ["ms", 20], ["pen", 0]],
+    crosses: [["n", 3], ["pitch", 20], ["half", 2]], check_lines: [] };
+  let burnKind = "line";
+  const burnVals = {};
+  const drawBurn = (a) => {
+    if (!$("#burnBox")) return;
+    const kinds = ((a && a.burn_kinds) || Object.keys(BURNS)).filter((k) => BURNS[k]);
+    const ok = station && a && ["Idle", "Loaded"].includes(a.state);
+    $("#burnBox").innerHTML = `<h2>${t("burnTitle")}</h2><p class="muted small-text">${t("burnHint")}</p>
+      <div class="row"><label>${t("burnKind")} <select id="burnKind">${kinds.map((k) => `<option value="${k}" ${k === burnKind ? "selected" : ""}>${t("burn." + k)}</option>`).join("")}</select></label></div>
+      <p class="muted small-text">${t("burnHint." + burnKind)}</p>
+      <div class="row">${BURNS[burnKind].map(([k, dflt]) => `<label>${t("bp." + k)} <input class="bval" data-k="${k}" type="number" step="any"
+        value="${esc(burnVals[burnKind + k] != null ? burnVals[burnKind + k] : dflt)}" style="width:80px"></label>`).join("")}</div>
+      <div class="row" style="margin-top:10px"><button id="burnGo" class="danger" ${ok ? "" : "disabled"}>${t("burnGo")}</button>
+        <button id="burnStop" class="stop">${t("stop")}</button>
+        ${station ? "" : `<span class="muted small-text">${t("onlyStationHere")}</span>`}</div>`;
+    $("#burnKind").onchange = () => { burnKind = $("#burnKind").value; drawBurn(agent); };
+    $("#burnBox").querySelectorAll(".bval").forEach((el) => (el.onchange = () => { burnVals[burnKind + el.dataset.k] = el.value; }));
+    $("#burnStop").onclick = () => run(() => api("POST", "/api/stop"))();
+    $("#burnGo").onclick = run(async () => {
+      const params = {};
+      $("#burnBox").querySelectorAll(".bval").forEach((el) => { params[el.dataset.k] = Number(el.value); });
+      if (!(await ask({ title: t("burnTitle"), body: tf("burnConfirm", { what: t("burn." + burnKind) }), okLabel: t("burnGo"), danger: true }))) return;
+      const r = await api("POST", "/api/station/test-burn", { kind: burnKind, params });
+      toast(r.result === "stopped" ? t("burnStopped") : t("burnDone"));
+    });
+  };
+
+  const burnKey = (a) => (a ? [a.state, (a.burn_kinds || []).join(",")].join("|") : "-");
+  let lastBurn = null;
+  current.onAgent = (a) => {
+    drawLaser(a); drawDoor(a); drawBits(a); drawTech(a); drawBoard(a);
+    if (burnKey(a) !== lastBurn) { lastBurn = burnKey(a); drawBurn(a); }  // not on every input change: typing would be lost
+  };
   current.onAgent(agent);
 
   $("#testJob").onclick = run(async () => {
@@ -2546,6 +2723,44 @@ async function viewStation() {
   });
 }
 T.de.version = "Version"; T.en.version = "Version";
+Object.assign(T.de, {
+  yes: "ja", no: "nein",
+  boardTitle: "Laser und Steuerkarte", boardUnknown: "Unbekannt: Laser nicht verbunden.", boardReady: "Laserquelle bereit",
+  boardReadyRequired: "ohne „bereit“ wird nicht gelasert", boardField: "Linsenfeld (Steuerkarte)", boardFieldSet: "Einstellung {w} × {h} mm",
+  boardType: "Kartentyp", boardSn: "Karten-Nr.", boardDemo: "Demo-Modus (ohne Lizenz)", boardFonts: "Schriften in SIC Laser PC",
+  boardNotReady: "Die Laserquelle meldet „nicht bereit“ (Schlüsselschalter, Not-Aus, Aufwärmen?).",
+  boardDemoWarn: "Die DLL läuft im Demo-Modus: der Laser feuert womöglich nicht. Dongle bzw. Lizenz von SIC Laser PC prüfen.",
+  boardFieldOff: "Die Steuerkarte meldet ein Linsenfeld von {b} mm, eingestellt sind {w} × {h} mm (laser.field_width_mm / field_height_mm). Die Lagehinweise der Vorlagen rechnen mit der Einstellung.",
+  boardRefresh: "Neu lesen", boardFontsRead: "Schriften neu lesen", boardFontsDone: "{n} Schriften gelesen.",
+  burnTitle: "Testbrand", burnHint: "Zum Einrichten: ein Muster ohne Vorlage, auf Ausschuss. Wird im Änderungsprotokoll vermerkt, nicht im Markierprotokoll.",
+  burnKind: "Muster", "burn.line": "Linie", "burn.point": "Punkt", "burn.crosses": "Kreuze (Feldmaßstab)", "burn.check_lines": "Prüfmuster der DLL",
+  "burnHint.line": "Eine Linie mit dem Stift der geladenen Vorlage (ohne Vorlage: der zuletzt geladenen Datei). Nachmessen.",
+  "burnHint.point": "Ein Punkt; die Zeit in ms. Mit dem Stift der geladenen Vorlage.",
+  "burnHint.crosses": "n × n Kreuze im Abstand mm um die Feldmitte, Armlänge mm. Abstände nachmessen: so prüft man den Maßstab des Linsenfelds. Nutzt die Parameter „Default“ von SIC Laser PC.",
+  "burnHint.check_lines": "Das eingebaute Prüfmuster über das ganze Feld. Ohne die Lizenzfunktion der DLL passiert nichts.",
+  "bp.x1": "x1", "bp.y1": "y1", "bp.x2": "x2", "bp.y2": "y2", "bp.x": "x", "bp.y": "y", "bp.ms": "Zeit ms", "bp.pen": "Stift",
+  "bp.n": "je Reihe", "bp.pitch": "Abstand mm", "bp.half": "Arm mm",
+  burnGo: "Testbrand starten", burnConfirm: "{what} jetzt lasern? Ausschuss eingelegt, Tür zu?", burnDone: "Testbrand fertig.", burnStopped: "Testbrand gestoppt.",
+});
+Object.assign(T.en, {
+  yes: "yes", no: "no",
+  boardTitle: "Laser and controller board", boardUnknown: "Unknown: laser not connected.", boardReady: "Laser source ready",
+  boardReadyRequired: "no marking without “ready”", boardField: "Lens field (board)", boardFieldSet: "setting {w} × {h} mm",
+  boardType: "Board type", boardSn: "Board no.", boardDemo: "Demo mode (no licence)", boardFonts: "Fonts in SIC Laser PC",
+  boardNotReady: "The laser source reports “not ready” (key switch, emergency stop, warming up?).",
+  boardDemoWarn: "The DLL runs in demo mode: the laser may not fire. Check SIC Laser PC's dongle or licence.",
+  boardFieldOff: "The board reports a {b} mm lens field; the setting is {w} × {h} mm (laser.field_width_mm / field_height_mm). The templates' layout notes use the setting.",
+  boardRefresh: "Read again", boardFontsRead: "Read fonts again", boardFontsDone: "{n} fonts read.",
+  burnTitle: "Test burn", burnHint: "For setting up: a pattern without a template, on scrap. Noted in the change log, not the mark log.",
+  burnKind: "Pattern", "burn.line": "Line", "burn.point": "Point", "burn.crosses": "Crosses (field scale)", "burn.check_lines": "DLL check pattern",
+  "burnHint.line": "One line with the pen of the loaded template (none loaded: of the file loaded last). Measure it.",
+  "burnHint.point": "One point; time in ms. With the pen of the loaded template.",
+  "burnHint.crosses": "n × n crosses, pitch mm apart around the field centre, arm length mm. Measure the distances to check the lens field's scale. Uses SIC Laser PC's “Default” parameters.",
+  "burnHint.check_lines": "The built-in check pattern over the whole field. Without the DLL's licence feature nothing happens.",
+  "bp.x1": "x1", "bp.y1": "y1", "bp.x2": "x2", "bp.y2": "y2", "bp.x": "x", "bp.y": "y", "bp.ms": "time ms", "bp.pen": "pen",
+  "bp.n": "per row", "bp.pitch": "pitch mm", "bp.half": "arm mm",
+  burnGo: "Start test burn", burnConfirm: "Mark {what} now? Scrap in place, door shut?", burnDone: "Test burn done.", burnStopped: "Test burn stopped.",
+});
 
 /* ------------------------------------------------------------ logs (admins: debugging) */
 

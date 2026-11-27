@@ -144,6 +144,21 @@ class ManualBody(BaseModel):
 
 class MarkBody(BaseModel):
     remark_reason: Optional[str] = None
+    entity: Optional[str] = None  # mark only this named object (the job stays loaded)
+
+
+class RedLightBody(BaseModel):
+    mode: Optional[str] = None    # "frame" or "contour"; None keeps the current one
+    entity: Optional[str] = None  # one named object; "" the whole layout; None keeps what is shown
+
+
+class PensOffBody(BaseModel):
+    pens: List[int] = []
+
+
+class BurnBody(BaseModel):
+    kind: str
+    params: Dict[str, float] = {}
 
 
 class ResolveBody(BaseModel):
@@ -522,7 +537,7 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     @app.post("/api/jobs/{job_id}/mark")
     def mark(job_id: int, body: MarkBody, user: Dict = Depends(station_operator)):
-        return portal.mark(job_id, user, body.remark_reason)
+        return portal.mark(job_id, user, body.remark_reason, body.entity)
 
     @app.post("/api/jobs/{job_id}/resolve")
     def resolve(job_id: int, body: ResolveBody, user: Dict = Depends(role("operator"))):
@@ -538,6 +553,11 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         """Pen settings of the loaded job for this run, within the template's ranges."""
         return portal.set_pens(body.pens, user)
 
+    @app.post("/api/pens-off")
+    def pens_off(body: PensOffBody, user: Dict = Depends(station_operator)):
+        """Pens switched off for the loaded job's run: their objects are not marked."""
+        return portal.set_pens_off(body.pens, user)
+
     @app.put("/api/templates/{template_id}/pen-limits")
     def template_pen_limits(template_id: int, body: PensBody, user: Dict = Depends(role("admin"))):
         """Ranges in which the station may change this template's pen settings for a run."""
@@ -549,8 +569,11 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.save_align(template_id, _dump(body), user)
 
     @app.post("/api/preview/start")
-    def preview_start(_u: Dict = Depends(station_operator)):
-        return portal.preview_start()
+    def preview_start(body: Optional[RedLightBody] = None, _u: Dict = Depends(station_operator)):
+        """Red light on; while on, the same call switches mode (frame, contour) or the object shown."""
+        if body is None:
+            return portal.preview_start()
+        return portal.preview_start(body.mode, body.entity)
 
     @app.post("/api/preview/stop")
     def preview_stop(_u: Dict = Depends(current_user)):
@@ -722,6 +745,21 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def pulse_output(bit: int, ms: int = 500, _u: Dict = Depends(station_admin)):
         """Switches one output briefly, to find out on site which one closes the door."""
         return portal.pulse_output(bit, ms)
+
+    @app.post("/api/station/board")
+    def refresh_board(_u: Dict = Depends(current_user)):
+        """Read board and laser status (laser ready, field size, ...) again."""
+        return portal.refresh_board()
+
+    @app.post("/api/station/fonts")
+    def read_fonts(_u: Dict = Depends(role("admin"))):
+        """Read the fonts of SIC Laser PC's DLL again (for the font warnings on the Templates screen)."""
+        return {"fonts": portal.read_fonts()}
+
+    @app.post("/api/station/test-burn")
+    def test_burn(body: BurnBody, user: Dict = Depends(station_admin)):
+        """A test line, point, crosses or the DLL's check pattern, to set up the laser; at the machine only."""
+        return portal.test_burn(body.kind, body.params, user)
 
     @app.get("/api/events")
     async def events(_u: Dict = Depends(current_user)):

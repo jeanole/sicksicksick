@@ -85,6 +85,30 @@ C_SIGS = {
                                  "double"]),
     "lmc1_GetPenDisableState": ("int", ["int", "BOOL*"]),
     "lmc1_GetPenName": ("int", ["int", "TCHAR*"]),
+    # Extras (see EXTRA_CALLS): pen colour, wobble, pen off; red-light modes; one object; serial and
+    # barcode flags; font settings; fonts; board status; test burns.
+    "lmc1_GetPenColor": ("int", ["int", "int*"]),
+    "lmc1_GetPenParam2": ("int", ["int", "int*", "double*", "double*", "double*", "int*", "double*", "int*", "int*",
+                                  "int*", "int*", "double*", "int*", "int*", "double*", "int*", "BOOL*", "double*",
+                                  "double*"]),
+    "lmc1_SetPenDisableState": ("int", ["int", "BOOL"]),
+    "lmc1_RedLightMarkContour": ("int", []),
+    "lmc1_RedLightMarkByEnt": ("int", ["TCHAR*", "BOOL"]),
+    "lmc1_MarkEntity": ("int", ["TCHAR*"]),
+    "lmc1_IsVarText": ("int", ["TCHAR*", "int*"]),
+    "lmc1_EntityIsBarcode": ("int", ["TCHAR*"]),
+    "lmc1_GetTextEntParam2": ("int", ["TCHAR*", "TCHAR*", "double*", "double*", "double*", "double*", "double*",
+                                      "double*", "BOOL*"]),
+    "lmc1_GetFontRecordCount": ("int", ["int*"]),
+    "lmc1_GetFontRecord": ("int", ["int", "TCHAR*", "DWORD*"]),
+    "lmc1_IsLaserReady": ("int", ["int*"]),
+    "lmc1_GetBoardType": ("int", ["int*"]),
+    "lmc1_GetCardSN": ("int", ["int*"]),
+    "lmc1_IsDemoState": ("int", []),
+    "lmc1_MarkLine": ("int", ["double", "double", "double", "double", "int"]),
+    "lmc1_MarkPoint": ("int", ["double", "double", "double", "int"]),
+    "lmc1_MarkCrossLines": ("int", ["int", "double*", "double"]),
+    "lmc1_MarkStdCheckLines": ("int", []),
 }
 # Not in every SDK version. Older MarkEzdDll.h copies have no lmc1_StopMark: there a running
 # mark is stopped through messages to the owner window passed to lmc1_Initial.
@@ -96,6 +120,17 @@ EDIT_CALLS = ("lmc1_SetEntityName", "lmc1_GetPenNumberFromEnt", "lmc1_AddFileToL
 OPTIONAL |= set(EDIT_CALLS)  # only for editing templates in the portal (upload naming, DXF import)
 PEN_CALLS = ("lmc1_GetPenParam", "lmc1_SetPenParam", "lmc1_GetPenDisableState", "lmc1_GetPenName")
 OPTIONAL |= set(PEN_CALLS)  # only for showing a template's pens (and, once this test passes, setting them)
+EXTRA_CALLS = ("lmc1_GetPenColor", "lmc1_GetPenParam2", "lmc1_SetPenDisableState", "lmc1_RedLightMarkContour",
+               "lmc1_RedLightMarkByEnt", "lmc1_MarkEntity", "lmc1_IsVarText", "lmc1_EntityIsBarcode",
+               "lmc1_GetTextEntParam2", "lmc1_GetFontRecordCount", "lmc1_GetFontRecord", "lmc1_IsLaserReady",
+               "lmc1_GetBoardType", "lmc1_GetCardSN", "lmc1_IsDemoState", "lmc1_MarkLine", "lmc1_MarkPoint",
+               "lmc1_MarkCrossLines", "lmc1_MarkStdCheckLines")
+OPTIONAL |= set(EXTRA_CALLS)  # each one optional: the portal works without it
+# Lens field size: a double at offset 0x298 of the board object, whose pointer the laser's own DLL
+# (this SHA-256) keeps at RVA 0x71A0C (same as FIELD_SIZE_* in laserportal/agent/drivers/ezcad.py).
+FIELD_SIZE_DLL_SHA256 = "5b00ac61b2ea44f7db7e55b791b3e6450a9e1c9c29ea07ab2e908a91933e7bc3"
+FIELD_SIZE_DEV_PTR_RVA = 0x71A0C
+FIELD_SIZE_OFFSET = 0x298
 # The settings lmc1_GetPenParam writes, in order (same as PEN_FIELDS in laserportal/agent/drivers/base.py).
 PEN_FIELDS = (
     ("loops", "int"), ("speed", "double"), ("power", "double"), ("current", "double"), ("freq", "int"),
@@ -119,6 +154,8 @@ _STRINGS = {
 _SAME = [
     {"int", "BOOL", "LONG", "long", "INT", "int32_t"},
     {"WORD*", "unsigned short*", "USHORT*", "PWORD", "LPWORD", "uint16_t*"},
+    {"DWORD*", "unsigned long*", "ULONG*", "PDWORD", "LPDWORD", "uint32_t*", "unsigned int*", "UINT*"},
+    {"int*", "BOOL*", "LONG*", "long*", "INT*", "int32_t*", "COLORREF*"},
     {"HWND", "HANDLE", "void*", "LPVOID", "PVOID"},
     {"HBITMAP", "HANDLE", "void*", "LPVOID"},
 ]
@@ -283,7 +320,8 @@ class Dll:
                  "double*": ctypes.POINTER(ctypes.c_double),
                  "int*": ctypes.POINTER(ctypes.c_int), "BOOL*": ctypes.POINTER(wintypes.BOOL),
                  "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort),
-                 "WORD": ctypes.c_ushort}
+                 "WORD": ctypes.c_ushort, "DWORD*": ctypes.POINTER(wintypes.DWORD)}
+        self.path = path
         for name, (ret, args) in C_SIGS.items():
             try:
                 fn = getattr(self.dll, name)
@@ -448,6 +486,130 @@ def edit_test(d: Dll, args, here: str) -> None:
         d.call("lmc1_RedLightMark")
 
 
+def _out_int(d: Dll, name: str):
+    if not hasattr(d.dll, name):
+        return "not in this DLL"
+    v = ctypes.c_int(0)
+    code = d.call(name, ctypes.byref(v))
+    return v.value if code == 0 else "error %d" % code
+
+
+def field_size(d: Dll):
+    """The lens field size the board was configured with, read as the agent reads it, or why not."""
+    import hashlib
+
+    with open(d.path, "rb") as f:
+        sha = hashlib.sha256(f.read()).hexdigest()
+    if sha != FIELD_SIZE_DLL_SHA256:
+        return "not read: this is not the DLL build it was found in (SHA-256 %s)" % sha
+    dev = ctypes.c_uint32.from_address(d.dll._handle + FIELD_SIZE_DEV_PTR_RVA).value
+    if not dev:
+        return "not read: no board object (not initialised?)"
+    return ctypes.c_double.from_address(dev + FIELD_SIZE_OFFSET).value
+
+
+def extras_test(d: Dll, args) -> None:
+    """The calls added for the Station screen's extras: read-only first, then (each asked) red-light
+    modes, one object, switching a pen off, and test burns on scrap."""
+    from ctypes import wintypes
+
+    log("board: laser ready %s, board type %s, card SN %s, demo (no licence) %s"
+        % (_out_int(d, "lmc1_IsLaserReady"), _out_int(d, "lmc1_GetBoardType"), _out_int(d, "lmc1_GetCardSN"),
+           d.call("lmc1_IsDemoState") if hasattr(d.dll, "lmc1_IsDemoState") else "not in this DLL"))
+    field = field_size(d)
+    log("RESULT: lens field size read from the board: %s -> compare with SIC Laser PC, Parameters > Field size. "
+        "The same value means the portal may show it; otherwise report it." % (field,))
+    if hasattr(d.dll, "lmc1_GetFontRecordCount"):
+        n = ctypes.c_int(0)
+        d.call("lmc1_GetFontRecordCount", ctypes.byref(n))
+        fonts = []
+        for i in range(max(0, min(n.value, 2000))):
+            b, a = d.buf(), wintypes.DWORD(0)
+            if d.dll.lmc1_GetFontRecord(i, b, ctypes.byref(a)) == 0:
+                fonts.append("%s (0x%x)" % (d.text(b), a.value))
+        log("%d fonts: %s" % (len(fonts), ", ".join(fonts)))
+    if d.call("lmc1_LoadEzdFile", d.s(os.path.abspath(args.ezd))) != 0:
+        log("RESULT: loading the .ezd for the extras test failed")
+        return
+    names = []
+    for i in range(max(d.dll.lmc1_GetEntityCount(), 0)):
+        b = d.buf()
+        if d.dll.lmc1_GetEntityName(i, b) == 0 and d.text(b):
+            names.append(d.text(b))
+    for name in names:
+        var = ctypes.c_int(-1)
+        vcode = d.call("lmc1_IsVarText", d.s(name), ctypes.byref(var)) if hasattr(d.dll, "lmc1_IsVarText") else None
+        bar = d.call("lmc1_EntityIsBarcode", d.s(name)) if hasattr(d.dll, "lmc1_EntityIsBarcode") else None
+        font = None
+        if hasattr(d.dll, "lmc1_GetTextEntParam2"):
+            fb, nums, eq = d.buf(1024), [ctypes.c_double() for _ in range(6)], wintypes.BOOL()
+            if d.call("lmc1_GetTextEntParam2", d.s(name), fb, *[ctypes.byref(x) for x in nums], ctypes.byref(eq)) == 0:
+                font = [d.text(fb)] + [round(x.value, 3) for x in nums] + [bool(eq.value)]
+        log("  %s: variable %s (code %s), barcode %s, font [name, height, width, angle, char space, line space, "
+            "space width, equal width] %s" % (name, var.value, vcode, bar, font))
+    log("RESULT: compare the line above with each object in SIC Laser PC: 'variable 1' must be exactly the serial/"
+        "date objects, 'barcode 1' exactly the codes, the font and height as shown there. Otherwise report it.")
+    pens = sorted({p for p in (d.dll.lmc1_GetPenNumberFromEnt(d.s(n)) for n in names
+                               if hasattr(d.dll, "lmc1_GetPenNumberFromEnt")) if 0 <= p <= 255}) or [0]
+    for no in pens:
+        clr = ctypes.c_int(0)
+        if hasattr(d.dll, "lmc1_GetPenColor") and d.call("lmc1_GetPenColor", no, ctypes.byref(clr)) == 0:
+            v = clr.value & 0xFFFFFF
+            log("  pen %d colour #%02x%02x%02x" % (no, v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF))
+        if hasattr(d.dll, "lmc1_GetPenParam2"):
+            kinds = ["int", "double", "double", "double", "int", "double", "int", "int", "int", "int", "double",
+                     "int", "int", "double", "int", "BOOL", "double", "double"]
+            mk = {"int": ctypes.c_int, "double": ctypes.c_double, "BOOL": wintypes.BOOL}
+            cells = [mk[k]() for k in kinds]
+            code = d.call("lmc1_GetPenParam2", no, *[ctypes.byref(c) for c in cells])
+            _, p1 = read_pen(d, no)
+            log("  pen %d GetPenParam2 (code %d): loops %s speed %s power %s freq %s point time %s | SPI wave %s, "
+                "wobble %s, diameter %s, distance %s; GetPenParam gives loops %s speed %s power %s freq %s"
+                % (no, code, *[cells[i].value for i in (0, 1, 2, 4, 13, 14, 15, 16, 17)],
+                   p1["loops"], p1["speed"], p1["power"], p1["freq"]))
+        if hasattr(d.dll, "lmc1_SetPenDisableState"):
+            before = pen_state(d, no)
+            d.call("lmc1_SetPenDisableState", no, True)
+            off = pen_state(d, no)
+            d.call("lmc1_SetPenDisableState", no, bool(before))
+            log("RESULT: pen %d off/on round trip: was %s, after switching off %s, now %s again (expected %s, True, "
+                "%s)" % (no, before, off, pen_state(d, no), before, before))
+    log("RESULT: the GetPenParam2 numbers must match GetPenParam's and SIC Laser PC's pen window (wobble too).")
+    obj = args.text_object if args.text_object in names else (names[0] if names else None)
+    if hasattr(d.dll, "lmc1_RedLightMarkContour") and ask("Red light: one pass tracing the shapes (contour)?"):
+        d.call("lmc1_RedLightMarkContour")
+    if obj and hasattr(d.dll, "lmc1_RedLightMarkByEnt") and ask(
+            "Red light of object %s only: box, then contour?" % obj):
+        d.call("lmc1_RedLightMarkByEnt", d.s(obj), False)
+        d.call("lmc1_RedLightMarkByEnt", d.s(obj), True)
+    if obj and hasattr(d.dll, "lmc1_MarkEntity") and ask(
+            "SCRAP PART, door shut: mark object %s ONLY (lmc1_MarkEntity)?" % obj):
+        log("RESULT: lmc1_MarkEntity returned %d; check only %s was marked"
+            % (d.call("lmc1_MarkEntity", d.s(obj)), obj))
+    if hasattr(d.dll, "lmc1_MarkLine") and ask("SCRAP PART, door shut: test burn: a 10 mm line from (-5, 0) to "
+                                               "(5, 0) with pen 0, then a 20 ms point at (0, 5)?"):
+        d.call("lmc1_MarkLine", -5.0, 0.0, 5.0, 0.0, 0)
+        if hasattr(d.dll, "lmc1_MarkPoint"):
+            d.call("lmc1_MarkPoint", 0.0, 5.0, 20.0, 0)
+        log("RESULT: measure the line (10.00 mm) and look for the point 5 mm above its middle.")
+    if hasattr(d.dll, "lmc1_MarkCrossLines") and isinstance(field, float) and ask(
+            "SCRAP SHEET over the field, door shut: crosses (2 mm arms) at the middle and at +-%.1f mm "
+            "(a quarter of the field)?" % (field / 4)):
+        q = field / 4
+        pts = [(x, y) for y in (-q, 0.0, q) for x in (-q, 0.0, q)]
+        arr = (ctypes.c_double * 18)(*[c for p in pts for c in p])
+        log("NOTE: if a window 'FindParam Error' opens, SIC Laser PC's parameter library has no 'Default' "
+            "entry: close it and report it")
+        d.call("lmc1_MarkCrossLines", len(pts), arr, 2.0)
+        log("RESULT: measure the crosses: %.2f mm apart means the field scale is right" % q)
+    if hasattr(d.dll, "lmc1_MarkStdCheckLines") and ask(
+            "SCRAP SHEET over the WHOLE field, door shut: the DLL's check pattern (lmc1_MarkStdCheckLines; it "
+            "does nothing without the licence feature)?"):
+        log("RESULT: check pattern returned %d; note whether anything was marked"
+            % d.call("lmc1_MarkStdCheckLines"))
+    d.call("lmc1_LoadEzdFile", d.s(os.path.abspath(args.ezd)))  # drop the in-memory changes
+
+
 def board_owner_running() -> str:
     # tasklist prints in the console code page (cp850 on German Windows), not cp1252.
     out = (subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
@@ -583,6 +745,13 @@ def smoke(args) -> None:
                 "Template editing test: name unnamed objects, read sizes and pens%s, save as a new file?"
                 % (", add %s" % args.dxf if args.dxf else "")):
             edit_test(d, args, here)
+
+        # Extras: board status, field size, serial/barcode/font of each object, pen colour and wobble
+        # (read-only), then each asked: red-light modes, one object, pen off, test burns.
+        if any(hasattr(d.dll, f) for f in EXTRA_CALLS) and ask(
+                "Extras test: board status, field size, object and pen details (read-only; marking is asked "
+                "separately)?"):
+            extras_test(d, args)
 
         # Which input is the door?
         if ask("Read inputs now with the door CLOSED?"):

@@ -15,6 +15,7 @@ Requirements:
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import math
 import os
 import struct
@@ -23,7 +24,8 @@ import threading
 import time
 from typing import List, Optional, Tuple
 
-from .base import PEN_FIELDS, Driver, DriverError, Entity, Pen, TestText, TextObject
+from .base import (FONT_KINDS, PEN_EXTRA_FIELDS, PEN_FIELDS, RED_LIGHT_MODES, TEXT_FONT_FIELDS, Driver,
+                   DriverError, Entity, Pen, TestText, TextObject)
 
 # Return codes as remembered from MarkEzd.h. 0 = success.
 ERROR_NAMES = {
@@ -96,6 +98,41 @@ C_SIGS = {
                                  "double"]),
     "lmc1_GetPenDisableState": ("int", ["int", "BOOL*"]),
     "lmc1_GetPenName": ("int", ["int", "TCHAR*"]),
+    # More pen settings: colour (COLORREF through an int*), wobble and SPI wave (2018 manual p. 20,
+    # order and widths checked in the DLL), switching a pen off for one run (p. 24).
+    "lmc1_GetPenColor": ("int", ["int", "int*"]),
+    "lmc1_GetPenParam2": ("int", ["int", "int*", "double*", "double*", "double*", "int*", "double*", "int*", "int*",
+                                  "int*", "int*", "double*", "int*", "int*", "double*", "int*", "BOOL*", "double*",
+                                  "double*"]),
+    "lmc1_SetPenDisableState": ("int", ["int", "BOOL"]),
+    # Red light: the shapes themselves, or one named object (BOOL: its shape, else its box) (p. 6).
+    "lmc1_RedLightMarkContour": ("int", []),
+    "lmc1_RedLightMarkByEnt": ("int", ["TCHAR*", "BOOL"]),
+    # Mark one named object of the loaded file (p. 4).
+    "lmc1_MarkEntity": ("int", ["TCHAR*"]),
+    # Serial/date objects and barcodes (not in the manuals; read from the DLL): IsVarText writes the
+    # text object's variable flag through the int*; EntityIsBarcode returns 1 or 0, not an error code.
+    "lmc1_IsVarText": ("int", ["TCHAR*", "int*"]),
+    "lmc1_EntityIsBarcode": ("int", ["TCHAR*"]),
+    # Font settings of a text object (p. 19): name, font, height, width, angle, char space, line
+    # space, space width, equal width.
+    "lmc1_GetTextEntParam2": ("int", ["TCHAR*", "TCHAR*", "double*", "double*", "double*", "double*", "double*",
+                                      "double*", "BOOL*"]),
+    # Fonts the DLL knows (p. 15-16); the index is passed by value (the manual prints int&).
+    "lmc1_GetFontRecordCount": ("int", ["int*"]),
+    "lmc1_GetFontRecord": ("int", ["int", "TCHAR*", "DWORD*"]),
+    # Board and laser (not in the manuals; read from the DLL): each writes its answer through the
+    # pointer and returns an error code; IsDemoState returns 1 (no licence) or 0.
+    "lmc1_IsLaserReady": ("int", ["int*"]),
+    "lmc1_GetBoardType": ("int", ["int*"]),
+    "lmc1_GetCardSN": ("int", ["int*"]),
+    "lmc1_IsDemoState": ("int", []),
+    # Test burns (p. 5; MarkCrossLines and MarkStdCheckLines read from the DLL): a line or point
+    # with a pen; crosses of half-length dHalf at n points (double[n][2]); the DLL's check pattern.
+    "lmc1_MarkLine": ("int", ["double", "double", "double", "double", "int"]),
+    "lmc1_MarkPoint": ("int", ["double", "double", "double", "int"]),
+    "lmc1_MarkCrossLines": ("int", ["int", "double*", "double"]),
+    "lmc1_MarkStdCheckLines": ("int", []),
 }
 # Not in every SDK version (see tools/smoke_test.py).
 OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam",
@@ -108,8 +145,26 @@ OPTIONAL |= {"lmc1_SetEntityName", "lmc1_GetPenNumberFromEnt", "lmc1_AddFileToLi
 # in memory only; only with laser.pen_adjust, after the smoke test's round trip passed on the board).
 PEN_CALLS = ("lmc1_GetPenParam", "lmc1_SetPenParam", "lmc1_GetPenDisableState", "lmc1_GetPenName")
 OPTIONAL |= set(PEN_CALLS)
+# Added with the Station screen's red-light modes, single objects, board status, text settings,
+# pen extras and test burns. All optional: the agent works without each one.
+EXTRA_CALLS = ("lmc1_GetPenColor", "lmc1_GetPenParam2", "lmc1_SetPenDisableState", "lmc1_RedLightMarkContour",
+               "lmc1_RedLightMarkByEnt", "lmc1_MarkEntity", "lmc1_IsVarText", "lmc1_EntityIsBarcode",
+               "lmc1_GetTextEntParam2", "lmc1_GetFontRecordCount", "lmc1_GetFontRecord", "lmc1_IsLaserReady",
+               "lmc1_GetBoardType", "lmc1_GetCardSN", "lmc1_IsDemoState", "lmc1_MarkLine", "lmc1_MarkPoint",
+               "lmc1_MarkCrossLines", "lmc1_MarkStdCheckLines")
+OPTIONAL |= set(EXTRA_CALLS)
 # lmc1_GetPenName copies the name from a 256-character field of the pen.
 PEN_NAME_BUFFER = 256
+# lmc1_GetTextEntParam2 copies the font name with wcscpy (no length): far more room than any name.
+FONT_NAME_BUFFER = 1024
+
+# The lens field size is not offered by any exported function. In the laser's own MarkEzd.dll
+# (vendor/ezcad/, this hash) lmc1_MarkStdCheckLines reads it as a double at offset 0x298 of the
+# board object, whose pointer the DLL keeps at RVA 0x71A0C, and marks to +-half of it. Read only
+# from that exact build: another one may keep other things there.
+FIELD_SIZE_DLL_SHA256 = "5b00ac61b2ea44f7db7e55b791b3e6450a9e1c9c29ea07ab2e908a91933e7bc3"
+FIELD_SIZE_DEV_PTR_RVA = 0x71A0C
+FIELD_SIZE_OFFSET = 0x298
 # Temporary name of an unnamed object while its size is read; given back to "" right after.
 PROBE_NAME = "__laserportal_probe_%d__"
 
@@ -140,6 +195,9 @@ class EzCadDriver(Driver):
         self._lock = threading.Lock()  # guards nothing but stop vs. close races
         self.stop_supported = True
         self.layout_supported = True
+        self.red_light_modes = RED_LIGHT_MODES
+        self.entity_supported = True
+        self._dll_sha256 = ""
 
     # -- plumbing -----------------------------------------------------------------
 
@@ -158,17 +216,26 @@ class EzCadDriver(Driver):
                  "int*": ctypes.POINTER(ctypes.c_int), "BOOL*": ctypes.POINTER(wintypes.BOOL),
                  "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": ctypes.c_char_p if self.ansi else ctypes.c_wchar_p,
                  "WORD*": ctypes.POINTER(ctypes.c_ushort),
-                 "WORD": ctypes.c_ushort}
+                 "WORD": ctypes.c_ushort, "DWORD*": ctypes.POINTER(wintypes.DWORD)}
         for fname, (ret, args) in C_SIGS.items():
             if fname in OPTIONAL and not hasattr(dll, fname):
                 if fname == "lmc1_StopMark":
                     self.stop_supported = False
                 if fname == "lmc1_SetRotateMoveParam":
                     self.layout_supported = False
+                if fname == "lmc1_RedLightMarkContour":
+                    self.red_light_modes = ("frame",)
+                if fname in ("lmc1_RedLightMarkByEnt", "lmc1_MarkEntity"):
+                    self.entity_supported = False
                 continue
             fn = getattr(dll, fname)
             fn.argtypes = [types[a] for a in args]
             fn.restype = types[ret]
+        try:
+            with open(self.dll_path, "rb") as f:
+                self._dll_sha256 = hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            self._dll_sha256 = ""
         self._dll = dll
         return dll
 
@@ -250,10 +317,37 @@ class EzCadDriver(Driver):
             text_buf = self._buf(TEXT_BUFFER)
             if self._raw("lmc1_GetTextByName", self._s(name), text_buf) != 0:
                 continue  # named, but not a text object (NOTTEXT)
-            # The SDK gives no reliable flag for variable text (serial/date); the
-            # admin confirms it on upload. TODO: check MarkEzd.h for such a call.
-            objects.append(TextObject(name, None, self._text(text_buf)))
+            objects.append(TextObject(name, self._variable(name), self._text(text_buf), self._barcode(name),
+                                      self._font(name)))
         return objects
+
+    def _variable(self, name: str) -> Optional[bool]:
+        """Serial number, date or time filled by the DLL itself (lmc1_IsVarText). None = cannot tell,
+        and then the admin confirms it on the Templates screen."""
+        if not hasattr(self._load(), "lmc1_IsVarText"):
+            return None
+        flag = ctypes.c_int(0)
+        if self._raw("lmc1_IsVarText", self._s(name), ctypes.byref(flag)) != 0:
+            return None
+        return bool(flag.value)
+
+    def _barcode(self, name: str) -> Optional[bool]:
+        if not hasattr(self._load(), "lmc1_EntityIsBarcode"):
+            return None
+        return bool(self._raw("lmc1_EntityIsBarcode", self._s(name)))
+
+    def _font(self, name: str) -> Optional[dict]:
+        from ctypes import wintypes
+
+        if not hasattr(self._load(), "lmc1_GetTextEntParam2"):
+            return None
+        font = self._buf(FONT_NAME_BUFFER)
+        nums = [ctypes.c_double() for _ in range(6)]
+        equal = wintypes.BOOL()
+        if self._raw("lmc1_GetTextEntParam2", self._s(name), font, *[ctypes.byref(x) for x in nums],
+                     ctypes.byref(equal)) != 0:
+            return None
+        return dict(zip(TEXT_FONT_FIELDS, [self._text(font)] + [x.value for x in nums] + [bool(equal.value)]))
 
     def set_text(self, name: str, value: str) -> None:
         self._call("lmc1_ChangeTextByName", self._s(name), self._s(value))
@@ -380,7 +474,28 @@ class EzCadDriver(Driver):
             flag = wintypes.BOOL()
             if self._raw("lmc1_GetPenDisableState", int(no), ctypes.byref(flag)) == 0:
                 out.disabled = bool(flag.value)
+        if hasattr(dll, "lmc1_GetPenColor"):
+            clr = ctypes.c_int(0)
+            if self._raw("lmc1_GetPenColor", int(no), ctypes.byref(clr)) == 0:
+                v = clr.value & 0xFFFFFF  # COLORREF: 0x00bbggrr
+                out.color = "#%02x%02x%02x" % (v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF)
+        if hasattr(dll, "lmc1_GetPenParam2"):
+            # Its first 14 settings repeat lmc1_GetPenParam's; only the last four are new.
+            layout = ["int", "double", "double", "double", "int", "double", "int", "int", "int", "int", "double",
+                      "int", "int", "double"] + [kind for _, kind in PEN_EXTRA_FIELDS]
+            cells2 = [kinds[k]() for k in layout]
+            # Argument order of the DLL: ..., point time, SPI wave, wobble on, diameter, distance.
+            order = cells2[:14] + [cells2[17], cells2[14], cells2[15], cells2[16]]
+            if self._raw("lmc1_GetPenParam2", int(no), *[ctypes.byref(c) for c in order]) == 0:
+                out.extra = {f: (bool(c.value) if kind == "BOOL" else c.value)
+                             for (f, kind), c in zip(PEN_EXTRA_FIELDS, cells2[14:])}
         return out
+
+    def set_pen_disabled(self, no: int, disabled: bool) -> None:
+        self._need("lmc1_SetPenDisableState")
+        if not 0 <= int(no) <= 255:
+            raise DriverError("lmc1_SetPenDisableState", 15, ERROR_NAMES[15])
+        self._call("lmc1_SetPenDisableState", int(no), bool(disabled))
 
     def set_pen(self, no: int, params) -> None:
         """lmc1_SetPenParam with every setting as a value of its C type (PEN_FIELDS order)."""
@@ -418,15 +533,105 @@ class EzCadDriver(Driver):
             box = b if box is None else [min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3])]
         return ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0) if box else None
 
-    def red_light_once(self) -> None:
-        code = self._raw("lmc1_RedLightMark")  # traced: a hang names the call
+    def _run(self, fname: str, *args) -> None:
+        """A call that fires the laser or the red light: it blocks until done, and Stop ends it
+        with USERSTOP, which is not an error."""
+        code = self._raw(fname, *args)  # traced: a hang names the call
         if code not in (0, USERSTOP):
-            raise DriverError("lmc1_RedLightMark", code, ERROR_NAMES.get(code, ""))
+            raise DriverError(fname, code, ERROR_NAMES.get(code, ""))
+
+    def red_light_once(self, mode: str = "frame", entity: Optional[str] = None) -> None:
+        if mode not in self.red_light_modes:
+            raise DriverError("red_light_once", -2, "this MarkEzd.dll has no red-light mode %r" % mode)
+        if entity:
+            if not self.entity_supported:
+                raise DriverError("lmc1_RedLightMarkByEnt", -2, "this MarkEzd.dll has no lmc1_RedLightMarkByEnt")
+            self._run("lmc1_RedLightMarkByEnt", self._s(entity), mode == "contour")
+        elif mode == "contour":
+            self._run("lmc1_RedLightMarkContour")
+        else:
+            self._run("lmc1_RedLightMark")
 
     def mark(self) -> None:
-        code = self._raw("lmc1_Mark", False)
-        if code not in (0, USERSTOP):
-            raise DriverError("lmc1_Mark", code, ERROR_NAMES.get(code, ""))
+        self._run("lmc1_Mark", False)
+
+    def mark_entity(self, name: str) -> None:
+        self._need("lmc1_MarkEntity")
+        self._run("lmc1_MarkEntity", self._s(name))
+
+    # -- board, fonts, test burns ----------------------------------------------------
+
+    def _out_int(self, fname: str) -> Optional[int]:
+        if not hasattr(self._load(), fname):
+            return None
+        v = ctypes.c_int(0)
+        return v.value if self._raw(fname, ctypes.byref(v)) == 0 else None
+
+    def board_info(self) -> dict:
+        dll = self._load()
+        out = {}
+        ready = self._out_int("lmc1_IsLaserReady")
+        if ready is not None:
+            out["laser_ready"] = bool(ready)
+        for key, fname in (("board_type", "lmc1_GetBoardType"), ("card_sn", "lmc1_GetCardSN")):
+            v = self._out_int(fname)
+            if v is not None:
+                out[key] = v
+        if hasattr(dll, "lmc1_IsDemoState"):
+            out["demo"] = bool(self._raw("lmc1_IsDemoState"))
+        field = self.field_size()
+        if field is not None:
+            out["field_mm"] = field
+        return out
+
+    def field_size(self) -> Optional[float]:
+        """Lens field size in mm from the board's configuration (see FIELD_SIZE_DLL_SHA256), or None."""
+        dll = self._load()
+        if self._dll_sha256 != FIELD_SIZE_DLL_SHA256:
+            return None
+        base = getattr(dll, "_handle", 0)  # the HMODULE is the DLL's load address
+        if not base:
+            return None
+        dev = ctypes.c_uint32.from_address(base + FIELD_SIZE_DEV_PTR_RVA).value
+        if not dev:  # not initialised
+            return None
+        v = ctypes.c_double.from_address(dev + FIELD_SIZE_OFFSET).value
+        self._trace("<- field size at board object +0x%x = %r" % (FIELD_SIZE_OFFSET, v))
+        return v if math.isfinite(v) and 1.0 <= v <= 2000.0 else None
+
+    def fonts(self) -> List[dict]:
+        from ctypes import wintypes
+
+        self._need("lmc1_GetFontRecordCount")
+        self._need("lmc1_GetFontRecord")
+        n = ctypes.c_int(0)
+        self._call("lmc1_GetFontRecordCount", ctypes.byref(n))
+        out = []
+        for i in range(max(0, min(n.value, 2000))):
+            buf = self._buf(NAME_BUFFER)
+            attrib = wintypes.DWORD(0)
+            if self._raw("lmc1_GetFontRecord", i, buf, ctypes.byref(attrib)) != 0:
+                continue
+            out.append({"name": self._text(buf),
+                        "kinds": [k for bit, k in sorted(FONT_KINDS.items()) if attrib.value & bit]})
+        return out
+
+    def mark_line(self, x1: float, y1: float, x2: float, y2: float, pen: int) -> None:
+        self._need("lmc1_MarkLine")
+        self._run("lmc1_MarkLine", float(x1), float(y1), float(x2), float(y2), int(pen))
+
+    def mark_point(self, x: float, y: float, ms: float, pen: int) -> None:
+        self._need("lmc1_MarkPoint")
+        self._run("lmc1_MarkPoint", float(x), float(y), float(ms), int(pen))
+
+    def mark_crosses(self, points, half: float) -> None:
+        self._need("lmc1_MarkCrossLines")
+        pts = (ctypes.c_double * (2 * len(points)))(*[float(c) for p in points for c in p])
+        self._run("lmc1_MarkCrossLines", len(points), pts, float(half))
+
+    def mark_check_lines(self) -> None:
+        self._need("lmc1_MarkStdCheckLines")
+        self._run("lmc1_MarkStdCheckLines")
 
     def stop_mark(self) -> None:
         # Called from a second thread while lmc1_Mark blocks (spec section 5). The smoke

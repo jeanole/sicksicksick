@@ -22,8 +22,10 @@ than the 2018 SDK manual, so where the two differ the DLL is right (see the pen 
 
 Checked by reading the PE file and disassembling the exports, not by running it (no board here).
 
-- **All 13 functions are exported**, including the optional ones: `lmc1_StopMark` (so the
-  Stop button works), `lmc1_GetTextByName`, `lmc1_SetRotateMoveParam`, `lmc1_GetEntSize`.
+- **All functions in `C_SIGS` are exported** (`tests/test_vendor_dll.py`), including the optional
+  ones: `lmc1_StopMark` (so the Stop button works), `lmc1_GetTextByName`, `lmc1_SetRotateMoveParam`,
+  `lmc1_GetEntSize`, and the Station extras (`docs/sdk-notes.md`). The rest of the 235 exports:
+  `docs/ezcad-future-features.md`.
 - **Calling convention: cdecl.** Every one of them ends with a plain `ret` (stdcall would be
   `ret N`), and internal calls are cleaned up by the caller (`add esp, …`). Matches the default
   `laser.calling_convention = "cdecl"`.

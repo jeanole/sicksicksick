@@ -68,8 +68,11 @@ DEFAULTS: Dict = {
         "auto_connect": True,
         "pen_adjust": False,
         "_pen_adjust": "UNCLEAR: true = power, speed, frequency and loops may be changed for a run at the station, "
-                       "within the ranges set per template. Only after the smoke test's pen step reported "
-                       "'the pen signatures are right'.",
+                       "within the ranges set per template, and pens switched off for a run. Only after the smoke "
+                       "test's pen step reported 'the pen signatures are right'.",
+        "require_laser_ready": False,
+        "_require_laser_ready": "UNCLEAR: true = no mark while the DLL reports the laser source not ready. Only after "
+                                "the smoke test's extras step showed 'laser ready' right on this laser.",
     },
     "station": {
         "port": 80,
@@ -120,6 +123,7 @@ UNCLEAR: List[Tuple[str, str]] = [
     ("laser.board_owner_processes", "default program names"),
     ("backup.dir", "empty: no nightly backup"),
     ("laser.pen_adjust", "false: no pen changes at the station"),
+    ("laser.require_laser_ready", "false: marks even when the DLL says the laser source is not ready"),
 ]
 
 COMMON_EZCAD_DIRS = [
@@ -299,6 +303,7 @@ class AppConfig:
         c.mark_timeout = float(laser["mark_timeout_s"])
         c.isolate_driver = bool(laser["isolate_driver"])
         c.pen_adjust = bool(laser.get("pen_adjust", False))
+        c.require_laser_ready = bool(laser.get("require_laser_ready", False))
         return c
 
     def portal(self) -> PortalConfig:

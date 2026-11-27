@@ -169,6 +169,10 @@ settings) is written to the append-only `change_log` with time, user, old and ne
 - **Job / run:** numbered steps *Load*, *Close door* (button when `laser.door_close_output_bit` is
   set, else a reminder; the dot shows the door input), *Red light* (a bulb, lit while it is on)
   with *Align* next to it (a window with the arrow pad, red light on), then *Mark* and *Stop*.
+  Under the red light: what it shows (*Frame* or *Shapes*) and one *Object* of the layout; with an
+  object chosen, *Mark this object only* marks just that object. The job stays loaded and does not
+  count as marked. The mark log notes the object. *Switch pens off …* leaves out the objects of
+  chosen pens for this run, e.g. a logo already on the part (needs `laser.pen_adjust`).
 - **Templates:** an overview (active and newest version, state, part types) and an editor per
   version: 1 file (*Read fields again* keeps the mapping), 2 field mapping, 3 plates per run,
   4 part types, 5 what still stops activation. New versions are uploaded from the editor.
@@ -177,6 +181,15 @@ settings) is written to the append-only `change_log` with time, user, old and ne
   saved as `door_input_bit`), and *Find an output*: switches one output briefly (confirmation
   first) and saves it as `door_close_output_bit` if it closed the door. Saved settings take effect
   after a restart.
+- **Station → Laser and controller board:** laser source ready, lens field size read from the board
+  (with a note when it differs from `laser.field_width_mm` / `field_height_mm`), board type and
+  number, demo mode (no licence), fonts SIC Laser PC knows. `laser.require_laser_ready` blocks
+  marking while the source is not ready.
+- **Station → Test burn** (admins, at the machine): a line, a point, crosses to measure the lens
+  field's scale, or the DLL's check pattern, without a template. Logged in the change log.
+- **Templates:** each field shows its font and character height from the .ezd; serial/date and
+  barcode objects are recognised on upload (`lmc1_IsVarText`, `lmc1_EntityIsBarcode`). A note
+  appears for a barcode field still of kind "text", or a font SIC Laser PC does not know.
 - **Settings:** folder settings (`laser.ezcad_dir`, `backup.dir`) have *Choose folder*: the portal lists the
   laser PC's drives and folders (only at the station) and marks folders that hold `MarkEzd.dll`.
 - Font: Barlow Semi Condensed (SIL OFL, `static/fonts/OFL.txt`), bundled so it works offline;
@@ -236,10 +249,14 @@ table names. Use a read-only database user.
 | Several plates per run: grid layout, one log entry per plate, Stop ends the run | `Portal.create_batches`, `Controller.mark` |
 | Local order database, CSV import/export | `backend/source.py` (`LocalSource`) |
 | Alignment with the red light: shift/rotate live, saved per template, logged per attempt | `Controller.set_align`, `Portal.save_align`, `app.js` (`alignHtml`) |
+| One object marked alone: logged (`mark_log.entity`), the plate stays unmarked | `Controller.mark`, `Portal._record_result` |
+| Test burns only for admins at the machine, door check, Stop works | `Controller.test_burn`, `backend/app.py` (`station_admin`) |
 
 ## Not done yet
 
 - The real source database: connection and queries (open question 1).
-- Reading whether an EzCad text object is a serial/date object; the admin confirms it per field.
+- Serial/date objects, barcodes, fonts, board status, field size and test burns use DLL calls
+  that have not run on the board yet (`docs/sdk-notes.md`, "Station extras"): the smoke test's
+  extras step checks them. EzCad functions kept for later: `docs/ezcad-future-features.md`.
 - Stop for SDK versions without `lmc1_StopMark` (owner-window messages; which message is unknown).
 - A layout preview from the DLL; the preview shows the values only.

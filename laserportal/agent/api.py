@@ -51,11 +51,27 @@ class AlignModel(BaseModel):
 
 class MarkModel(BaseModel):
     attempt_id: str
+    entity: Optional[str] = None  # only this named object; the job stays loaded
 
 
 class PensModel(BaseModel):
     """Pen settings changed for the loaded job's run: {"1": {"power": 85}}; the rest as in the file."""
     pens: Dict[str, Dict[str, float]] = {}
+
+
+class PensOffModel(BaseModel):
+    """Pens switched off for the loaded job's run; every other pen as in the file."""
+    pens: List[int] = []
+
+
+class RedLightModel(BaseModel):
+    mode: Optional[str] = None    # "frame" or "contour"; None keeps the current one
+    entity: Optional[str] = None  # one named object; "" the whole layout; None keeps what is shown
+
+
+class BurnModel(BaseModel):
+    kind: str                     # line, point, crosses, check_lines
+    params: Dict[str, float] = {}
 
 
 class ImportModel(BaseModel):
@@ -106,6 +122,18 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     def close_door():
         return c.close_door()
 
+    @app.post("/board/refresh", dependencies=auth)
+    def refresh_board():
+        return c.refresh_board()
+
+    @app.get("/fonts", dependencies=auth)
+    def fonts():
+        return {"fonts": c.fonts()}
+
+    @app.post("/test-burn", dependencies=auth)
+    def test_burn(body: BurnModel):
+        return c.test_burn(body.kind, body.params)
+
     @app.post("/outputs/{bit}/pulse", dependencies=auth)
     def pulse_output(bit: int, ms: int = 500):
         return c.pulse_output(bit, ms)
@@ -148,6 +176,10 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     def job_pens(body: PensModel):
         return c.set_pens(body.pens)
 
+    @app.post("/job/pens-off", dependencies=auth)
+    def job_pens_off(body: PensOffModel):
+        return c.set_pens_off(body.pens)
+
     @app.post("/job/align", dependencies=auth)
     def job_align(body: AlignModel):
         dump = (lambda m: m.model_dump() if hasattr(m, "model_dump") else m.dict())
@@ -163,8 +195,9 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
         return Response(content=data, media_type=mime)
 
     @app.post("/preview/start", dependencies=auth)
-    def preview_start():
-        return c.preview_start()
+    def preview_start(body: Optional[RedLightModel] = None):
+        """Red light on; while on, the same call switches mode or object."""
+        return c.preview_start(body.mode if body else None, body.entity if body else None)
 
     @app.post("/preview/stop", dependencies=auth)
     def preview_stop():
@@ -172,7 +205,7 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
 
     @app.post("/mark", dependencies=auth)
     def mark(body: MarkModel):
-        return c.mark(body.attempt_id)
+        return c.mark(body.attempt_id, body.entity)
 
     @app.post("/stop", dependencies=auth)
     def stop():

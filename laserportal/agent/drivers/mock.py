@@ -9,7 +9,12 @@ An object may also carry "kind" ("text", the default, or e.g. "curve", "file": n
 unnamed object, which text_objects() leaves out, as the real DLL does.
 
 "pens" ({"1": {"power": 80, "speed": 1000, "freq": 30000, "name": "Stahl", "disabled": false}, ...})
-sets pen settings (PEN_FIELDS names); every other pen has DEFAULT_PEN.
+sets pen settings (PEN_FIELDS names, also "color" "#rrggbb" and PEN_EXTRA_FIELDS such as "wobble");
+every other pen has DEFAULT_PEN.
+
+A text object may carry "barcode" (true for a code) and "font" ({"font": "Arial", "height": 3, ...},
+TEXT_FONT_FIELDS); without "font" it gets DEFAULT_FONT. "field_mm" sets the lens field the board
+reports (default 110).
 """
 
 from __future__ import annotations
@@ -20,13 +25,22 @@ import threading
 from typing import Dict, List, Optional, Tuple
 
 from ...common.preview import values_svg
-from .base import PEN_FIELDS, Driver, DriverError, Entity, Pen, TestText, TextObject, placed_box
+from .base import (PEN_EXTRA_FIELDS, PEN_FIELDS, RED_LIGHT_MODES, TEXT_FONT_FIELDS, Driver, DriverError, Entity,
+                   Pen, TestText, TextObject, placed_box)
 
 # Settings of a pen the mock file does not mention (plausible values for a fiber laser).
 DEFAULT_PEN = {"loops": 1, "speed": 500.0, "power": 50.0, "current": 0.0, "freq": 20000, "q_pulse": 10.0,
                "start_tc": 300, "laser_off_tc": 100, "end_tc": 300, "poly_tc": 100, "jump_speed": 4000.0,
                "jump_pos_tc": 500, "jump_dist_tc": 100, "end_comp": 0.0, "acc_dist": 0.0, "point_time": 0.1,
                "pulse_point": False, "pulse_num": 1, "fly_speed": 0.0}
+DEFAULT_PEN_EXTRA = {"wobble": False, "wobble_diameter": 0.0, "wobble_distance": 0.0, "spi_wave": 0}
+DEFAULT_FONT = {"font": "Arial", "height": 3.0, "width": 2.4, "angle": 0.0, "char_space": 0.3, "line_space": 1.0,
+                "space_width": 1.5, "equal_width": False}
+# Fonts the simulated SIC Laser PC has.
+MOCK_FONTS = [{"name": "Arial", "kinds": ["truetype"]}, {"name": "Romans", "kinds": ["shx"]},
+              {"name": "JczSingle", "kinds": ["jcz"]}, {"name": "Barcode", "kinds": ["barcode"]}]
+# Colours SIC Laser PC gives pens 0, 1, 2, ... (the mock's guess).
+PEN_COLORS = ("#000000", "#0000ff", "#ff0000", "#00ff00", "#ff00ff", "#00ffff", "#ffff00", "#808080")
 
 
 def dxf_extents(path: str) -> Optional[List[float]]:
@@ -69,9 +83,18 @@ def dxf_extents(path: str) -> Optional[List[float]]:
 class MockDriver(Driver):
     name = "mock"
     layout_supported = True
+    red_light_modes = RED_LIGHT_MODES
+    entity_supported = True
 
     def __init__(self, mark_seconds: float = 2.0, red_light_seconds: float = 0.3,
-                 door_output_bit: Optional[int] = None, door_bit: int = 0, **_ignored):
+                 door_output_bit: Optional[int] = None, door_bit: int = 0, field_mm: float = 110.0,
+                 laser_ready: bool = True, **_ignored):
+        self.field_mm = float(field_mm)
+        self.laser_ready = bool(laser_ready)  # test hook: the laser source reports not ready
+        self.red_lights: List[Tuple[str, Optional[str]]] = []  # every red-light pass (mode, object), for tests
+        self.burns: List[Tuple] = []                           # every test burn, for tests
+        self.entity_marks: List[str] = []                      # every mark_entity call, for tests
+        self._pen_off: Dict[str, bool] = {}                    # set_pen_disabled since the last load
         self.door_output_bit = door_output_bit
         self.door_bit = door_bit
         self.outputs = 0
@@ -137,17 +160,21 @@ class MockDriver(Driver):
         try:
             data = json.loads(raw.decode("utf-8"))
             ents = [{"name": str(o.get("name") or ""), "kind": o.get("kind") or "text", "text": o.get("text", ""),
-                     "variable": bool(o.get("variable", False)), "box": o.get("box"), "pen": o.get("pen", 0)}
+                     "variable": bool(o.get("variable", False)), "box": o.get("box"), "pen": o.get("pen", 0),
+                     "barcode": bool(o.get("barcode", False)), "font": o.get("font")}
                     for o in data.get("objects", [])]
+            self.field_mm = float(data.get("field_mm") or self.field_mm)
             box = data.get("box")  # [minx, miny, maxx, maxy] of the layout, optional
             pens = {str(k): dict(v) for k, v in (data.get("pens") or {}).items()}
         except (ValueError, UnicodeDecodeError, AttributeError, KeyError, TypeError):
             pass
-        self._ents = ents or [{"name": "TEXT1", "kind": "text", "text": "", "variable": False, "box": None, "pen": 0}]
+        self._ents = ents or [{"name": "TEXT1", "kind": "text", "text": "", "variable": False, "box": None, "pen": 0,
+                               "barcode": False, "font": None}]
         self._texts = {e["name"]: e["text"] or "" for e in self._ents if e["name"] and e["kind"] == "text"}
         self._box = box if ents else None
         self._pens = pens if ents else {}
         self._pen_mem = {}  # like the DLL: the file's own pens again
+        self._pen_off = {}
 
     def make_test_file(self, path: str, objects: List[TestText]) -> None:
         """The mock's own .ezd format (JSON), as load_ezd reads it."""
@@ -159,7 +186,8 @@ class MockDriver(Driver):
 
     def text_objects(self) -> List[TextObject]:
         self._check("text_objects")
-        return [TextObject(e["name"], e["variable"], self._texts.get(e["name"]))
+        return [TextObject(e["name"], e["variable"], self._texts.get(e["name"]), e.get("barcode", False),
+                           {f: (e.get("font") or {}).get(f, DEFAULT_FONT[f]) for f in TEXT_FONT_FIELDS})
                 for e in self._ents if e["name"] and e["kind"] == "text"]
 
     # -- editing the loaded file -----------------------------------------------------
@@ -193,6 +221,10 @@ class MockDriver(Driver):
                 o["text"] = self._texts.get(e["name"], e["text"]) if e["name"] else e["text"]
                 if e["variable"]:
                     o["variable"] = True
+                if e.get("barcode"):
+                    o["barcode"] = True
+                if e.get("font"):
+                    o["font"] = e["font"]
             else:
                 o["kind"] = e["kind"]
             if e["box"]:
@@ -204,6 +236,8 @@ class MockDriver(Driver):
         if self._box:
             data["box"] = self._box
         pens = dict(self._pens, **self._pen_mem)  # like the DLL: what is in memory, written pens too
+        for no, off in self._pen_off.items():
+            pens[no] = dict(pens.get(no) or {}, disabled=off)
         if pens:
             data["pens"] = pens
         try:
@@ -230,19 +264,35 @@ class MockDriver(Driver):
         self._check("pen")
         if not 0 <= int(no) <= 255:
             raise DriverError("pen", 15, "invalid pen number")
-        given = self._pens.get(str(int(no)), {})
+        key = str(int(no))
+        given = self._pens.get(key, {})
         params = {f: given.get(f, DEFAULT_PEN[f]) for f, _ in PEN_FIELDS}
-        written = self._pen_mem.get(str(int(no)))
-        if written is not None:
-            return Pen(int(no), dict(written), str(given.get("name", "Default")), False)
-        return Pen(int(no), params, str(given.get("name", "Default")), bool(given.get("disabled", False)))
+        color = str(given.get("color") or PEN_COLORS[int(no) % len(PEN_COLORS)])
+        extra = {f: given.get(f, DEFAULT_PEN_EXTRA[f]) for f, _ in PEN_EXTRA_FIELDS}
+        written = self._pen_mem.get(key)
+        disabled = False if written is not None else bool(given.get("disabled", False))  # writing switches it on
+        disabled = self._pen_off.get(key, disabled)
+        return Pen(int(no), dict(written) if written is not None else params, str(given.get("name", "Default")),
+                   disabled, color, extra)
 
     def set_pen(self, no: int, params) -> None:
         self._check("set_pen")
         if not 0 <= int(no) <= 255:
             raise DriverError("set_pen", 15, "invalid pen number")
         self._pen_mem[str(int(no))] = {f: params[f] for f, _ in PEN_FIELDS}  # KeyError: a setting missing
+        self._pen_off.pop(str(int(no)), None)  # like lmc1_SetPenParam: the pen is on again
         self.pen_writes.append((int(no), dict(self._pen_mem[str(int(no))])))
+
+    def set_pen_disabled(self, no: int, disabled: bool) -> None:
+        self._check("set_pen_disabled")
+        if not 0 <= int(no) <= 255:
+            raise DriverError("set_pen_disabled", 15, "invalid pen number")
+        self._pen_off[str(int(no))] = bool(disabled)
+
+    def _off_pens(self) -> set:
+        """Pens whose objects a mark leaves out (switched off in the file or since the load)."""
+        return {int(k) for k, v in self._pens.items() if v.get("disabled") and k not in self._pen_mem
+                and k not in self._pen_off} | {int(k) for k, v in self._pen_off.items() if v}
 
     def set_text(self, name: str, value: str) -> None:
         self._check("set_text")
@@ -254,24 +304,74 @@ class MockDriver(Driver):
         self._check("preview_image")
         return values_svg(self._texts, width, height), "image/svg+xml"
 
-    def red_light_once(self) -> None:
+    def red_light_once(self, mode: str = "frame", entity: Optional[str] = None) -> None:
         self._check("red_light_once")
+        if mode not in self.red_light_modes:
+            raise DriverError("red_light_once", -2, "no red-light mode %r" % mode)
+        if entity and entity not in {e["name"] for e in self._ents if e["name"]}:
+            raise DriverError("red_light_once", 18, "NOFINDENT (object not found)")
+        self.red_lights.append((mode, entity))
+        del self.red_lights[:-50]
         self._stop.clear()
         self._stop.wait(self.red_light_seconds)
 
-    def mark(self) -> None:
-        self._check("mark")
+    def _fire(self, call: str, seconds: float) -> bool:
+        """Simulated laser time; True if it ran to the end (not stopped)."""
+        self._check(call)
         self._stop.clear()
         if self.fail_next_mark is not None:
             code, self.fail_next_mark = self.fail_next_mark, None
-            raise DriverError("mark", code, "simulated board fault")
-        stopped = self._stop.wait(self.mark_seconds)
+            raise DriverError(call, code, "simulated board fault")
+        stopped = self._stop.wait(seconds)
         if self.disconnected:
-            raise DriverError("mark", 2, "board lost during mark")
-        if not stopped:
-            self.marks.append(dict(self._texts))
+            raise DriverError(call, 2, "board lost during mark")
+        return not stopped
+
+    def mark(self) -> None:
+        if self._fire("mark", self.mark_seconds):
+            off = self._off_pens()
+            # Objects whose pen is switched off are not marked.
+            self.marks.append({n: v for n, v in self._texts.items()
+                               if not any(e["name"] == n and e["pen"] in off for e in self._ents)})
             self.mark_offsets.append(self.offset)
             self.mark_rotations.append(self.rotation)
+
+    def mark_entity(self, name: str) -> None:
+        self._check("mark_entity")
+        if name not in {e["name"] for e in self._ents if e["name"]}:
+            raise DriverError("mark_entity", 18, "NOFINDENT (object not found)")
+        if self._fire("mark_entity", self.mark_seconds / 2):
+            self.entity_marks.append(name)
+            self.marks.append({name: self._texts[name]} if name in self._texts else {})
+            self.mark_offsets.append(self.offset)
+            self.mark_rotations.append(self.rotation)
+
+    # -- board, fonts, test burns -----------------------------------------------------
+
+    def board_info(self) -> Dict:
+        self._check("board_info")
+        return {"laser_ready": self.laser_ready, "board_type": 1, "card_sn": 92252, "demo": False,
+                "field_mm": self.field_mm}
+
+    def fonts(self) -> List[Dict]:
+        self._check("fonts")
+        return [dict(f) for f in MOCK_FONTS]
+
+    def mark_line(self, x1: float, y1: float, x2: float, y2: float, pen: int) -> None:
+        if self._fire("mark_line", 0.3):
+            self.burns.append(("line", float(x1), float(y1), float(x2), float(y2), int(pen)))
+
+    def mark_point(self, x: float, y: float, ms: float, pen: int) -> None:
+        if self._fire("mark_point", min(float(ms), 1000.0) / 1000.0):
+            self.burns.append(("point", float(x), float(y), float(ms), int(pen)))
+
+    def mark_crosses(self, points, half: float) -> None:
+        if self._fire("mark_crosses", 0.1 * len(points)):
+            self.burns.append(("crosses", [tuple(map(float, p)) for p in points], float(half)))
+
+    def mark_check_lines(self) -> None:
+        if self._fire("mark_check_lines", 1.0):
+            self.burns.append(("check_lines",))
 
     def layout_center(self):
         self._check("layout_center")

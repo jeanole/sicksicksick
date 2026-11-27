@@ -44,6 +44,9 @@ class AgentConfig:
     # Pen settings (power, speed, ...) may be changed for a run at the station. Only after the smoke
     # test's pen step said "the pen signatures are right" on this laser.
     pen_adjust: bool = False
+    # Refuse to mark while the DLL reports the laser source not ready (lmc1_IsLaserReady). Only after
+    # the smoke test's extras step showed the flag right on this laser.
+    require_laser_ready: bool = False
     log_dir: str = "data/logs"
     mock_mark_seconds: float = 2.0
 

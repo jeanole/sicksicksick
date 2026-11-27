@@ -39,6 +39,21 @@ with the optional functions missing, but without `lmc1_StopMark` the Stop button
 | `lmc1_GetPenDisableState` | `int lmc1_GetPenDisableState(int nPenNo, BOOL* bDisableMark)` (manual: `BOOL` by value) | 23 | pen switched off in the .ezd (optional) |
 | `lmc1_GetPenName` | `int lmc1_GetPenName(int nPenNo, TCHAR szPenName[256])` (not in the manual; read from the DLL) | – | pen name (optional) |
 | `lmc1_AddFileToLib` | `int lmc1_AddFileToLib(TCHAR* pFileName, TCHAR* pEntName, double dPosX, double dPosY, double dPosZ, int nAlign, double dRatio, int nPenNo, BOOL bHatchFile)` – "ezd, dxf, dst, plt, ai, bmp, jpg, tga, png, gif, tiff" | 33 | DXF → template (optional) |
+| `lmc1_RedLightMarkContour` | `int lmc1_RedLightMarkContour()` – "the preview looks like marking result" | 6 | red light: shapes instead of the frame (optional) |
+| `lmc1_RedLightMarkByEnt` | `int lmc1_RedLightMarkByEnt(TCHAR* strEntName, BOOL bContour)` | 6 | red light of one object, its shape or its box (optional) |
+| `lmc1_MarkEntity` | `int lmc1_MarkEntity(TCHAR* strEntName)` – blocks like `lmc1_Mark` | 4 | mark one object only (optional) |
+| `lmc1_IsVarText` | as in the DLL (not in the manuals): `int lmc1_IsVarText(TCHAR* strTextName, int* bVar)` | – | serial/date objects found on upload (optional) |
+| `lmc1_EntityIsBarcode` | as in the DLL: `int lmc1_EntityIsBarcode(TCHAR* strEntName)` – returns 1 or 0, not an error code | – | barcode objects found on upload (optional) |
+| `lmc1_GetTextEntParam2` | `int lmc1_GetTextEntParam2(TCHAR* strTextName, TCHAR sFontName[256], double& dCharHeight, double& dCharWidth, double& dCharAngle, double& dCharSpace, double& dLineSpace, double& dSpaceWidth, BOOL& bEqualCharWidth)` | 19 | font and size of each field on the Templates screen (optional) |
+| `lmc1_GetFontRecordCount`, `lmc1_GetFontRecord` | `int (int& nFontNum)`; `int (int nFontIndex, TCHAR szFontName[256], DWORD& dwFontAttrib)` – the index by value, not `int&` as printed | 15–16 | fonts SIC Laser PC knows: warning for a field in an unknown font (optional) |
+| `lmc1_IsLaserReady`, `lmc1_GetBoardType`, `lmc1_GetCardSN` | as in the DLL: `int (int* out)` each | – | Station screen: laser source ready, board type and number (optional) |
+| `lmc1_IsDemoState` | as in the DLL: `int lmc1_IsDemoState()` – 1 = no licence | – | Station screen warning (optional) |
+| `lmc1_GetPenColor` | as in the DLL: `int lmc1_GetPenColor(int nPenNo, int* clr)` – a COLORREF | – | pen colour (optional) |
+| `lmc1_GetPenParam2` | `int lmc1_GetPenParam2(int nPenNo, int*, double*, double*, double*, int*, double* dQPulseWidth, int*, int*, int*, int*, double*, int*, int*, double* dPointTime, int* nSpiWave, BOOL* bWobbleMode, double* dWobbleDiameter, double* dWobbleDist)` – order and widths checked in the DLL | 20 | wobble and SPI wave, shown (optional) |
+| `lmc1_SetPenDisableState` | `int lmc1_SetPenDisableState(int nPenNo, BOOL bDisableMark)` | 24 | a pen switched off for one run (optional, `laser.pen_adjust`) |
+| `lmc1_MarkLine`, `lmc1_MarkPoint` | `int (double x1, double y1, double x2, double y2, int pen)`; `int (double x, double y, double delay, int pen)` | 5 | test burns (optional) |
+| `lmc1_MarkCrossLines` | as in the DLL: `int lmc1_MarkCrossLines(int n, double pts[n][2], double dHalfLen)` | – | test crosses to measure the field (optional) |
+| `lmc1_MarkStdCheckLines` | as in the DLL: `int lmc1_MarkStdCheckLines()` | – | the DLL's check pattern (optional) |
 
 Facts taken from the manual:
 
@@ -47,7 +62,8 @@ Facts taken from the manual:
   stop messages." (both manuals, p. 2). The agent passes the desktop window; `--owner-window none` in the smoke
   test tries NULL (error 13 `LMC1_ERR_OWENWNDNULL` if refused).
 - **Serial numbers:** `lmc1_TextResetSn(TCHAR* pTextName)` exists (2018, p. 15), so text objects can be
-  serial counters run by the DLL. Spec section 7: such objects block template activation.
+  serial counters run by the DLL. Spec section 7: such objects block template activation. Which objects
+  they are comes from `lmc1_IsVarText` (below), so the admin no longer has to confirm it per field.
 - **Preview:** `lmc1_GetPrevBitmap` returns an MFC `CBitmap*` (p. 7) – not used; the agent
   previews the values instead.
 - **`lmc1_IsMarking`** returns C++ `bool` (2018, p. 6) – not used.
@@ -138,3 +154,47 @@ read again) reported the signatures right on the board.
 - **`lmc1_GetPenNumberFromEnt`** returns -1 when it fails (an object not found), never an error code
   that could pass for a pen number.
 - Errors: 15 `PENNO` for a pen number outside 0–255, 19 `STATUE` while the DLL is busy, 11 when it is not initialised.
+
+## Station extras (27 Nov 2026)
+
+Red-light modes, marking one object, serial and barcode detection, font settings, board status,
+the lens field size, pen colour and wobble, pens off for a run, and test burns. All these calls are
+optional: without one, the portal leaves that feature out. The calls the 2018 manual does not
+document were read from the laser's own DLL with capstone. CI checks every new function against the
+stand-in DLL; `tests/test_vendor_dll.py` checks the argument sizes against the real one. **None has
+run on the board yet.** The smoke test's extras step (`tools/smoke_test.py`) checks them there: read-only first,
+then each red-light, mark and burn step after its own question.
+
+- **`lmc1_IsVarText(name, int*)`** looks up the named top-level object. Text objects have type 0x800.
+  It copies the object's variable-text flag (offset 0x1F4) through the pointer. It returns 16
+  `NOTTEXT` for other objects, 18 `NOFINDENT` for unknown names, 19 while marking. The agent
+  reports the flag as `TextObject.variable`, and the portal stores it as the field's serial/date
+  flag. **To confirm on the board:** the flag is set exactly for serial and date objects.
+- **`lmc1_EntityIsBarcode(name)`** returns 1 for a text object (type 0x800 or 0x200) whose font has
+  `FONTATB_BCF` (8): that is how EzCad2 makes codes. It cannot tell Data Matrix from QR, and the
+  manual's `lmc1_GetBarcodeParam` is not in this DLL. So the portal only warns when a barcode
+  field is still of kind "text".
+- **`lmc1_GetTextEntParam2`** copies the font name with `wcscpy`, with no length limit. The agent
+  passes a 1024-character buffer.
+- **`lmc1_IsLaserReady(int*)`** writes `CLmcDev::CheckLaserState(0)` through the pointer. What the
+  board counts as "ready" (key switch, interlock, warm-up) is not known. Marking is blocked on it
+  only with `laser.require_laser_ready`, which is off by default.
+- **`lmc1_GetFiberState(WORD*)`** calls `IPG_GetStateMO_AP`, which only works with an IPG laser source.
+  It is not used: the laser source of this XLbox is not known.
+- **Lens field size:** no exported function returns it. `lmc1_GetDevCfg` copies a 12 820-byte `LmcCfg`
+  struct (from board object offset 0x10BA8) whose layout is unknown. `lmc1_MarkStdCheckLines`
+  reads a double at offset 0x298 of the board object and marks lines to ±half of it, so that
+  double is the field size. The DLL keeps the pointer to the board object at RVA 0x71A0C.
+  `EzCadDriver.field_size` reads that pointer and that double with ctypes. It does so **only when
+  the DLL's SHA-256 is that of `vendor/ezcad/`**, and only for a value from 1 to 2000 mm.
+  **To confirm on the board:** the value equals SIC Laser PC's field size (the smoke test asks).
+- **`lmc1_MarkCrossLines(n, pts, half)`** and **`lmc1_MarkStdCheckLines()`** do not use a pen. They
+  take the entry "Default" from SIC Laser PC's parameter library. If it is missing, the DLL opens a
+  message box ("FindParam Error!") and waits, so the call blocks until someone closes the box.
+  Test burns therefore have a time limit of 120 s. `lmc1_MarkStdCheckLines` also returns at once,
+  without marking, unless the DLL's licence has feature bit 0x1000.
+- **`lmc1_LaserOn(BOOL)`** switches the laser on through `MIO_LaserSignalOn`, with no scan path. It
+  is deliberately not used (`docs/ezcad-future-features.md`).
+- **`lmc1_SetPenDisableState`** sets the pen's off flag. `lmc1_SetPenParam` clears that flag again
+  (see above). The agent therefore switches a pen off again after every pen write while it is off
+  for the run.

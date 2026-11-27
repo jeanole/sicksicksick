@@ -14,12 +14,16 @@
  * Special file names: "hang.ezd" never returns, "crash.ezd" crashes the process.
  * Pens: every lmc1_LoadEzdFile resets all 256 pens to values that depend on the pen number
  * (reset_pens); the signatures of the pen calls are those of the laser's own DLL.
+ * A text object whose name starts with "SN" is a serial number (lmc1_IsVarText), one whose name
+ * starts with "DM" or "QR" a barcode (lmc1_EntityIsBarcode). Text object i is in font "Arial",
+ * 2.5 + i mm high (lmc1_GetTextEntParam2). An object whose pen is switched off is not marked.
  *
  * Environment variables:
  *   FAKE_MARK_MS     duration of one mark in ms (default 500)
- *   FAKE_MARK_LOG    file to which each finished mark appends a UTF-8 line
+ *   FAKE_MARK_LOG    file to which each finished mark or test burn appends a UTF-8 line
  *   FAKE_INPUTS      value returned by lmc1_ReadPort (default 0)
  *   FAKE_NO_DEVICE   if set, lmc1_Initial returns 4 (LMC1_ERR_NODEVICE)
+ *   FAKE_LASER_READY value lmc1_IsLaserReady reports (default 1)
  */
 #include <windows.h>
 #include <stdio.h>
@@ -238,18 +242,35 @@ API(int) lmc1_RedLightMark(void)
     return run_for(50);
 }
 
-static void log_mark(BOOL fly)
+static void append_log(const wchar_t *line)
 {
     wchar_t path[MAX_PATH];
-    wchar_t line[MAXE * (NAMELEN + 2) + 32];
-    char utf8[sizeof(line) * 2];
+    char utf8[MAXE * (NAMELEN + 2) * 4 + 128];
     HANDLE h;
     DWORD written;
-    int i, n;
+    int n;
 
     if (GetEnvironmentVariableW(L"FAKE_MARK_LOG", path, MAX_PATH) == 0)
         return;
-    if (g_rot != 0.0)
+    n = WideCharToMultiByte(CP_UTF8, 0, line, -1, utf8, (int)sizeof(utf8), NULL, NULL);
+    h = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    WriteFile(h, utf8, (DWORD)(n - 1), &written, NULL);
+    CloseHandle(h);
+}
+
+static int pen_off(int i);
+
+/* only: -1 = every text object, else just object ONLY (lmc1_MarkEntity). */
+static void log_mark(BOOL fly, int only)
+{
+    wchar_t line[MAXE * (NAMELEN + 2) + 64];
+    int i;
+
+    if (only >= 0)
+        swprintf(line, sizeof(line) / sizeof(line[0]), L"entity=%ls", g_names[only]);
+    else if (g_rot != 0.0)
         swprintf(line, sizeof(line) / sizeof(line[0]), L"fly=%d|at=%.1f,%.1f|rot=%.4f@%.1f,%.1f", (int)fly,
                  g_dx, g_dy, g_rot, g_cx, g_cy);
     else if (g_dx != 0.0 || g_dy != 0.0)
@@ -257,7 +278,7 @@ static void log_mark(BOOL fly)
     else
         swprintf(line, sizeof(line) / sizeof(line[0]), L"fly=%d", (int)fly);
     for (i = 0; i < g_count; i++) {
-        if (!g_is_text[i])
+        if (!g_is_text[i] || pen_off(i) || (only >= 0 && i != only))
             continue;
         wcscat(line, L"|");
         wcscat(line, g_names[i]);
@@ -265,12 +286,7 @@ static void log_mark(BOOL fly)
         wcscat(line, g_texts[i]);
     }
     wcscat(line, L"\n");
-    n = WideCharToMultiByte(CP_UTF8, 0, line, -1, utf8, (int)sizeof(utf8), NULL, NULL);
-    h = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return;
-    WriteFile(h, utf8, (DWORD)(n - 1), &written, NULL);
-    CloseHandle(h);
+    append_log(line);
 }
 
 /* Blocks until the mark is complete, like the real lmc1_Mark (manual p. 4). */
@@ -284,7 +300,7 @@ API(int) lmc1_Mark(BOOL bFlyMark)
     InterlockedExchange(&g_stop, 0);
     code = run_for(env_int(L"FAKE_MARK_MS", 500));
     if (code == 0)
-        log_mark(bFlyMark);
+        log_mark(bFlyMark, -1);
     return code;
 }
 
@@ -528,4 +544,226 @@ API(int) lmc1_SaveEntLibToFile(wchar_t *strFileName)
     }
     CloseHandle(h);
     return 0;
+}
+
+/* ---- Extras: pen colour, wobble, pen off; red-light modes; one object; serial, barcode and font
+   of a text object; fonts; board status; test burns. Signatures as in the laser's own DLL. ---- */
+
+static int pen_off(int i)
+{
+    return g_pen[i] >= 0 && g_pen[i] <= 255 && g_pens[g_pen[i]].disabled;
+}
+
+API(int) lmc1_GetPenColor(int nPenNo, int *clr)
+{
+    if (nPenNo < 0 || nPenNo > 255)
+        return 15;
+    *clr = (int)RGB(nPenNo, 0, 255 - nPenNo); /* COLORREF 0x00bbggrr */
+    return 0;
+}
+
+/* Like lmc1_GetPenParam for its first 14 settings, then SPI wave, wobble on, diameter, distance. */
+API(int) lmc1_GetPenParam2(int nPenNo, int *nMarkLoop, double *dMarkSpeed, double *dPowerRatio, double *dCurrent,
+                           int *nFreq, double *dQPulseWidth, int *nStartTC, int *nLaserOffTC, int *nEndTC,
+                           int *nPolyTC, double *dJumpSpeed, int *nJumpPosTC, int *nJumpDistTC, double *dPointTime,
+                           int *nSpiWave, BOOL *bWobbleMode, double *dWobbleDiameter, double *dWobbleDist)
+{
+    PEN *p;
+    if (nPenNo < 0 || nPenNo > 255)
+        return 15;
+    if (!g_init)
+        return 11;
+    p = &g_pens[nPenNo];
+    *nMarkLoop = p->loops; *dMarkSpeed = p->speed; *dPowerRatio = p->power; *dCurrent = p->current;
+    *nFreq = p->freq; *dQPulseWidth = p->q_pulse; *nStartTC = p->start_tc; *nLaserOffTC = p->laser_off_tc;
+    *nEndTC = p->end_tc; *nPolyTC = p->poly_tc; *dJumpSpeed = p->jump_speed; *nJumpPosTC = p->jump_pos_tc;
+    *nJumpDistTC = p->jump_dist_tc; *dPointTime = p->point_time;
+    *nSpiWave = nPenNo; *bWobbleMode = nPenNo % 2 ? TRUE : FALSE;
+    *dWobbleDiameter = 0.1 * nPenNo; *dWobbleDist = 0.05 * nPenNo;
+    return 0;
+}
+
+API(int) lmc1_SetPenDisableState(int nPenNo, BOOL bDisableMark)
+{
+    if (nPenNo < 0 || nPenNo > 255)
+        return 15;
+    if (bDisableMark != FALSE && bDisableMark != TRUE)
+        return 9;
+    g_pens[nPenNo].disabled = bDisableMark;
+    return 0;
+}
+
+API(int) lmc1_RedLightMarkContour(void)
+{
+    if (!g_init)
+        return 11;
+    InterlockedExchange(&g_stop, 0);
+    return run_for(50);
+}
+
+API(int) lmc1_RedLightMarkByEnt(wchar_t *strEntName, BOOL bContour)
+{
+    if (!g_init)
+        return 11;
+    if (find(strEntName) < 0)
+        return 18;
+    if (bContour != FALSE && bContour != TRUE)
+        return 9;
+    InterlockedExchange(&g_stop, 0);
+    return run_for(50);
+}
+
+API(int) lmc1_MarkEntity(wchar_t *strEntName)
+{
+    int i, code;
+    if (!g_init)
+        return 11;
+    i = find(strEntName);
+    if (i < 0)
+        return 18;
+    InterlockedExchange(&g_stop, 0);
+    code = run_for(env_int(L"FAKE_MARK_MS", 500) / 2);
+    if (code == 0)
+        log_mark(FALSE, i);
+    return code;
+}
+
+API(int) lmc1_IsVarText(wchar_t *strTextName, int *bVar)
+{
+    int i;
+    if (!g_init)
+        return 11;
+    i = find(strTextName);
+    if (i < 0)
+        return 18;
+    if (!g_is_text[i])
+        return 16;
+    *bVar = wcsncmp(g_names[i], L"SN", 2) == 0;
+    return 0;
+}
+
+/* 1 or 0, not an error code (an unknown object is no barcode). */
+API(int) lmc1_EntityIsBarcode(wchar_t *strEntName)
+{
+    int i = find(strEntName);
+    if (i < 0 || !g_is_text[i])
+        return 0;
+    return wcsncmp(g_names[i], L"DM", 2) == 0 || wcsncmp(g_names[i], L"QR", 2) == 0;
+}
+
+API(int) lmc1_GetTextEntParam2(wchar_t *strTextName, wchar_t *sFontName, double *dCharHeight, double *dCharWidth,
+                               double *dCharAngle, double *dCharSpace, double *dLineSpace, double *dSpaceWidth,
+                               BOOL *bEqualCharWidth)
+{
+    int i;
+    if (!g_init)
+        return 11;
+    i = find(strTextName);
+    if (i < 0)
+        return 18;
+    if (!g_is_text[i])
+        return 16;
+    wcscpy(sFontName, L"Arial");
+    *dCharHeight = 2.5 + i; *dCharWidth = 2.0 + i; *dCharAngle = 0.0; *dCharSpace = 0.25;
+    *dLineSpace = 1.0; *dSpaceWidth = 1.25; *bEqualCharWidth = i % 2 ? TRUE : FALSE;
+    return 0;
+}
+
+static const wchar_t *g_fonts[] = {L"Arial", L"Romans", L"Barcode"};
+static const DWORD g_font_attrib[] = {0x2, 0x10, 0x8}; /* TrueType, SHX, barcode */
+
+API(int) lmc1_GetFontRecordCount(int *nFontNum)
+{
+    if (!g_init)
+        return 11;
+    *nFontNum = 3;
+    return 0;
+}
+
+API(int) lmc1_GetFontRecord(int nFontIndex, wchar_t *szFontName, DWORD *dwFontAttrib)
+{
+    if (!g_init)
+        return 11;
+    if (nFontIndex < 0 || nFontIndex >= 3)
+        return 14; /* LMC1_ERR_NOFINDFONT */
+    copy_out(szFontName, g_fonts[nFontIndex]);
+    *dwFontAttrib = g_font_attrib[nFontIndex];
+    return 0;
+}
+
+API(int) lmc1_IsLaserReady(int *bReady)
+{
+    if (!g_init)
+        return 11;
+    *bReady = env_int(L"FAKE_LASER_READY", 1);
+    return 0;
+}
+
+API(int) lmc1_GetBoardType(int *nType)
+{
+    if (!g_init)
+        return 11;
+    *nType = 2;
+    return 0;
+}
+
+API(int) lmc1_GetCardSN(int *nSN)
+{
+    if (!g_init)
+        return 4;
+    *nSN = 12345;
+    return 0;
+}
+
+API(int) lmc1_IsDemoState(void)
+{
+    return 0;
+}
+
+static int burn(const wchar_t *what)
+{
+    int code;
+    wchar_t line[256];
+    if (!g_init)
+        return 11;
+    InterlockedExchange(&g_stop, 0);
+    code = run_for(100);
+    if (code == 0) {
+        swprintf(line, 256, L"%ls\n", what);
+        append_log(line);
+    }
+    return code;
+}
+
+API(int) lmc1_MarkLine(double x1, double y1, double x2, double y2, int pen)
+{
+    wchar_t what[160];
+    if (pen < 0 || pen > 255)
+        return 15;
+    swprintf(what, 160, L"line=%.2f,%.2f,%.2f,%.2f|pen=%d", x1, y1, x2, y2, pen);
+    return burn(what);
+}
+
+API(int) lmc1_MarkPoint(double x, double y, double delay, int pen)
+{
+    wchar_t what[160];
+    if (pen < 0 || pen > 255)
+        return 15;
+    swprintf(what, 160, L"point=%.2f,%.2f|ms=%.1f|pen=%d", x, y, delay, pen);
+    return burn(what);
+}
+
+API(int) lmc1_MarkCrossLines(int n, double *pts, double dHalf)
+{
+    wchar_t what[200];
+    if (n < 1 || !pts)
+        return 9;
+    swprintf(what, 200, L"crosses=%d|first=%.2f,%.2f|last=%.2f,%.2f|half=%.2f", n, pts[0], pts[1],
+             pts[2 * n - 2], pts[2 * n - 1], dHalf);
+    return burn(what);
+}
+
+API(int) lmc1_MarkStdCheckLines(void)
+{
+    return burn(L"check_lines");
 }

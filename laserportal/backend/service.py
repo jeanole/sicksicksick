@@ -102,6 +102,10 @@ class Portal:
         # (_take_over asks before replacing it). Loading over another person's job asks first.
         self.loaded_by: Optional[Dict] = None
         self._load_lock = threading.Lock()
+        # Fonts SIC Laser PC's DLL knows ([{"name", "kinds"}]), read on every connect; None = not
+        # known (laser not connected since the portal started, or the DLL cannot list them).
+        self.fonts: Optional[List[Dict]] = None
+        self._fonts_tried = 0.0
 
     # ================================================================ templates
 
@@ -139,7 +143,28 @@ class Portal:
         except ValueError:
             t["pen_limits"] = {}
         t["pen_adjust"] = pen_tools.adjustable(t["pen_table"], t["pen_limits"])
+        t["object_info"] = {o["name"]: {"barcode": o.get("barcode"), "font": o.get("font")}
+                            for o in (t["inspection"] or {}).get("objects") or []}
+        t["object_warnings"] = self._object_warnings(t)
         return t
+
+    def _object_warnings(self, t: Dict) -> List[Dict]:
+        """What the DLL told about a field's text object that its settings here do not fit:
+        a barcode kept as plain text (its capacity is not checked), a font the DLL does not know
+        (SIC Laser PC's fonts, as last read from the connected laser)."""
+        out = []
+        fields = {f["object_name"]: f for f in t["fields"]}
+        known = {f["name"] for f in self.fonts or []} if self.fonts is not None else None
+        for name, info in sorted(t["object_info"].items()):
+            f = fields.get(name)
+            if f is None:
+                continue
+            if info.get("barcode") and f["kind"] == "text":
+                out.append({"code": "barcode_as_text", "object": name})
+            font = (info.get("font") or {}).get("font")
+            if font and known is not None and font not in known:
+                out.append({"code": "font_unknown", "object": name, "font": font})
+        return out
 
     @staticmethod
     def _previous_pens(conn, name: str, version: int):
@@ -166,8 +191,11 @@ class Portal:
         """What the agent found besides the text objects, as stored in template.inspection."""
         if found.get("entities") is None and not found.get("renamed"):
             return None
+        # Per text object what the DLL tells beyond its name: barcode, font settings (object_info).
+        objects = [{k: o.get(k) for k in ("name", "barcode", "font")} for o in found.get("objects") or []
+                   if o.get("barcode") is not None or o.get("font")]
         return json.dumps({"entities": found.get("entities"), "renamed": found.get("renamed") or [],
-                           "naming": found.get("naming"), "pens": found.get("pens"),
+                           "naming": found.get("naming"), "pens": found.get("pens"), "objects": objects or None,
                            "original": found.get("original"), "at": time.time()})
 
     def list_templates(self) -> Dict:
@@ -947,7 +975,9 @@ class Portal:
             job["attempts"] = self._attempts(conn, "WHERE s.job_id = ?", (job_id,))
             # Marked is a property of the position, not of this job: a job for the same position on
             # another template (version) may already have marked it, and marking again needs a reason.
-            job["already_marked"] = any(a["result"] == S.RESULT_MARKED for a in job["attempts"]) or bool(
+            # A mark of one object alone (Station) leaves the rest of the plate unmarked: it does not count.
+            job["already_marked"] = any(a["result"] == S.RESULT_MARKED and not a.get("entity")
+                                        for a in job["attempts"]) or bool(
                 job["source_ref"] and conn.execute(
                     "SELECT 1 FROM job WHERE source_ref = ? AND id != ? AND status = 'Marked'",
                     (job["source_ref"], job_id)).fetchone())
@@ -1068,8 +1098,53 @@ class Portal:
             raise PortalError(409, "this job is not loaded")
         return self._agent(self.agent.preview)
 
-    def preview_start(self) -> Dict:
-        return self._agent(self.agent.preview_start)
+    def preview_start(self, mode: Optional[str] = None, entity: Optional[str] = None) -> Dict:
+        """Red light on; while on, switch its mode or the one object shown ("" = the whole layout)."""
+        if mode is None and entity is None:
+            return self._agent(self.agent.preview_start)
+        return self._agent(self.agent.preview_start, mode, entity)
+
+    def set_pens_off(self, pens: List[int], user: Optional[Dict] = None) -> Dict:
+        """Switch pens off for the run loaded on the station: their objects are not marked. The mark
+        log notes it. The red light is switched off first (its loop holds the DLL)."""
+        if not isinstance(pens, list):
+            raise PortalError(422, "pens must be a list of pen numbers")
+        with self._load_lock:
+            st = self._agent(self.agent.status)
+            if st["state"] not in (S.LOADED, S.PREVIEW):
+                raise PortalError(409, "load a job on the station first")
+            if st["state"] == S.PREVIEW:
+                self._agent(self.agent.preview_stop)
+            out = self._agent(self.agent.set_pens_off, pens)
+        log.info("pens off for the loaded job set by %s: %s", _uname(user), pens or "none")
+        return out
+
+    def refresh_board(self) -> Dict:
+        return self._agent(self.agent.refresh_board)
+
+    def read_fonts(self) -> List[Dict]:
+        """Fonts of SIC Laser PC's DLL, read again from the laser (Idle or Loaded)."""
+        self.fonts = self._agent(self.agent.fonts).get("fonts") or []
+        return self.fonts
+
+    def test_burn(self, kind: str, params: Dict, user: Dict) -> Dict:
+        """A test pattern without a template (Station, admins): logged in the change log, not the mark
+        log, since no part is marked."""
+        if not isinstance(params, dict):
+            raise PortalError(422, "params must be an object")
+        st = self._agent(self.agent.status)
+        if st["state"] == S.PREVIEW:
+            self._agent(self.agent.preview_stop)
+        try:
+            out = self._agent(self.agent.test_burn, kind, params)
+        except PortalError as e:
+            with self.db.connect() as conn:
+                log_change(conn, _uname(user), "laser", "test burn", kind, None, params,
+                           note="refused or failed: %s" % e.message)
+            raise
+        with self.db.connect() as conn:
+            log_change(conn, _uname(user), "laser", "test burn", kind, None, params, note=out.get("result"))
+        return out
 
     def preview_stop(self) -> Dict:
         return self._agent(self.agent.preview_stop)
@@ -1087,8 +1162,12 @@ class Portal:
         if (job["status"] == "Marked" or job["already_marked"]) and not remark_reason:
             raise PortalError(409, "already marked; re-mark needs a reason", {"already_marked": True})
 
-    def mark(self, job_id: int, user: Dict, remark_reason: Optional[str] = None) -> Dict:
+    def mark(self, job_id: int, user: Dict, remark_reason: Optional[str] = None,
+             entity: Optional[str] = None) -> Dict:
+        """Mark the loaded job; with ENTITY only that named object. Marking one object does not change
+        the job's status (the rest of the plate is not marked) and the job stays loaded."""
         remark_reason = (remark_reason or "").strip() or None
+        entity = (entity or "").strip() or None
         job = self.get_job(job_id)
         self._check_markable(job, remark_reason)
         # Under the load lock: someone else's Laden (with take-over) must not swap the loaded job
@@ -1097,11 +1176,12 @@ class Portal:
             st = self._agent(self.agent.status)
             if st["state"] != S.LOADED or not st.get("job") or st["job"]["job_id"] != str(job_id):
                 raise PortalError(409, "load this job on the station first")
-            out = self._fire(st, {str(job_id): job}, user, remark_reason)
+            out = self._fire(st, {str(job_id): job}, user, remark_reason, entity=entity)
         out["job_id"] = job_id
         return out
 
-    def _fire(self, st: Dict, jobs: Dict[str, Dict], user: Dict, remark_reason: Optional[str]) -> Dict:
+    def _fire(self, st: Dict, jobs: Dict[str, Dict], user: Dict, remark_reason: Optional[str],
+              entity: Optional[str] = None) -> Dict:
         """Log a 'started' entry for every plate loaded on the agent, then fire the run.
 
         jobs: job by slot key. The values logged are the exact strings the agent holds.
@@ -1110,12 +1190,17 @@ class Portal:
         slots = st["job"].get("slots") or [{"key": st["job"]["job_id"], "values": st["job"]["values"]}]
         a = st["job"].get("align") or {}
         notes = []
+        if entity:
+            notes.append("only object %s" % entity)
         if any(a.get(k) for k in ("dx", "dy", "angle")):
             notes.append("aligned dx=%+.2f mm dy=%+.2f mm angle=%+.2f deg"
                          % (a.get("dx", 0), a.get("dy", 0), a.get("angle", 0)))
         pens = pen_tools.run_note(st["job"].get("pens"))
         if pens:
             notes.append(pens)
+        off = st["job"].get("pens_off") or []
+        if off:
+            notes.append("pens switched off for this run: %s" % ", ".join(str(p) for p in off))
         note = "; ".join(notes) or None
         # Watched from before its 'started' rows exist: the recovery tick must not find them in the
         # moment before the agent knows the attempt, ask it, get "unknown attempt" and set the jobs
@@ -1123,13 +1208,16 @@ class Portal:
         with self._watch_lock:
             self._watching.add(attempt_id)
         try:
-            self._log_started(attempt_id, slots, jobs, user, remark_reason, note)
+            self._log_started(attempt_id, slots, jobs, user, remark_reason, note, entity)
         except BaseException:
             with self._watch_lock:
                 self._watching.discard(attempt_id)
             raise
         try:
-            self.agent.mark(attempt_id)
+            if entity:
+                self.agent.mark(attempt_id, entity)
+            else:
+                self.agent.mark(attempt_id)
         except AgentRefused as e:
             # The agent refused before firing (door open, wrong state): close every plate's attempt.
             for i in range(len(slots)):
@@ -1150,17 +1238,17 @@ class Portal:
         return {"attempt_id": attempt_id, "plates": len(slots)}
 
     def _log_started(self, attempt_id: str, slots, jobs: Dict[str, Dict], user: Dict,
-                     remark_reason: Optional[str], note: Optional[str]) -> None:
+                     remark_reason: Optional[str], note: Optional[str], entity: Optional[str] = None) -> None:
         with self.db.connect() as conn:
             for i, sl in enumerate(slots):
                 job = jobs[sl["key"]]
                 conn.execute(
                     "INSERT INTO mark_log (job_id, attempt_id, entry, timestamp, operator, template_id,"
-                    " template_version, values_marked, remark_reason, manual, app_version, note)"
-                    " VALUES (?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " template_version, values_marked, remark_reason, manual, app_version, note, entity)"
+                    " VALUES (?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (job["id"], "%s.%d" % (attempt_id, i), time.time(), user["username"], job["template"]["id"],
                      job["template"]["version"], json.dumps(sl["values"], ensure_ascii=False), remark_reason,
-                     job["manual"], __version__, note),
+                     job["manual"], __version__, note, entity),
                 )
 
     # ================================================================ batches: several plates in one run
@@ -1521,14 +1609,16 @@ class Portal:
                 conn.execute(
                     "INSERT INTO mark_log (job_id, attempt_id, entry, timestamp, operator, template_id,"
                     " template_version, values_marked, result, duration_ms, remark_reason, agent_error_code,"
-                    " agent_error, manual, app_version, note) VALUES (?, ?, 'result', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                    " ?, ?, ?)",
+                    " agent_error, manual, app_version, note, entity) VALUES (?, ?, 'result', ?, ?, ?, ?, ?, ?, ?, ?,"
+                    " ?, ?, ?, ?, ?, ?)",
                     (s["job_id"], attempt_id, time.time(), s["operator"], s["template_id"], s["template_version"],
                      s["values_marked"], result, duration_ms, s["remark_reason"], error_code, error, s["manual"],
-                     __version__, note),
+                     __version__, note, s["entity"]),
                 )
             except sqlite3.IntegrityError:
                 return False
+            # One object only (Station): the rest of the plate is not marked, so the job keeps its status.
+            set_job_status = set_job_status and not s["entity"]
             if set_job_status:
                 # A failed or stopped result never revives a job someone cancelled meanwhile; a mark
                 # is a fact and always shows.
@@ -1585,7 +1675,7 @@ class Portal:
             if rec["result"] == "not_fired":
                 self._record_result(plate_id, S.RESULT_FAILED, 0, None, None,
                                     note="not fired: the run ended before this plate", set_job_status=False)
-            else:
+            else:  # one object only (mark_log.entity): _record_result leaves the job's status alone
                 self._record_result(plate_id, rec["result"], duration, rec.get("error_code"),
                                     rec.get("error_message"))
         try:
@@ -2369,7 +2459,7 @@ class Portal:
     def _attempts(self, conn, where: str, args) -> List[Dict]:
         rows = conn.execute(
             "SELECT s.attempt_id, s.job_id, s.timestamp AS started_at, s.operator, s.template_id,"
-            " s.template_version, s.values_marked, s.remark_reason, s.manual, s.app_version,"
+            " s.template_version, s.values_marked, s.remark_reason, s.manual, s.app_version, s.entity,"
             " r.timestamp AS finished_at, r.result, r.duration_ms, r.agent_error_code, r.agent_error,"
             " TRIM(COALESCE(s.note, '') || CASE WHEN s.note IS NOT NULL AND r.note IS NOT NULL THEN '; ' ELSE '' END"
             " || COALESCE(r.note, '')) AS note,"
@@ -2437,9 +2527,17 @@ class Portal:
             agent, error = None, str(e)
         job = (agent or {}).get("job") or {}
         lb = self.loaded_by if self.loaded_by and job.get("job_id") == self.loaded_by["job_id"] else None
+        if (self.fonts is None and agent and agent.get("state") in (S.IDLE, S.LOADED)
+                and time.time() - self._fonts_tried > 300):
+            # The agent connects on its own at start: read the fonts the first time it is seen ready.
+            self._fonts_tried = time.time()
+            try:
+                self.read_fonts()
+            except Exception as e:  # noqa: BLE001 - the Station screen must show whatever happens
+                log.info("fonts not read: %s", e)
         return {"portal_version": __version__, "agent": agent, "agent_error": error,
                 "source": self.source.name, "dangling_attempts": len(self.dangling_attempts()),
-                "loaded_by": lb}
+                "loaded_by": lb, "field": self._field(), "fonts": None if self.fonts is None else len(self.fonts)}
 
     def rev(self) -> int:
         """Grows with every change and every mark: browsers compare it to see that others changed something."""
@@ -2466,6 +2564,12 @@ class Portal:
 
     def connect(self) -> Dict:
         st = self._agent(self.agent.connect)
+        try:
+            self.read_fonts()
+        except PortalError as e:  # an older DLL cannot list them: no font warnings
+            log.info("fonts not read: %s", e.message)
+        except Exception:  # noqa: BLE001 - connecting must not fail because of this
+            log.exception("reading the fonts failed")
         try:
             self.read_template_fields()
         except Exception:  # noqa: BLE001 - connecting must not fail because of this

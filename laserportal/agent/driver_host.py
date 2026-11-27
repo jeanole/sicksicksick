@@ -29,9 +29,12 @@ from .drivers.base import Driver, DriverError, Entity, Pen, TestText, TextObject
 HUNG = -10
 DIED = -11
 NOT_RUNNING = -12
+BURN_TIMEOUT = 120.0  # longest test burn, as the controller's
 
 def _caps(driver) -> Dict:
-    return {"stop": getattr(driver, "stop_supported", True), "layout": getattr(driver, "layout_supported", False)}
+    return {"stop": getattr(driver, "stop_supported", True), "layout": getattr(driver, "layout_supported", False),
+            "red_light_modes": tuple(getattr(driver, "red_light_modes", ("frame",))),
+            "entity": getattr(driver, "entity_supported", False)}
 
 
 def _is_seh_crash(e: BaseException) -> bool:
@@ -110,6 +113,8 @@ class ProcessDriver(Driver):
         self.stop_timeout = stop_timeout
         self.stop_supported = True
         self.layout_supported = False  # known after the first call into the child
+        self.red_light_modes = ("frame",)
+        self.entity_supported = False
         self.starts = 0  # child processes started so far; more than 1 means a restart
         self._ctx = multiprocessing.get_context("spawn")  # same behaviour on Windows and in tests
         self._proc = None
@@ -174,6 +179,8 @@ class ProcessDriver(Driver):
             raise DriverError(call, DIED, "DLL crashed (%s); driver process killed" % reply[1])
         self.stop_supported = reply[-1]["stop"]
         self.layout_supported = reply[-1]["layout"]
+        self.red_light_modes = tuple(reply[-1].get("red_light_modes") or ("frame",))
+        self.entity_supported = bool(reply[-1].get("entity"))
         if reply[0] == "err":
             _, ecall, code, message, _s = reply
             raise DriverError(ecall, code, message.split(": ", 1)[-1] if ": " in message else message)
@@ -250,11 +257,40 @@ class ProcessDriver(Driver):
     def set_offset(self, dx: float, dy: float, angle_deg: float = 0.0, cx: float = 0.0, cy: float = 0.0) -> None:
         self._call("set_offset", float(dx), float(dy), float(angle_deg), float(cx), float(cy))
 
-    def red_light_once(self) -> None:
-        self._call("red_light_once")
+    def red_light_once(self, mode: str = "frame", entity: Optional[str] = None) -> None:
+        self._call("red_light_once", mode, entity)
 
     def mark(self) -> None:
         self._call("mark", timeout=self.mark_timeout)
+
+    def mark_entity(self, name: str) -> None:
+        self._call("mark_entity", name, timeout=self.mark_timeout)
+
+    def board_info(self) -> Dict:
+        return self._call("board_info")
+
+    def fonts(self) -> List[Dict]:
+        return self._call("fonts")
+
+    def set_pen_disabled(self, no: int, disabled: bool) -> None:
+        self._call("set_pen_disabled", int(no), bool(disabled))
+
+    def mark_line(self, x1: float, y1: float, x2: float, y2: float, pen: int) -> None:
+        self._call("mark_line", float(x1), float(y1), float(x2), float(y2), int(pen), timeout=self._burn_timeout)
+
+    def mark_point(self, x: float, y: float, ms: float, pen: int) -> None:
+        self._call("mark_point", float(x), float(y), float(ms), int(pen), timeout=self._burn_timeout)
+
+    def mark_crosses(self, points, half: float) -> None:
+        self._call("mark_crosses", [(float(x), float(y)) for x, y in points], float(half), timeout=self._burn_timeout)
+
+    def mark_check_lines(self) -> None:
+        self._call("mark_check_lines", timeout=self._burn_timeout)
+
+    @property
+    def _burn_timeout(self) -> float:
+        # A test burn is short; a DLL dialog (e.g. its "FindParam Error" box) must not hold it for long.
+        return min(self.mark_timeout, BURN_TIMEOUT)
 
     def stop_mark(self) -> None:
         with self._stop_lock:

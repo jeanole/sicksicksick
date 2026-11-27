@@ -142,6 +142,50 @@ def test_pen_settings_cross_the_boundary(env):
     d.close()
 
 
+def test_extras_cross_the_boundary(env):
+    """Serial/barcode flags, font settings, fonts, board status, pen colour and wobble, pen off,
+    red-light modes, one object, test burns: each with the argument types of the laser's own DLL."""
+    from laserportal.agent.drivers.base import DriverError
+
+    path = env["tdir"] / "extras.ezd"
+    path.write_text("SN1=0001\nDM1=CODE\nTAG=FE-1\nLOGO\n", encoding="utf-8")
+    d = driver()
+    d.initialise()
+    d.load_ezd(str(path))
+    objs = {o.name: o for o in d.text_objects()}
+    assert [(n, o.variable, o.barcode) for n, o in objs.items()] == [
+        ("SN1", True, False), ("DM1", False, True), ("TAG", False, False)]
+    assert objs["DM1"].font == {"font": "Arial", "height": 3.5, "width": 3.0, "angle": 0.0, "char_space": 0.25,
+                                "line_space": 1.0, "space_width": 1.25, "equal_width": True}
+    assert d.fonts() == [{"name": "Arial", "kinds": ["truetype"]}, {"name": "Romans", "kinds": ["shx"]},
+                         {"name": "Barcode", "kinds": ["barcode"]}]
+    # Not the laser's own DLL build: the field size is not read from memory.
+    assert d.board_info() == {"laser_ready": True, "board_type": 2, "card_sn": 12345, "demo": False}
+    p = d.pen(3)
+    assert p.color == "#0300fc"  # COLORREF RGB(3, 0, 252)
+    assert p.extra["wobble"] is True and p.extra["spi_wave"] == 3
+    assert p.extra["wobble_diameter"] == pytest.approx(0.3) and p.extra["wobble_distance"] == pytest.approx(0.15)
+    d.set_pen_disabled(0, True)  # every stand-in object has pen 0
+    assert d.pen(0).disabled is True
+    d.mark()
+    d.set_pen_disabled(0, False)
+    d.red_light_once("contour")
+    d.red_light_once("frame", "TAG")
+    d.red_light_once("contour", "TAG")
+    with pytest.raises(DriverError) as e:
+        d.red_light_once("frame", "NOPE")
+    assert e.value.code == 18
+    d.mark_entity("TAG")
+    d.mark_line(-5, 0, 5, 0, 2)
+    d.mark_point(0, 5, 20, 1)
+    d.mark_crosses([(-10, -10), (0, 0), (10, 10)], 2)
+    d.mark_check_lines()
+    assert marks(env) == ["fly=0", "entity=TAG|TAG=FE-1", "line=-5.00,0.00,5.00,0.00|pen=2",
+                          "point=0.00,5.00|ms=20.0|pen=1", "crosses=3|first=-10.00,-10.00|last=10.00,10.00|half=2.00",
+                          "check_lines"]
+    d.close()
+
+
 def test_add_file_places_scales_and_saves(env):
     src = env["tdir"] / "logo.dxf"
     src.write_text("0\nEOF\n")
