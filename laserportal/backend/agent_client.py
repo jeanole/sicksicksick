@@ -71,8 +71,17 @@ class AgentClient:
     def pulse_output(self, bit: int, ms: int = 500) -> Dict:
         return self._json("POST", "/outputs/%d/pulse" % int(bit), params={"ms": int(ms)})
 
-    def inspect_template(self, template_file: str) -> Dict:
-        return self._json("GET", "/templates/" + template_file)
+    def inspect_template(self, template_file: str, name_texts: bool = False) -> Dict:
+        if not name_texts:
+            return self._json("GET", "/templates/" + template_file)
+        return self._json("POST", "/templates/%s/inspect" % template_file, params={"name_texts": True},
+                          timeout=60)
+
+    def import_file(self, base_file: str, source_file: str, out_file: str, name: str, x: float, y: float,
+                    align: int, ratio: float, pen: int, hatch: bool) -> Dict:
+        return self._json("POST", "/templates/%s/import" % base_file, timeout=90,
+                          json={"source": source_file, "out": out_file, "name": name, "x": x, "y": y,
+                                "align": align, "ratio": ratio, "pen": pen, "hatch": hatch})
 
     def make_test_template(self, template_file: str) -> Dict:
         return self._json("POST", "/templates/%s/test" % template_file)

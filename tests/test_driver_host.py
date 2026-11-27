@@ -154,3 +154,14 @@ def test_ordinary_oserror_is_not_a_crash(ctl):
         raise OSError("disk full")
 
     assert _reply(D(), boom)[0] == "err"
+
+
+def test_template_editing_calls_cross_the_process(ctl, tdir):
+    (tdir / "unnamed.ezd").write_text(json.dumps({"objects": [{"name": "", "text": "A", "box": [0, 0, 5, 2]}]}))
+    (tdir / "logo.dxf").write_text("0\nEOF\n")
+    ctl.connect()
+    out = ctl.inspect_template("unnamed.ezd", name_texts=True)
+    assert out["renamed"] == ["T1"] and out["entities"][0]["box"] == [0, 0, 5, 2]
+    assert json.loads((tdir / "unnamed.ezd").read_text())["objects"][0]["name"] == "T1"
+    out = ctl.import_file("unnamed.ezd", "logo.dxf", "unnamed_v2.ezd", "DXF1", 1.0, 2.0, 0, 1.0, 3, False)
+    assert [(e["name"], e["box"], e["pen"]) for e in out["entities"]][-1] == ("DXF1", [1.0, 2.0, 11.0, 12.0], 3)

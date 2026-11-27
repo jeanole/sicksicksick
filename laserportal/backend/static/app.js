@@ -296,7 +296,91 @@ Object.assign(T.en, {
   mixedGroups: "The selected positions have different templates. Please select positions of one template only.",
   noTplItem: "This position has no template. Choose one with ⋯.", toGroupNoTpl: "“No template” is not a target: please choose a template.",
 });
+/* Template upload naming, layout warnings, DXF import. */
+Object.assign(T.de, {
+  renamedToast: "Unbenannte Textobjekte haben Namen bekommen: {names}. Sie können jetzt gefüllt werden.",
+  renamedNote: "Beim Lesen benannt (in der .ezd dieser Version gespeichert): {names}.",
+  namingFailed: "Unbenannte Textobjekte konnten nicht benannt werden: {msg}",
+  layoutWarn: "Hinweise zur Lage", layoutWarnHint: "Nur Hinweise: die Vorlage kann trotzdem aktiviert werden.",
+  "w.outside_field": "{obj} liegt außerhalb des Linsenfelds {fw} × {fh} mm (x {x0} … {x1}, y {y0} … {y1} mm).",
+  "w.larger_than_plate": "Das Layout ist {w} × {h} mm groß, größer als die Platte ({pw} × {ph} mm).",
+  "w.run_outside_field": "Bei {cols} × {rows} Platten je Durchgang liegt die letzte Platte außerhalb des Linsenfelds.",
+  "w.no_units": "Die Zeichnung hat keine Einheit ($INSUNITS 0): wird als mm gelesen.",
+  "w.units": "Die Zeichnung ist in {unit}. Liest EzCad die Zahlen als mm, ergibt Maßstab {ratio} die echte Größe.",
+  "w.text": "EzCad lässt Texte oft weg oder zeichnet sie in anderer Schrift ({types}): im CAD-Programm in Konturen/Kurven umwandeln.",
+  "w.spline": "Manche Splines lässt EzCad weg oder nähert sie an ({types}): besser in Polylinien umwandeln.",
+  "w.annotation": "Bemaßungen und Hinweislinien lässt EzCad meist weg ({types}).",
+  "w.fill": "Füllungen lässt EzCad weg oder schraffiert sie nicht ({types}).",
+  "w.image": "Bilder lässt EzCad weg ({types}).", "w.solid3d": "3D-Objekte lässt EzCad weg ({types}).",
+  "w.blocks": "{n} Blockreferenz(en): EzCad löst sie evtl. anders auf.",
+  "w.repaired": "Die Datei hatte {n} Fehler, beim Lesen repariert.",
+  "w.huge": "Die Zeichnung ist {w} × {h} mm groß: falsche Einheit oder Maßstab?",
+  "w.tiny": "Die Zeichnung ist nur {w} × {h} mm groß: falsche Einheit oder Maßstab?",
+  "w.preview_cut": "Die Vorschau zeigt nur einen Teil der Zeichnung (sehr viele Punkte).",
+  "w.pen_unused": "Stift {pen} wird in der Basisvorlage nicht benutzt (benutzt: {pens}).",
+  "w.base_unmeasured": "Die Größen der Basisvorlage sind nicht bekannt: dort „Felder neu lesen“ mit verbundenem Laser.",
+  unnamedObj: "Ein Objekt ohne Namen", theDrawing: "Die Zeichnung", objName: "Objekt {n}",
+  dxfTitle: "DXF in eine Vorlage übernehmen", dxfCard: "Aus DXF",
+  dxfHint: "Eine Basisvorlage (mit eingestellten Stiften und Textfeldern) und eine .dxf wählen: der Laser-PC fügt die Zeichnung als ein Objekt hinzu und speichert eine neue Vorlagenversion. Prüfen geht ohne Laser.",
+  dxfBase: "Basisvorlage", dxfFile: ".dxf-Datei", dxfX: "X mm", dxfY: "Y mm", dxfAlign: "Bezugspunkt", dxfScale: "Maßstab",
+  dxfScaleHint: "leer = 1 (bei Zoll-Zeichnungen 25,4)", dxfPen: "Stift", dxfHatch: "Schraffieren",
+  dxfTarget: "Als Vorlage", dxfTargetHint: "leer = neue Version der Basisvorlage", dxfObj: "Objektname", dxfObjHint: "leer = DXF1, DXF2 …",
+  dxfCheck: "Prüfen", dxfCreate: "Neue Vorlagenversion erzeugen", dxfNoWarn: "Keine Hinweise.",
+  dxfInfo: "{n} Objekte, {w} × {h} mm nach Maßstab, Einheit {unit}, DXF {ver}.", dxfDone: "Erzeugt: {name} v{v}",
+  dxfAddBtn: "DXF hinzufügen", dxfPensUsed: "In der Basisvorlage benutzte Stifte: {pens}", dxfPensUnknown: "Benutzte Stifte unbekannt.",
+  dxfChooseFile: "Bitte eine .dxf-Datei wählen.", unitNone: "keine",
+  "al.0": "unten links", "al.1": "unten Mitte", "al.2": "unten rechts", "al.3": "rechts Mitte", "al.4": "oben rechts",
+  "al.5": "oben Mitte", "al.6": "oben links", "al.7": "links Mitte", "al.8": "Mitte",
+});
+Object.assign(T.en, {
+  renamedToast: "Unnamed text objects were given names: {names}. They can be filled now.",
+  renamedNote: "Named when read (saved in this version's .ezd): {names}.",
+  namingFailed: "Unnamed text objects could not be named: {msg}",
+  layoutWarn: "Layout notes", layoutWarnHint: "Notes only: the template can still be activated.",
+  "w.outside_field": "{obj} lies outside the {fw} × {fh} mm lens field (x {x0} … {x1}, y {y0} … {y1} mm).",
+  "w.larger_than_plate": "The layout is {w} × {h} mm, larger than the plate ({pw} × {ph} mm).",
+  "w.run_outside_field": "With {cols} × {rows} plates per run the last plate lies outside the lens field.",
+  "w.no_units": "The drawing has no units ($INSUNITS 0): read as mm.",
+  "w.units": "The drawing is in {unit}. If EzCad reads the numbers as mm, scale {ratio} gives its true size.",
+  "w.text": "EzCad often drops texts or draws them in another font ({types}): convert them to outlines/curves in the CAD program.",
+  "w.spline": "EzCad drops or approximates some splines ({types}): better convert them to polylines.",
+  "w.annotation": "EzCad usually drops dimensions and leaders ({types}).",
+  "w.fill": "EzCad drops fills or does not hatch them ({types}).",
+  "w.image": "EzCad drops images ({types}).", "w.solid3d": "EzCad drops 3D objects ({types}).",
+  "w.blocks": "{n} block reference(s): EzCad may resolve them differently.",
+  "w.repaired": "The file had {n} error(s), repaired while reading.",
+  "w.huge": "The drawing is {w} × {h} mm: wrong units or scale?",
+  "w.tiny": "The drawing is only {w} × {h} mm: wrong units or scale?",
+  "w.preview_cut": "The preview shows only part of the drawing (very many points).",
+  "w.pen_unused": "Pen {pen} is not used in the base template (used: {pens}).",
+  "w.base_unmeasured": "The base template's sizes are not known: “Read fields again” there with the laser connected.",
+  unnamedObj: "An unnamed object", theDrawing: "The drawing", objName: "Object {n}",
+  dxfTitle: "Take a DXF into a template", dxfCard: "From DXF",
+  dxfHint: "Choose a base template (with its tuned pens and text fields) and a .dxf: the laser PC adds the drawing as one object and saves a new template version. Checking works without the laser.",
+  dxfBase: "Base template", dxfFile: ".dxf file", dxfX: "X mm", dxfY: "Y mm", dxfAlign: "Reference point", dxfScale: "Scale",
+  dxfScaleHint: "empty = 1 (25.4 for inch drawings)", dxfPen: "Pen", dxfHatch: "Hatch",
+  dxfTarget: "As template", dxfTargetHint: "empty = new version of the base template", dxfObj: "Object name", dxfObjHint: "empty = DXF1, DXF2 …",
+  dxfCheck: "Check", dxfCreate: "Create new template version", dxfNoWarn: "No notes.",
+  dxfInfo: "{n} objects, {w} × {h} mm after scaling, units {unit}, DXF {ver}.", dxfDone: "Created: {name} v{v}",
+  dxfAddBtn: "Add DXF", dxfPensUsed: "Pens used in the base template: {pens}", dxfPensUnknown: "Pens used: not known.",
+  dxfChooseFile: "Please choose a .dxf file.", unitNone: "none",
+  "al.0": "bottom left", "al.1": "bottom centre", "al.2": "bottom right", "al.3": "right centre", "al.4": "top right",
+  "al.5": "top centre", "al.6": "top left", "al.7": "left centre", "al.8": "centre",
+});
 const tf =(k, vars) => Object.entries(vars || {}).reduce((s, [a, b]) => s.split("{" + a + "}").join(b), t(k));
+const fmtMm = (v) => (Math.round(Number(v) * 10) / 10).toLocaleString(lang === "de" ? "de-DE" : "en-GB");
+// One layout/DXF warning from the server, in the user's language.
+function warnText(w) {
+  const k = "w." + w.code;
+  if (t(k) === k) return w.message || w.code;
+  const types = w.types ? Object.entries(w.types).map(([ty, n]) => `${n} ${ty}`).join(", ") : "";
+  const obj = w.object ? tf("objName", { n: w.object }) : ("index" in w && w.index != null ? t("unnamedObj") : t("theDrawing"));
+  const b = w.box || [], f = w.field || [], s = w.size || [], p = w.plate || [];
+  return tf(k, { obj, types, fw: fmtMm(f[0]), fh: fmtMm(f[1]), x0: fmtMm(b[0]), x1: fmtMm(b[2]), y0: fmtMm(b[1]), y1: fmtMm(b[3]),
+    w: fmtMm(s[0]), h: fmtMm(s[1]), pw: fmtMm(p[0]), ph: fmtMm(p[1]), cols: w.cols, rows: w.rows, n: w.count,
+    unit: w.unit, ratio: w.unit_mm, pen: w.pen, pens: (w.pens || []).join(", ") });
+}
+const warnList = (ws) => `<ul class="todo">${ws.map((w) => `<li>${esc(warnText(w))}</li>`).join("")}</ul>`;
 const label = (prefix, s) => { const v = t(prefix + s); return v === prefix + s ? String(s || "") : v; };
 const stLabel = (s) => label("st.", s);
 const jsLabel = (s) => label("js.", s);
@@ -423,6 +507,18 @@ const DE_MESSAGES = [
   [/^output bit must be 0\.\.15$/, "Ausgang muss zwischen 0 und 15 liegen."],
   [/^(\w+) must be greater than 0$/, "$1 muss größer als 0 sein."],
   [/^(\w+) must be a number$/, "$1 muss eine Zahl sein."],
+  [/^expected a \.dxf file$/, "Bitte eine .dxf-Datei wählen."],
+  [/^not a readable DXF file.*$/, "Die Datei ist keine lesbare DXF-Zeichnung."],
+  [/^the drawing has no geometry$|^the drawing has nothing in model space$/, "Die Zeichnung enthält nichts, was markiert werden kann."],
+  [/^the file is empty$/, "Die Datei ist leer."],
+  [/^the portal cannot read DXF files.*$/, "Das Portal kann keine DXF-Dateien lesen (Python-Paket ezdxf fehlt)."],
+  [/^the template already has an object named (.+)$/, "Die Vorlage hat schon ein Objekt namens $1: einen anderen Objektnamen wählen."],
+  [/^scale must be greater than 0$/, "Der Maßstab muss größer als 0 sein."],
+  [/^(align|pen) must be 0\.\.(\d+)$/, "$1 muss zwischen 0 und $2 liegen."],
+  [/^the DXF is larger than (\d+) MB$/, "Die DXF-Datei ist größer als $1 MB."],
+  [/^the base template's \.ezd is missing.*$/, "Die .ezd der Basisvorlage fehlt oder wurde außerhalb des Portals geändert."],
+  [/^.*this MarkEzd\.dll has no lmc1_AddFileToLib.*$/, "Diese MarkEzd.dll kann keine Dateien einfügen (lmc1_AddFileToLib fehlt): die DXF in SIC Laser PC einfügen."],
+  [/^object name: .*$/, "Objektname: nur Buchstaben, Ziffern, - und _ (bis 60 Zeichen)."],
 ];
 // Why the laser cannot do it right now, from the live state.
 function laserNotReadyText() {
@@ -1911,6 +2007,7 @@ async function uploadTemplate(form) {
   if (r) toast(`${t("imported")}: ${r.from}, ${out.name} v${out.version}`
     + (r.objects_not_in_package.length ? `; ${r.objects_not_in_package.join(", ")}: ${t("notInPackage")}` : "")
     + (r.package_fields_not_in_ezd.length ? `; ${r.package_fields_not_in_ezd.join(", ")}: ${t("notInEzd")}` : ""), 9000);
+  if (out.renamed && out.renamed.length) toast(tf("renamedToast", { names: out.renamed.join(", ") }), 9000);
   location.hash = "#/templates/" + out.id;
 }
 
@@ -1943,6 +2040,7 @@ async function viewTemplates() {
           <button class="primary">${t("upload")}</button></form>
         <p class="muted small-text">${esc(t("placeholderHint"))}</p></div>
       <div class="card"><h2>${t("testTpl")}</h2><p class="muted">${t("testTplHint")}</p><button id="testTpl">${t("testTpl")}</button></div>
+      ${names.length ? `<div class="card"><h2>${t("dxfTitle")}</h2><p class="muted">${t("dxfHint")}</p><a class="btn" href="#/templates/dxf">${t("dxfCard")} …</a></div>` : ""}
     </div>`;
   main.querySelectorAll("tr[data-open]").forEach((tr) => (tr.onclick = (e) => {
     if (!e.target.closest("a")) location.hash = "#/templates/" + tr.dataset.open;
@@ -1991,6 +2089,7 @@ async function viewTemplate(id) {
   const allConfirmed = tp.fields.length && tp.fields.every((f) => f.variable === 0 || f.variable === 1);
   const gp = generalProblems(tp);
   const lay = [["plate_width_mm", "plateW"], ["plate_height_mm", "plateH"], ["gap_mm", "gap"], ["max_cols", "maxCols"], ["max_rows", "maxRows"]];
+  const insp = tp.inspection || {};
 
   main.innerHTML = `<p><a href="#/templates">${t("tplAll")}</a></p>
     <div class="card"><div class="jobhead"><h1>${esc(tp.name)} v${tp.version}</h1>${stateChip(tp)}</div>
@@ -1998,12 +2097,15 @@ async function viewTemplate(id) {
         ${versions.map((v) => `<a class="vchip${v.id === tp.id ? " cur" : ""}" href="#/templates/${v.id}" ${v.id === tp.id ? 'aria-current="page"' : ""}>v${v.version}${v.active ? " (" + t("active") + ")" : ""}</a>`).join("")}
         <span class="spacer"></span>
         <label class="btn small">${t("tplNewVersion")}<input type="file" id="nvFile" accept=".ezd,.zip" hidden></label>
+        <a class="btn small" href="#/templates/dxf/${tp.id}">${t("dxfAddBtn")}</a>
         <a class="btn small" href="/api/templates/${tp.id}/export">${t("exportTpl")} (.zip)</a></div></div>
     <div class="work tpledit"><div>
       <section class="card">${stepHead(1, "tplStep1")}
         <p><span class="val">${esc(tp.ezd_file)}</span> <span class="muted small-text">(${esc(tp.file_hash.slice(0, 12))})</span></p>
         ${probs.file ? `<div class="warn bad">${esc(/missing/.test(probs.file) ? t("probFileMissing") : t("probFileChanged"))}</div>` : ""}
         ${tp.fields_read ? "" : `<div class="warn">${esc(t("fieldsPendingHint"))}</div>`}
+        ${insp.renamed && insp.renamed.length ? `<p class="muted small-text">${esc(tf("renamedNote", { names: insp.renamed.join(", ") }))}</p>` : ""}
+        ${insp.naming ? `<div class="warn">${esc(tf("namingFailed", { msg: insp.naming }))}</div>` : ""}
         <button id="reread" class="small">${tp.fields_read ? t("reread") : t("readFields")}</button></section>
       <section class="card">${stepHead(2, "tplStep2")}
         ${tp.fields_read && !tp.fields.length ? `<div class="warn bad">${esc(t("noFields"))}</div>` : ""}
@@ -2022,7 +2124,8 @@ async function viewTemplate(id) {
         <datalist id="srcCols">${src.columns.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></section>
       <section class="card">${stepHead(3, "tplStep3")}<p class="muted">${t("layoutHint")}</p>
         <div class="row">${lay.map(([k, l]) => `<label>${t(l)}<br><input class="lay" name="${k}" type="number" min="0" step="any" style="width:110px" value="${tp[k] == null ? "" : tp[k]}"></label>`).join("")}</div>
-        <p style="margin-top:10px">${tp.layout ? `<b>${tp.layout.capacity} ${t("perRun")}</b> (${tp.layout.cols} × ${tp.layout.rows})` : `<span class="muted">${t("noPlateSize")}</span>`}</p></section>
+        <p style="margin-top:10px">${tp.layout ? `<b>${tp.layout.capacity} ${t("perRun")}</b> (${tp.layout.cols} × ${tp.layout.rows})` : `<span class="muted">${t("noPlateSize")}</span>`}</p>
+        ${(tp.layout_warnings || []).length ? `<div class="warn"><b>${t("layoutWarn")}</b>${warnList(tp.layout_warnings)}<p class="muted small-text">${t("layoutWarnHint")}</p></div>` : ""}</section>
       <section class="card">${stepHead(4, "tplStep4")}
         <p class="pchips">${parts.length ? parts.map((p) => `<span class="pchip">${esc(p)}<button type="button" class="small icon prm" data-pt="${esc(p)}" aria-label="${t("removeAssign")}: ${esc(p)}" title="${t("removeAssign")}">×</button></span>`).join("") : `<span class="muted">${t("partTypesNone")}</span>`}</p>
         <form id="pf" class="row"><input name="pt" list="allParts" placeholder="${t("part")}" aria-label="${t("part")}" autocomplete="off" required><button class="small">${t("partTypeAssign")}</button></form>
@@ -2070,6 +2173,7 @@ async function viewTemplate(id) {
     const out = await api("POST", tp.fields_read ? `/api/templates/${tp.id}/reread` : `/api/templates/read-fields?template_id=${tp.id}`);
     const r = out.reread;
     toast(r ? `${t("rereadDone")}${r.added.length ? `; ${t("added")}: ${r.added.join(", ")}` : ""}${r.removed.length ? `; ${t("removed")}: ${r.removed.join(", ")}` : ""}` : t("rereadDone"), 7000);
+    if (out.renamed && out.renamed.length) toast(tf("renamedToast", { names: out.renamed.join(", ") }), 9000);
     viewTemplate(tp.id);
   });
   $("#nvFile").onchange = run(async (e) => {
@@ -2091,6 +2195,75 @@ async function viewTemplate(id) {
     await api("DELETE", `/api/part-types/${encodeURIComponent(b.dataset.pt)}?template_name=${encodeURIComponent(tp.name)}`);
     viewTemplate(tp.id);
   })));
+}
+
+/* ------------------------------------------------------------ templates: DXF -> new version */
+
+async function viewDxf(baseId) {
+  const here = current;
+  const data = await api("GET", "/api/templates");
+  if (left(here)) return;
+  const tps = data.templates;  // newest version first within a name
+  if (!tps.length) { location.hash = "#/templates"; return; }
+  const base0 = tps.find((x) => String(x.id) === String(baseId)) || tps.find((x) => x.active) || tps[0];
+  const main = $("#main");
+  const num = (name, label, val, extra = "") => `<label>${label}<br><input name="${name}" type="number" step="any" style="width:110px" value="${val}" ${extra}></label>`;
+  main.innerHTML = `<p><a href="#/templates/${base0.id}">← ${esc(base0.name)} v${base0.version}</a> · <a href="#/templates">${t("tplAll")}</a></p>
+    <div class="work tpledit"><div class="card"><h1>${t("dxfTitle")}</h1><p class="muted">${t("dxfHint")}</p>
+      <form id="dxf" class="flowform" style="max-width:none">
+        <label>${t("dxfBase")}<br><select name="base_id">${tps.map((x) => `<option value="${x.id}" ${x.id === base0.id ? "selected" : ""}>${esc(x.name)} v${x.version}${x.active ? " (" + t("active") + ")" : ""}</option>`).join("")}</select></label>
+        <label>${t("dxfFile")}<br><input type="file" name="file" accept=".dxf" required></label>
+        <div class="row">${num("x", t("dxfX"), 0)}${num("y", t("dxfY"), 0)}
+          <label>${t("dxfAlign")}<br><select name="align">${[6, 5, 4, 7, 8, 3, 0, 1, 2].map((a) => `<option value="${a}" ${a === 8 ? "selected" : ""}>${a} – ${t("al." + a)}</option>`).join("")}</select></label>
+          ${num("ratio", t("dxfScale"), "", `min="0" placeholder="1" title="${esc(t("dxfScaleHint"))}"`)}</div>
+        <div class="row"><label>${t("dxfPen")}<br><input name="pen" type="number" min="0" max="255" step="1" style="width:90px" list="dxfPens"></label>
+          <label class="row" style="gap:8px;align-self:flex-end"><input type="checkbox" name="hatch" value="true">${t("dxfHatch")}</label></div>
+        <p class="muted small-text" id="dxfPenHint"></p>
+        <div class="row"><label>${t("dxfTarget")}<br><input name="name" pattern="[A-Za-z0-9_\\-]+" title="${t("nameRule")}" placeholder="${esc(t("dxfTargetHint"))}" style="width:260px"></label>
+          <label>${t("dxfObj")}<br><input name="object_name" pattern="[A-Za-z0-9_\\-]+" title="${t("nameRule")}" placeholder="${esc(t("dxfObjHint"))}" style="width:180px"></label></div>
+        <datalist id="dxfPens"></datalist>
+        <div class="row"><button type="button" id="dxfCheck">${t("dxfCheck")}</button><button class="primary" id="dxfGo">${t("dxfCreate")}</button></div>
+      </form>
+      <div id="dxfOut" style="margin-top:14px"></div></div>
+    <aside class="card side"><h2>${t("preview")}</h2><img class="preview tplPreview" id="dxfImg" alt="${t("preview")}" src="/api/templates/${base0.id}/preview?ts=${Date.now()}"></aside></div>`;
+  const form = $("#dxf");
+  let imgUrl = null;
+  const showPens = () => {
+    const tp = tps.find((x) => String(x.id) === form.base_id.value) || base0;
+    $("#dxfPens").innerHTML = (tp.pens || []).map((p) => `<option value="${p}">`).join("");
+    $("#dxfPenHint").textContent = (tp.pens || []).length ? tf("dxfPensUsed", { pens: tp.pens.join(", ") }) : t("dxfPensUnknown");
+    if (form.pen.value === "") form.pen.value = (tp.pens || [])[0] != null ? tp.pens[0] : 0;
+    if (!form.file.files.length) $("#dxfImg").src = `/api/templates/${tp.id}/preview?ts=${Date.now()}`;
+  };
+  form.base_id.onchange = () => { form.pen.value = ""; showPens(); if (form.file.files.length) run(check)(); };
+  showPens();
+  const fd = () => {
+    if (!form.file.files.length) throw new Error(t("dxfChooseFile"));
+    const f = new FormData(form);
+    if (!form.hatch.checked) f.set("hatch", "false");
+    return f;
+  };
+  const check = async () => {
+    const out = await api("POST", "/api/templates/dxf/check", fd(), true);
+    const d = out.dxf;
+    if (form.ratio.value === "" && out.suggested_ratio !== 1) form.ratio.value = out.suggested_ratio;
+    $("#dxfOut").innerHTML = `<p>${esc(tf("dxfInfo", { n: d.entities, w: fmtMm(out.size[0]), h: fmtMm(out.size[1]), unit: d.units || t("unitNone"), ver: d.dxf_version }))}</p>
+      ${out.warnings.length ? `<div class="warn"><b>${t("layoutWarn")}</b>${warnList(out.warnings)}</div>` : `<p class="muted">${t("dxfNoWarn")}</p>`}`;
+    if (imgUrl) URL.revokeObjectURL(imgUrl);
+    imgUrl = URL.createObjectURL(new Blob([out.svg], { type: "image/svg+xml" }));
+    $("#dxfImg").src = imgUrl;
+    return out;
+  };
+  $("#dxfCheck").onclick = run(check);
+  form.file.onchange = run(check);
+  form.onsubmit = run(async (e) => {
+    e.preventDefault();
+    await check();
+    await ensureConnected();
+    const out = await api("POST", "/api/templates/dxf", fd(), true);
+    toast(tf("dxfDone", { name: out.name, v: out.version }), 7000);
+    location.hash = "#/templates/" + out.id;
+  });
 }
 
 /* ------------------------------------------------------------ station */
@@ -2538,11 +2711,12 @@ const route = run(async () => {
   current = {};
   $("#main").oninput = null;
   applyChrome();
-  const [, view, arg] = location.hash.split("/");
+  const [, view, arg, arg2] = location.hash.split("/");
   if (view === "job" && arg) await viewJob(arg);
   else if (view === "batch" && arg) await viewBatch(arg);
   else if (view === "orders" && isOperator()) await viewOrders();
   else if (view === "history") await viewHistory(arg);
+  else if (view === "templates" && isAdmin() && arg === "dxf") await viewDxf(arg2);
   else if (view === "templates" && isAdmin()) await (arg ? viewTemplate(arg) : viewTemplates());
   else if (view === "station" && isAdmin()) await viewStation();
   else if (view === "settings" && isAdmin()) await viewSettings();

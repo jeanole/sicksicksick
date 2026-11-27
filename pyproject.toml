@@ -21,10 +21,13 @@ agent = []
 backend = [
     "httpx>=0.24",
     "python-multipart>=0.0.6",
+    # Reads DXF files before they go to the laser DLL (template import). 1.1 still runs on Python 3.8.
+    "ezdxf>=1.1",
 ]
 dev = [
     "httpx>=0.24",
     "python-multipart>=0.0.6",
+    "ezdxf>=1.1",
     "pytest>=7",
 ]
 

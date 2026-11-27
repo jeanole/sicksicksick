@@ -65,6 +65,35 @@ aus der Warteschlange; unter „erledigte zeigen“ bleiben sie sichtbar.
 Nur der Browser an der Maschine kann markieren. Im Büro lassen sich Aufträge vorbereiten
 und der **Verlauf** (mit CSV-Export) ansehen.
 
+## Vorlagen (Admin)
+
+**Hochladen:** Vorlagen → **Neue Vorlage hochladen**: Name, .ezd aus SIC Laser PC, **Hochladen**.
+Ist der Laser verbunden, liest das Portal die Textobjekte sofort, sonst beim nächsten **Verbinden**.
+
+- **Textobjekte ohne Namen** bekommen dabei Namen (**T1**, **T2**, … – schon benutzte Namen werden
+  übersprungen), damit sie gefüllt werden können. Die .ezd dieser Version wird mit den Namen
+  gespeichert; eine Meldung und Schritt 1 nennen die vergebenen Namen. Andere Objekte ohne Namen
+  (Logos, Linien) bleiben unverändert. Gilt auch für **Felder neu lesen**.
+- **Hinweise zur Lage** (Schritt 3) erscheinen, wenn ein Objekt außerhalb des Linsenfelds liegt,
+  das Layout größer als die Platte ist oder bei mehreren Platten je Durchgang die letzte Platte
+  aus dem Feld fällt. Es sind nur Hinweise: aktivieren geht trotzdem. Die **Vorschau** zeigt die
+  Objekte maßstäblich im Linsenfeld, gestrichelt die Platte(n).
+
+**DXF übernehmen:** Vorlagen → **Aus DXF …** (oder in einer Vorlage **DXF hinzufügen**).
+
+1. **Basisvorlage** wählen: eine vorhandene Version mit eingestellten Stiften und Textfeldern.
+2. **.dxf-Datei** wählen. Das Portal liest sie sofort (ohne Laser) und zeigt Größe, Einheit,
+   Hinweise und rechts die Vorschau: die Zeichnung orange im Linsenfeld, mit den Objekten der Vorlage.
+3. **X / Y** (mm) und **Bezugspunkt** (welcher Punkt der Zeichnung dort liegt, z. B. Mitte),
+   **Maßstab** (bei Zoll-Zeichnungen schlägt das Portal 25,4 vor), **Stift** (die in der Vorlage
+   benutzten Stifte stehen darunter) und **Schraffieren** einstellen. **Prüfen** zeigt das Ergebnis.
+4. Hinweise lesen: **Texte** in der DXF lässt EzCad oft weg (im CAD-Programm in Kurven
+   umwandeln), ebenso Bemaßungen, Füllungen, Bilder und manche **Splines**.
+5. **Neue Vorlagenversion erzeugen** (Laser verbunden und bereit; ein geladener Auftrag bleibt
+   geladen). Ohne Namen bei **Als Vorlage** wird es die nächste Version der Basisvorlage, mit
+   deren Feldzuordnung, Plattengröße und Ausrichtung. Die DXF bleibt neben der .ezd liegen.
+6. Die neue Version ist **nicht aktiv**: Vorschau prüfen, Rotlicht/Probemarkierung, dann aktivieren.
+
 ---
 
 # SickShitServer – operator quick guide
@@ -124,3 +153,32 @@ values, **Save** – or **import** a CSV file from Excel. Marked positions leave
 
 Only the browser at the machine can mark. Office PCs can prepare jobs and read **History**
 (with CSV export).
+
+## Templates (admin)
+
+**Upload:** Templates → **Upload a new template**: name, .ezd from SIC Laser PC, **Upload**. With
+the laser connected the portal reads the text objects at once, otherwise on the next **Connect**.
+
+- **Text objects without a name** are given names (**T1**, **T2**, … – names in use are skipped)
+  so they can be filled. This version's .ezd is saved with the names; a message and step 1 list
+  them. Other unnamed objects (logos, lines) stay as they are. **Read fields again** does the same.
+- **Layout notes** (step 3) appear when an object lies outside the lens field, the layout is larger
+  than the plate, or with several plates per run the last plate leaves the field. They are notes
+  only: activating still works. The **preview** draws the objects to scale in the lens field, the
+  plate(s) dashed.
+
+**Take a DXF:** Templates → **From DXF …** (or **Add DXF** in a template).
+
+1. Choose the **base template**: an existing version with its tuned pens and text fields.
+2. Choose the **.dxf file**. The portal reads it at once (no laser needed) and shows its size,
+   units, notes and, on the right, the preview: the drawing in orange in the lens field, with the
+   template's objects.
+3. Set **X / Y** (mm) and the **reference point** (which point of the drawing goes there, e.g.
+   centre), the **scale** (the portal suggests 25.4 for inch drawings), the **pen** (the pens used
+   in the template are listed below it) and **Hatch**. **Check** shows the result.
+4. Read the notes: EzCad often drops **texts** in a DXF (convert them to curves in the CAD
+   program), as well as dimensions, fills, images and some **splines**.
+5. **Create new template version** (laser connected and ready; a loaded job stays loaded). With
+   **As template** left empty it becomes the base template's next version, with its field mapping,
+   plate size and alignment. The DXF is kept next to the .ezd.
+6. The new version is **not active**: check the preview, red light / a test mark, then activate.

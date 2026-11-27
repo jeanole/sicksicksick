@@ -53,6 +53,19 @@ class MarkModel(BaseModel):
     attempt_id: str
 
 
+class ImportModel(BaseModel):
+    """A vector file (in the template folder) added to a template as one object, saved as OUT."""
+    source: str
+    out: str
+    name: str
+    x: float = 0.0
+    y: float = 0.0
+    align: int = 8
+    ratio: float = 1.0
+    pen: int = 0
+    hatch: bool = False
+
+
 def create_app(controller: Controller, api_key: str) -> FastAPI:
     app = FastAPI(title="Laser agent", version=__version__)
     app.state.controller = controller
@@ -102,6 +115,16 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     @app.get("/templates/{template}", dependencies=auth)
     def template(template: str):
         return c.inspect_template(template)
+
+    @app.post("/templates/{template}/inspect", dependencies=auth)
+    def inspect_and_name(template: str, name_texts: bool = False):
+        """Like GET, and with name_texts unnamed text objects get names and the file is saved."""
+        return c.inspect_template(template, name_texts=name_texts)
+
+    @app.post("/templates/{template}/import", dependencies=auth)
+    def import_file(template: str, body: ImportModel):
+        return c.import_file(template, body.source, body.out, body.name, body.x, body.y, body.align, body.ratio,
+                             body.pen, body.hatch)
 
     @app.post("/templates/{template}/test", dependencies=auth)
     def make_test_template(template: str):

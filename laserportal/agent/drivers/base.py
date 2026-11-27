@@ -11,6 +11,8 @@ import abc
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
+from ...common.align import ALIGN_POINTS, placed_box  # noqa: F401 - part of the driver interface
+
 
 class DriverError(Exception):
     """A DLL call returned an error code, or the board is gone."""
@@ -28,6 +30,18 @@ class TextObject:
     # None when the driver cannot tell. Spec section 7: such objects block activation.
     variable: Optional[bool] = None
     text: Optional[str] = None
+
+
+@dataclass
+class Entity:
+    """One object of the loaded .ezd, named or not (for the layout checks on upload)."""
+    index: int
+    name: str                            # "" = unnamed
+    text: Optional[bool] = None          # a text object? None = the DLL cannot tell
+    box: Optional[List[float]] = None    # [min x, min y, max x, max y] in field mm; None = unknown
+    pen: Optional[int] = None            # pen number 0..255; None = unknown
+
+
 
 
 @dataclass
@@ -79,6 +93,28 @@ class Driver(abc.ABC):
     def make_test_file(self, path: str, objects: List[TestText]) -> None:
         """Write a new .ezd with these named text objects. Replaces what is loaded."""
         raise DriverError("make_test_file", -3, "this driver cannot create .ezd files")
+
+    # -- editing the loaded file (template upload, DXF import); all optional -------------
+    # Code -2 = this DLL lacks the function, -3 = this driver cannot do it: the board is fine.
+
+    def name_unnamed_texts(self, prefix: str = "T") -> List[str]:
+        """Give each unnamed text object of the loaded file a free name PREFIX1, PREFIX2, ...
+        (in memory; save_ezd writes them). Returns the names given, in object order."""
+        raise DriverError("name_unnamed_texts", -3, "this driver cannot name objects")
+
+    def entities(self) -> List[Entity]:
+        """Every object of the loaded file, with size and pen where the DLL can tell."""
+        return [Entity(i, o.name, True) for i, o in enumerate(self.text_objects())]
+
+    def save_ezd(self, path: str) -> None:
+        """Write what is loaded (with any names given) to PATH."""
+        raise DriverError("save_ezd", -3, "this driver cannot save .ezd files")
+
+    def add_file(self, path: str, name: str, x: float, y: float, align: int, ratio: float, pen: int,
+                 hatch: bool) -> None:
+        """Add a vector file (DXF, PLT, AI, ...) to what is loaded, as one object NAME: its ALIGN point
+        (ALIGN_POINTS) on (x, y) mm, scaled by RATIO, marked with pen PEN, hatched or not."""
+        raise DriverError("add_file", -3, "this driver cannot import files")
 
     @abc.abstractmethod
     def text_objects(self) -> List[TextObject]:

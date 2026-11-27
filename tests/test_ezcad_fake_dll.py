@@ -90,6 +90,58 @@ def test_test_file_written_and_read_back(env):
     d.close()
 
 
+def test_unnamed_text_objects_get_names_and_are_saved(env):
+    # T1 is taken: the next free names are used. The logo stays unnamed.
+    path = env["tdir"] / "unnamed.ezd"
+    path.write_text("T1=fixed\n=SN000\n~\n=DN50\n", encoding="utf-8")
+    d = driver()
+    d.initialise()
+    d.load_ezd(str(path))
+    assert [o.name for o in d.text_objects()] == ["T1"]
+    assert d.name_unnamed_texts("T") == ["T2", "T3"]  # SetEntityName (int, TCHAR*) arrived
+    assert [(o.name, o.text) for o in d.text_objects()] == [("T1", "fixed"), ("T2", "SN000"), ("T3", "DN50")]
+    d.save_ezd(str(path))
+    assert path.read_text(encoding="utf-8") == "T1=fixed\nT2=SN000\n~\nT3=DN50\n"  # the logo got "" back
+    d.close()
+
+
+def test_entities_sizes_and_pens_also_of_unnamed_objects(env):
+    path = env["tdir"] / "unnamed.ezd"
+    path.write_text("SERIAL=1\n~\n", encoding="utf-8")
+    d = driver()
+    d.initialise()
+    d.load_ezd(str(path))
+    ents = d.entities()
+    assert [(e.index, e.name, e.text, e.pen) for e in ents] == [(0, "SERIAL", True, 0), (1, "", False, 0)]
+    assert ents[0].box == [10.0, 0.0, 30.0, 10.0] and ents[1].box == [15.0, 0.0, 35.0, 10.0]  # double& out
+    assert [e.name for e in d.entities()] == ["SERIAL", ""]  # the lent name is given back
+    d.close()
+
+
+def test_add_file_places_scales_and_saves(env):
+    src = env["tdir"] / "logo.dxf"
+    src.write_text("0\nEOF\n")
+    d = driver()
+    d.initialise()
+    d.load_ezd(str(env["tdir"] / "plate.ezd"))
+    # The stand-in takes every file as 20 x 10 mm: scale 2 -> 40 x 20, align 2 = bottom right on (5, -3).
+    d.add_file(str(src), "DXF1", 5.0, -3.0, 2, 2.0, 7, True)
+    dxf = [e for e in d.entities() if e.name == "DXF1"][0]
+    assert dxf.box == [-35.0, -3.0, 5.0, 17.0] and dxf.pen == 7 and dxf.text is False
+    out = env["tdir"] / "plate_v2.ezd"
+    d.save_ezd(str(out))
+    assert out.read_text(encoding="utf-8") == "SERIAL=SN000\nTAG=FE-000\nLOGO\nDXF1\n"
+    from laserportal.agent.drivers.base import DriverError
+
+    with pytest.raises(DriverError) as e:
+        d.add_file(str(env["tdir"] / "missing.dxf"), "X", 0, 0, 8, 1.0, 0, False)
+    assert e.value.code == 12  # READFILE
+    with pytest.raises(DriverError) as e:
+        d.add_file(str(src), "X", 0, 0, 8, 1.0, 300, False)
+    assert e.value.code == 15  # PENNO
+    d.close()
+
+
 def test_outputs_reach_the_dll(env, tmp_path, monkeypatch):
     log = tmp_path / "out.log"
     monkeypatch.setenv("FAKE_OUTPUT_LOG", str(log))

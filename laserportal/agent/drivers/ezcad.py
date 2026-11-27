@@ -23,7 +23,7 @@ import threading
 import time
 from typing import List, Optional, Tuple
 
-from .base import Driver, DriverError, TestText, TextObject
+from .base import Driver, DriverError, Entity, TestText, TextObject
 
 # Return codes as remembered from MarkEzd.h. 0 = success.
 ERROR_NAMES = {
@@ -79,12 +79,22 @@ C_SIGS = {
     "lmc1_ClearEntLib": ("int", []),
     "lmc1_AddTextToLib": ("int", ["TCHAR*", "TCHAR*", "double", "double", "double", "int", "double", "int", "BOOL"]),
     "lmc1_SaveEntLibToFile": ("int", ["TCHAR*"]),
+    # Template upload: name unnamed text objects (2018 manual p. 11), the pen of an object (p. 24).
+    "lmc1_SetEntityName": ("int", ["int", "TCHAR*"]),
+    "lmc1_GetPenNumberFromEnt": ("int", ["TCHAR*"]),
+    # DXF import into a template (2018 manual p. 33): file, object name, x, y, z, align 0-8, ratio, pen, hatch.
+    "lmc1_AddFileToLib": ("int", ["TCHAR*", "TCHAR*", "double", "double", "double", "int", "double", "int",
+                                  "BOOL"]),
 }
 # Not in every SDK version (see tools/smoke_test.py).
 OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam",
             "lmc1_GetEntSize"}  # all missing from the 2009 SDK
 TEST_FILE_CALLS = ("lmc1_ClearEntLib", "lmc1_AddTextToLib", "lmc1_SaveEntLibToFile")
 OPTIONAL |= set(TEST_FILE_CALLS) | {"lmc1_WritePort", "lmc1_GetOutPort"}  # only needed for test files
+# Only for editing templates in the portal; the portal says so when one is missing.
+OPTIONAL |= {"lmc1_SetEntityName", "lmc1_GetPenNumberFromEnt", "lmc1_AddFileToLib"}
+# Temporary name of an unnamed object while its size is read; given back to "" right after.
+PROBE_NAME = "__laserportal_probe_%d__"
 
 
 class EzCadDriver(Driver):
@@ -245,6 +255,80 @@ class EzCadDriver(Driver):
             self._call("lmc1_AddTextToLib", self._s(o.text), self._s(o.name), float(o.x), float(o.y), 0.0,
                        8, 0.0, 0, False)
         self._call("lmc1_SaveEntLibToFile", self._s(os.path.abspath(path)))
+
+    # -- editing the loaded file -----------------------------------------------------
+
+    def _names(self) -> List[str]:
+        out = []
+        for idx in range(max(self._raw("lmc1_GetEntityCount"), 0)):
+            buf = self._buf()
+            out.append(self._text(buf) if self._raw("lmc1_GetEntityName", idx, buf) == 0 else "")
+        return out
+
+    def _is_text(self, name: str) -> Optional[bool]:
+        if not hasattr(self._load(), "lmc1_GetTextByName"):
+            return None
+        return self._raw("lmc1_GetTextByName", self._s(name), self._buf(TEXT_BUFFER)) == 0
+
+    def name_unnamed_texts(self, prefix: str = "T") -> List[str]:
+        """An unnamed object can only be asked whether it is text once it has a name: each one gets
+        the next free name; a non-text object gets its empty name back."""
+        self._need("lmc1_SetEntityName")
+        self._need("lmc1_GetTextByName")
+        names = self._names()
+        taken = set(names)
+        given, n = [], 1
+        for idx, name in enumerate(names):
+            if name:
+                continue
+            while "%s%d" % (prefix, n) in taken:
+                n += 1
+            cand = "%s%d" % (prefix, n)
+            self._call("lmc1_SetEntityName", idx, self._s(cand))
+            if self._is_text(cand):
+                given.append(cand)
+                taken.add(cand)
+                n += 1
+            else:
+                self._raw("lmc1_SetEntityName", idx, self._s(""))  # not text: leave it unnamed
+        return given
+
+    def entities(self) -> List[Entity]:
+        dll = self._load()
+        has_size, has_pen = hasattr(dll, "lmc1_GetEntSize"), hasattr(dll, "lmc1_GetPenNumberFromEnt")
+        can_name = hasattr(dll, "lmc1_SetEntityName")
+        out = []
+        for idx, name in enumerate(self._names()):
+            probe = name
+            if not name and can_name and (has_size or has_pen):
+                # Size and pen are asked by name: lend the object a name for the questions.
+                probe = PROBE_NAME % idx
+                if self._raw("lmc1_SetEntityName", idx, self._s(probe)) != 0:
+                    probe = ""
+            ent = Entity(idx, name)
+            if probe:
+                ent.text = self._is_text(probe)
+                if has_size:
+                    v = [ctypes.c_double() for _ in range(5)]
+                    if self._raw("lmc1_GetEntSize", self._s(probe), *[ctypes.byref(x) for x in v]) == 0:
+                        ent.box = [x.value for x in v[:4]]
+                if has_pen:
+                    pen = self._raw("lmc1_GetPenNumberFromEnt", self._s(probe))
+                    ent.pen = pen if 0 <= pen <= 255 else None
+                if probe != name:
+                    self._raw("lmc1_SetEntityName", idx, self._s(""))
+            out.append(ent)
+        return out
+
+    def save_ezd(self, path: str) -> None:
+        self._need("lmc1_SaveEntLibToFile")
+        self._call("lmc1_SaveEntLibToFile", self._s(os.path.abspath(path)))
+
+    def add_file(self, path: str, name: str, x: float, y: float, align: int, ratio: float, pen: int,
+                 hatch: bool) -> None:
+        self._need("lmc1_AddFileToLib")
+        self._call("lmc1_AddFileToLib", self._s(os.path.abspath(path)), self._s(name), float(x), float(y), 0.0,
+                   int(align), float(ratio), int(pen), bool(hatch))
 
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
         # lmc1_GetPrevBitmap returns an MFC CBitmap* in the public header copy, which is

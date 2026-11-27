@@ -18,6 +18,9 @@ STEP B -- on the laser PC, SIC Laser PC CLOSED, door SHUT, scrap part ready:
   Add --convention stdcall and/or --ansi if step A said so. Each step asks before it does anything to
   the machine; answer "n" to skip. Everything is logged to smoke_test_<date>.log.
 
+  Add --dxf drawing.dxf for the template editing step (what the portal does on upload and DXF
+  import, on a copy of the .ezd: names, sizes, pens, adding the DXF, saving).
+
 STEP C -- run once as a scheduled task with no one signed in (spec section 4):
 
     py -3-32 smoke_test.py --ezcad-dir ... --unattended
@@ -65,6 +68,12 @@ C_SIGS = {
     "lmc1_ClearEntLib": ("int", []),
     "lmc1_AddTextToLib": ("int", ["TCHAR*", "TCHAR*", "double", "double", "double", "int", "double", "int", "BOOL"]),
     "lmc1_SaveEntLibToFile": ("int", ["TCHAR*"]),
+    # Template upload: name unnamed text objects (2018 manual p. 11), the pen of an object (p. 24).
+    "lmc1_SetEntityName": ("int", ["int", "TCHAR*"]),
+    "lmc1_GetPenNumberFromEnt": ("int", ["TCHAR*"]),
+    # DXF import into a template (2018 manual p. 33): file, object name, x, y, z, align 0-8, ratio, pen, hatch.
+    "lmc1_AddFileToLib": ("int", ["TCHAR*", "TCHAR*", "double", "double", "double", "int", "double", "int",
+                                  "BOOL"]),
 }
 # Not in every SDK version. Older MarkEzdDll.h copies have no lmc1_StopMark: there a running
 # mark is stopped through messages to the owner window passed to lmc1_Initial.
@@ -72,6 +81,11 @@ OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam",
             "lmc1_GetEntSize"}  # all missing from the 2009 SDK
 TEST_FILE_CALLS = ("lmc1_ClearEntLib", "lmc1_AddTextToLib", "lmc1_SaveEntLibToFile")
 OPTIONAL |= set(TEST_FILE_CALLS) | {"lmc1_WritePort", "lmc1_GetOutPort"}  # only needed to create a test .ezd
+EDIT_CALLS = ("lmc1_SetEntityName", "lmc1_GetPenNumberFromEnt", "lmc1_AddFileToLib")
+OPTIONAL |= set(EDIT_CALLS)  # only for editing templates in the portal (upload naming, DXF import)
+# Where (x, y) sits on an object for nAlign 0..8 (2018 manual p. 30): fraction of width, height.
+ALIGN_POINTS = {0: (0.0, 0.0), 1: (0.5, 0.0), 2: (1.0, 0.0), 3: (1.0, 0.5), 4: (1.0, 1.0),
+                5: (0.5, 1.0), 6: (0.0, 1.0), 7: (0.0, 0.5), 8: (0.5, 0.5)}
 
 # ============================================================================ header check
 
@@ -279,6 +293,79 @@ class Dll:
         return data.value
 
 
+def ent_size(d: Dll, name: str):
+    if not hasattr(d.dll, "lmc1_GetEntSize"):
+        return None
+    v = [ctypes.c_double() for _ in range(5)]
+    if d.call("lmc1_GetEntSize", d.s(name), *[ctypes.byref(x) for x in v]) != 0:
+        return None
+    return [round(x.value, 3) for x in v[:4]]
+
+
+def edit_test(d: Dll, args, here: str) -> None:
+    """What the portal does with a template on upload and on DXF import, on a copy (the .ezd given is not
+    changed): name unnamed text objects, read sizes and pens, add a DXF, save, load the result again."""
+    if d.call("lmc1_LoadEzdFile", d.s(os.path.abspath(args.ezd))) != 0:
+        log("RESULT: loading the .ezd for the editing test failed")
+        return
+    count = d.dll.lmc1_GetEntityCount()
+    names = []
+    for i in range(max(count, 0)):
+        b = d.buf()
+        names.append(d.text(b) if d.dll.lmc1_GetEntityName(i, b) == 0 else "")
+    log("%d objects: %s" % (count, names))
+    given = []
+    for i, name in enumerate(names):
+        if name:
+            continue
+        probe = "SMOKE_T%d" % i
+        if d.call("lmc1_SetEntityName", i, d.s(probe)) != 0:
+            log("RESULT: lmc1_SetEntityName(%d) failed: the portal cannot name unnamed objects" % i)
+            continue
+        is_text = hasattr(d.dll, "lmc1_GetTextByName") and d.dll.lmc1_GetTextByName(d.s(probe), d.buf(16384)) == 0
+        log("  unnamed object %d: %s, size %s" % (i, "TEXT" if is_text else "not text", ent_size(d, probe)))
+        if is_text:
+            given.append(probe)
+            continue
+        d.call("lmc1_SetEntityName", i, d.s(""))
+        b = d.buf()
+        d.dll.lmc1_GetEntityName(i, b)
+        log("  name given back to \"\": now %r (%s)" % (d.text(b), "OK" if not d.text(b) else
+                                                         "REPORT: the portal leaves such names behind"))
+    for name in [n for n in names if n] + given:
+        pen = d.dll.lmc1_GetPenNumberFromEnt(d.s(name)) if hasattr(d.dll, "lmc1_GetPenNumberFromEnt") else None
+        log("  %s: box %s, pen %s" % (name, ent_size(d, name), pen))
+    if args.dxf:
+        if not hasattr(d.dll, "lmc1_AddFileToLib"):
+            log("RESULT: this DLL has no lmc1_AddFileToLib: no DXF import in the portal")
+        else:
+            code = d.call("lmc1_AddFileToLib", d.s(os.path.abspath(args.dxf)), d.s("SMOKE_DXF"), args.dxf_x,
+                          args.dxf_y, 0.0, args.dxf_align, args.dxf_scale, args.dxf_pen, False)
+            box = ent_size(d, "SMOKE_DXF") if code == 0 else None
+            if box:
+                fx, fy = ALIGN_POINTS[args.dxf_align]
+                px, py = box[0] + fx * (box[2] - box[0]), box[1] + fy * (box[3] - box[1])
+                log("RESULT: DXF added, box %s, %.1f x %.1f mm; its align-%d point is at (%.2f, %.2f), asked for "
+                    "(%.2f, %.2f): the same means the portal places DXFs right. Compare the size with the CAD "
+                    "drawing (x scale %g) for the units." % (box, box[2] - box[0], box[3] - box[1], args.dxf_align,
+                                                             px, py, args.dxf_x, args.dxf_y, args.dxf_scale))
+            else:
+                log("RESULT: adding the DXF failed (code %s)" % code)
+    out = os.path.join(here, "smoke_test_edit.ezd")
+    if d.call("lmc1_SaveEntLibToFile", d.s(out)) != 0:
+        log("RESULT: saving %s failed" % out)
+        return
+    d.call("lmc1_LoadEzdFile", d.s(out))
+    after = []
+    for i in range(max(d.dll.lmc1_GetEntityCount(), 0)):
+        b = d.buf()
+        after.append(d.text(b) if d.dll.lmc1_GetEntityName(i, b) == 0 else "")
+    log("RESULT: saved and loaded again: %s. Open %s in SIC Laser PC: the names %s and the DXF must be there, "
+        "nothing else changed." % (after, out, given))
+    if ask("Run one red-light pass of the edited file?"):
+        d.call("lmc1_RedLightMark")
+
+
 def board_owner_running() -> str:
     # tasklist prints in the console code page (cp850 on German Windows), not cp1252.
     out = (subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
@@ -404,6 +491,12 @@ def smoke(args) -> None:
                 "is absolute (as the agent expects); %.0f mm and %.0f mm means it adds up -> report it"
                 % (args.pitch, 2 * args.pitch, args.pitch, 3 * args.pitch))
 
+        # Template editing, as the portal does on upload and DXF import (on a copy, no marking).
+        if any(hasattr(d.dll, f) for f in EDIT_CALLS) and ask(
+                "Template editing test: name unnamed objects, read sizes and pens%s, save as a new file?"
+                % (", add %s" % args.dxf if args.dxf else "")):
+            edit_test(d, args, here)
+
         # Which input is the door?
         if ask("Read inputs now with the door CLOSED?"):
             closed = d.read_port()
@@ -434,6 +527,12 @@ def main() -> None:
     ap.add_argument("--ansi", action="store_true", help="the DLL takes char* strings, not wchar_t* (step A says)")
     ap.add_argument("--unattended", action="store_true", help="initialise, read inputs, close; no marking")
     ap.add_argument("--pitch", type=float, default=30.0, help="offset in mm for the layout test (default 30)")
+    ap.add_argument("--dxf", help="a small DXF drawing for the template editing test (lmc1_AddFileToLib)")
+    ap.add_argument("--dxf-x", type=float, default=0.0, help="where its align point goes, mm (default 0)")
+    ap.add_argument("--dxf-y", type=float, default=0.0)
+    ap.add_argument("--dxf-align", type=int, choices=range(9), default=8, help="0..8, 8 = centre (default)")
+    ap.add_argument("--dxf-scale", type=float, default=1.0)
+    ap.add_argument("--dxf-pen", type=int, default=0)
     args = ap.parse_args()
     if args.check_header:
         sys.exit(1 if check_header(args.check_header) else 0)

@@ -22,7 +22,7 @@ SEP = ";" if sys.platform == "win32" else ":"
 
 def main() -> None:
     # Everything the exe needs must be installed here, or PyInstaller silently leaves it out.
-    for mod in ("fastapi", "uvicorn", "httpx", "multipart"):
+    for mod in ("fastapi", "uvicorn", "httpx", "multipart", "ezdxf"):
         __import__(mod)
     os.chdir(ROOT)
     out = os.path.join("dist", "SickShitServer")
@@ -49,6 +49,7 @@ def main() -> None:
         "--collect-submodules", "uvicorn",        # uvicorn picks its loop/protocol modules at run time
         "--hidden-import", "multipart",
         "--hidden-import", "python_multipart",
+        "--collect-submodules", "ezdxf",          # DXF import: ezdxf loads entity and addon modules by name
         "--add-data", os.path.join(ROOT, "tools", "smoke_test.py") + SEP + "tools",
         os.path.join(ROOT, "packaging", "entry.py"),
     ])

@@ -3,16 +3,58 @@
 A mock template is any file; if it holds JSON like
     {"objects": [{"name": "SERIAL", "variable": false}, {"name": "DM", "variable": false}]}
 those are its text objects, otherwise it has one object named TEXT1.
+
+An object may also carry "kind" ("text", the default, or e.g. "curve", "file": not text),
+"box" ([min x, min y, max x, max y] in field mm) and "pen" (0..255). A name "" is an
+unnamed object, which text_objects() leaves out, as the real DLL does.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import threading
 from typing import Dict, List, Optional, Tuple
 
 from ...common.preview import values_svg
-from .base import Driver, DriverError, TestText, TextObject
+from .base import Driver, DriverError, Entity, TestText, TextObject, placed_box
+
+
+def dxf_extents(path: str) -> Optional[List[float]]:
+    """Rough extents of a DXF's ENTITIES section from its point codes (10/20 ..), and circles'
+    radius. Good enough for a simulated import; the portal reads DXF files properly (ezdxf)."""
+    try:
+        with open(path, "rb") as f:
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    xs, ys = [], []
+    in_entities, kind, last = False, "", None
+    for i in range(0, len(lines) - 1, 2):
+        code, value = lines[i].strip(), lines[i + 1].strip()
+        if code == "2" and value == "ENTITIES":
+            in_entities = True
+        elif code == "0" and value == "ENDSEC":
+            in_entities = False
+        if not in_entities:
+            continue
+        try:
+            if code == "0":
+                kind = value
+            elif code in ("10", "11", "12", "13"):
+                xs.append(float(value))
+            elif code in ("20", "21", "22", "23"):
+                ys.append(float(value))
+                last = (xs[-1], ys[-1]) if xs else None
+            elif code == "40" and kind in ("CIRCLE", "ARC") and last:
+                r = float(value)
+                xs += [last[0] - r, last[0] + r]
+                ys += [last[1] - r, last[1] + r]
+        except ValueError:
+            continue
+    if not xs or not ys:
+        return None
+    return [min(xs), min(ys), max(xs), max(ys)]
 
 
 class MockDriver(Driver):
@@ -40,14 +82,14 @@ class MockDriver(Driver):
         self.rotation: Tuple[float, float, float] = (0.0, 0.0, 0.0)  # angle in degrees, centre x, y
         self.transforms: List = []                                  # every set_offset call, for tests
         self.mark_rotations: List[Tuple[float, float, float]] = []
-        self._objects: List[TextObject] = []
+        self.added_files: List[Dict] = []                           # every add_file call, for tests
+        self._ents: List[Dict] = []    # objects of the loaded file: name, kind, text, variable, box, pen
         self._texts: Dict[str, str] = {}
+        self._box = None
         self._stop = threading.Event()
 
     def _check(self, call: str) -> None:
         if self.crash_on == call:
-            import os
-
             os._exit(3)
         if self.seh_on == call:
             raise OSError("exception: access violation writing 0x00000000")
@@ -67,7 +109,7 @@ class MockDriver(Driver):
 
     def close(self) -> None:
         self.initialised = False
-        self._objects = []
+        self._ents = []
         self._texts = {}
 
     def load_ezd(self, path: str) -> None:
@@ -77,18 +119,19 @@ class MockDriver(Driver):
                 raw = f.read()
         except OSError as e:
             raise DriverError("load_ezd", 3, str(e))
-        objects = None
+        ents = None
+        box = None
         try:
             data = json.loads(raw.decode("utf-8"))
-            objects = [TextObject(o["name"], bool(o.get("variable", False)), o.get("text", ""))
-                       for o in data.get("objects", [])]
-            self._box = data.get("box")  # [minx, miny, maxx, maxy] of the layout, optional
+            ents = [{"name": str(o.get("name") or ""), "kind": o.get("kind") or "text", "text": o.get("text", ""),
+                     "variable": bool(o.get("variable", False)), "box": o.get("box"), "pen": o.get("pen", 0)}
+                    for o in data.get("objects", [])]
+            box = data.get("box")  # [minx, miny, maxx, maxy] of the layout, optional
         except (ValueError, UnicodeDecodeError, AttributeError, KeyError, TypeError):
             pass
-        self._objects = objects or [TextObject("TEXT1", False, "")]
-        self._texts = {o.name: o.text or "" for o in self._objects}
-        if objects is None:
-            self._box = None
+        self._ents = ents or [{"name": "TEXT1", "kind": "text", "text": "", "variable": False, "box": None, "pen": 0}]
+        self._texts = {e["name"]: e["text"] or "" for e in self._ents if e["name"] and e["kind"] == "text"}
+        self._box = box if ents else None
 
     def make_test_file(self, path: str, objects: List[TestText]) -> None:
         """The mock's own .ezd format (JSON), as load_ezd reads it."""
@@ -100,7 +143,69 @@ class MockDriver(Driver):
 
     def text_objects(self) -> List[TextObject]:
         self._check("text_objects")
-        return [TextObject(o.name, o.variable, self._texts.get(o.name)) for o in self._objects]
+        return [TextObject(e["name"], e["variable"], self._texts.get(e["name"]))
+                for e in self._ents if e["name"] and e["kind"] == "text"]
+
+    # -- editing the loaded file -----------------------------------------------------
+
+    def name_unnamed_texts(self, prefix: str = "T") -> List[str]:
+        self._check("name_unnamed_texts")
+        taken = {e["name"] for e in self._ents}
+        given, n = [], 1
+        for e in self._ents:
+            if e["name"] or e["kind"] != "text":
+                continue
+            while "%s%d" % (prefix, n) in taken:
+                n += 1
+            e["name"] = "%s%d" % (prefix, n)
+            taken.add(e["name"])
+            self._texts[e["name"]] = e["text"] or ""
+            given.append(e["name"])
+        return given
+
+    def entities(self) -> List[Entity]:
+        self._check("entities")
+        return [Entity(i, e["name"], e["kind"] == "text", list(e["box"]) if e["box"] else None, e["pen"])
+                for i, e in enumerate(self._ents)]
+
+    def save_ezd(self, path: str) -> None:
+        self._check("save_ezd")
+        objs = []
+        for e in self._ents:
+            o = {"name": e["name"]}
+            if e["kind"] == "text":
+                o["text"] = self._texts.get(e["name"], e["text"]) if e["name"] else e["text"]
+                if e["variable"]:
+                    o["variable"] = True
+            else:
+                o["kind"] = e["kind"]
+            if e["box"]:
+                o["box"] = e["box"]
+            if e["pen"]:
+                o["pen"] = e["pen"]
+            objs.append(o)
+        data = {"objects": objs}
+        if self._box:
+            data["box"] = self._box
+        try:
+            with open(path, "wb") as f:
+                f.write(json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"))
+        except OSError as e:
+            raise DriverError("save_ezd", 17, str(e))
+
+    def add_file(self, path: str, name: str, x: float, y: float, align: int, ratio: float, pen: int,
+                 hatch: bool) -> None:
+        self._check("add_file")
+        if not os.path.isfile(path):
+            raise DriverError("add_file", 12, "cannot read %s" % path)
+        if not 0 <= int(pen) <= 255:
+            raise DriverError("add_file", 15, "invalid pen number")
+        ext = dxf_extents(path) if path.lower().endswith(".dxf") else None
+        w, h = ((ext[2] - ext[0]) * ratio, (ext[3] - ext[1]) * ratio) if ext else (10.0 * ratio, 10.0 * ratio)
+        box = placed_box(float(x), float(y), w, h, int(align))
+        self._ents.append({"name": name, "kind": "file", "text": "", "variable": False, "box": box, "pen": int(pen)})
+        self.added_files.append({"path": path, "name": name, "x": x, "y": y, "align": align, "ratio": ratio,
+                                 "pen": pen, "hatch": bool(hatch)})
 
     def set_text(self, name: str, value: str) -> None:
         self._check("set_text")
@@ -133,7 +238,7 @@ class MockDriver(Driver):
 
     def layout_center(self):
         self._check("layout_center")
-        b = getattr(self, "_box", None)
+        b = self._box
         return ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0) if b else None
 
     def set_offset(self, dx: float, dy: float, angle_deg: float = 0.0, cx: float = 0.0, cy: float = 0.0) -> None:

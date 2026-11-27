@@ -501,22 +501,104 @@ class Controller:
                 self.driver.set_text(name, value)
         return restore
 
+    def _read_loaded(self) -> Dict:
+        """Text objects and every object's size and pen, of what is loaded (worker thread)."""
+        objects = self.driver.text_objects()
+        try:
+            ents = [asdict(e) for e in self.driver.entities()]
+        except DriverError as e:
+            if e.code not in (-2, -3):
+                raise
+            ents = None  # this DLL cannot tell: no layout checks
+        return {"objects": [asdict(o) for o in objects], "entities": ents}
+
     @_serialised
-    def inspect_template(self, template: str) -> Dict:
-        """Load an .ezd file and list its named text objects. In Idle, or Loaded (the job is put back)."""
+    def inspect_template(self, template: str, name_texts: bool = False) -> Dict:
+        """Load an .ezd file and list its named text objects. In Idle, or Loaded (the job is put back).
+
+        name_texts: give unnamed text objects names (T1, T2, ...) and save the file, so they can be
+        filled. "renamed" lists the names given; "naming" says why none could be given, if so.
+        """
         path = self._template_path(template)
         restore = self._keep_loaded_job()
 
         def work():
             try:
                 self.driver.load_ezd(path)
-                return self.driver.text_objects()
+                renamed, naming = [], None
+                if name_texts:
+                    try:
+                        renamed = self.driver.name_unnamed_texts("T")
+                        if renamed:
+                            self.driver.save_ezd(path)
+                    except DriverError as e:
+                        # Naming and saving are file work: an error here says nothing about the board.
+                        log.warning("naming unnamed text objects of %s failed: %s", template, e)
+                        naming, renamed = str(e), []
+                        self.driver.load_ezd(path)  # what the file holds, not half-named objects
+                out = self._read_loaded()
+                out.update(renamed=renamed, naming=naming)
+                return out
             finally:
                 if restore:
                     restore()
 
-        objects = self._dll(work)
-        return {"template": template, "objects": [asdict(o) for o in objects]}
+        out = self._dll(work)
+        return {"template": template, **out}
+
+    @_serialised
+    def import_file(self, base: str, source: str, out: str, name: str, x: float = 0.0, y: float = 0.0,
+                    align: int = 8, ratio: float = 1.0, pen: int = 0, hatch: bool = False) -> Dict:
+        """New .ezd OUT = template BASE plus the vector file SOURCE (DXF, ...) as one object NAME.
+
+        All three files are in the template folder. Idle, or Loaded (the job is put back).
+        """
+        base_path = self._template_path(base)
+        src_path = self._template_path(source)
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{1,80}\.ezd", out):
+            raise AgentError(422, "file name: letters, digits, - and _ only, ending in .ezd")
+        out_path = os.path.join(self.template_dir, out)
+        if os.path.exists(out_path):
+            raise AgentError(409, "%s already exists in the template folder" % out)
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{1,60}", name or ""):
+            raise AgentError(422, "object name: letters, digits, - and _ only")
+        if int(align) not in range(9):
+            raise AgentError(422, "align must be 0..8")
+        if not 0 < float(ratio) <= 1000:
+            raise AgentError(422, "scale must be greater than 0")
+        if not 0 <= int(pen) <= 255:
+            raise AgentError(422, "pen must be 0..255")
+        if abs(float(x)) > PLACE_LIMIT_MM or abs(float(y)) > PLACE_LIMIT_MM:
+            raise AgentError(422, "position beyond %.0f mm" % PLACE_LIMIT_MM)
+        restore = self._keep_loaded_job()
+
+        def work():
+            try:
+                self.driver.load_ezd(base_path)
+                if name in {e.name for e in self.driver.entities()}:
+                    return AgentError(409, "the template already has an object named %s" % name)
+                try:
+                    self.driver.add_file(src_path, name, float(x), float(y), int(align), float(ratio), int(pen),
+                                         bool(hatch))
+                    self.driver.save_ezd(out_path)
+                except DriverError as e:
+                    if e.code in (-2, -3):  # not supported by this DLL/driver: no fault, the board is fine
+                        return AgentError(501, str(e))
+                    if e.code in (12, 15, 17):  # cannot read the file, bad pen, cannot save: not the board
+                        return AgentError(422, str(e))
+                    raise
+                self.driver.load_ezd(out_path)
+                return self._read_loaded()
+            finally:
+                if restore:
+                    restore()
+
+        res = self._dll(work)
+        if isinstance(res, AgentError):
+            if os.path.exists(out_path):
+                os.remove(out_path)
+            raise res
+        return {"template": out, **res}
 
     @_serialised
     def make_test_template(self, template: str) -> Dict:

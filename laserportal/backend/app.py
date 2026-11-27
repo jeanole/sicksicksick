@@ -16,6 +16,7 @@ import anyio.to_thread
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from .. import __version__
@@ -579,6 +580,33 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         if not name:
             raise HTTPException(422, "give the template a name")
         return portal.upload_template(name, data, user)
+
+    def _dxf_form(x, y, align, ratio, pen, hatch, object_name) -> Dict:
+        return {"x": x, "y": y, "align": align, "ratio": ratio, "pen": pen, "hatch": hatch, "object_name": object_name}
+
+    @app.post("/api/templates/dxf/check")
+    async def template_dxf_check(base_id: int = Form(...), file: UploadFile = File(...), x: str = Form(""),
+                                 y: str = Form(""), align: str = Form(""), ratio: str = Form(""), pen: str = Form(""),
+                                 hatch: str = Form(""), object_name: str = Form(""),
+                                 user: Dict = Depends(role("admin"))):
+        """Read a DXF and show where it lands on the base template; nothing is saved, no laser needed."""
+        data = await file.read()
+        return await run_in_threadpool(portal.dxf_check, data, base_id,
+                                       _dxf_form(x, y, align, ratio, pen, hatch, object_name),
+                                       user.get("language") or "de")
+
+    @app.post("/api/templates/dxf")
+    async def template_dxf_import(base_id: int = Form(...), file: UploadFile = File(...), name: str = Form(""),
+                                  x: str = Form(""), y: str = Form(""), align: str = Form(""), ratio: str = Form(""),
+                                  pen: str = Form(""), hatch: str = Form(""), object_name: str = Form(""),
+                                  user: Dict = Depends(role("admin"))):
+        """New template version: the base version plus the DXF as one object (laser connected and Idle)."""
+        if not (file.filename or "").lower().endswith(".dxf"):
+            raise HTTPException(422, "expected a .dxf file")
+        data = await file.read()
+        return await run_in_threadpool(portal.dxf_import, data, base_id,
+                                       _dxf_form(x, y, align, ratio, pen, hatch, object_name), user, name,
+                                       user.get("language") or "de")
 
     @app.post("/api/templates/test")
     def template_test(user: Dict = Depends(role("admin"))):

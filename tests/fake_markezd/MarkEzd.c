@@ -6,9 +6,11 @@
  * TCHAR = wchar_t (Unicode), BOOL is 4 bytes, WORD& is a pointer. The calling
  * convention is chosen at build time: -DFAKE_STDCALL builds stdcall, else cdecl.
  *
- * Fake .ezd format (UTF-8 text), one named object per line:
+ * Fake .ezd format (UTF-8 text), one object per line:
  *   NAME=TEXT   a text object
  *   NAME        a named non-text object (e.g. a logo)
+ *   =TEXT       an unnamed text object
+ *   ~           an unnamed non-text object
  * Special file names: "hang.ezd" never returns, "crash.ezd" crashes the process.
  *
  * Environment variables:
@@ -39,6 +41,9 @@ static volatile LONG g_stop = 0;
 static wchar_t g_names[MAXE][NAMELEN];
 static wchar_t g_texts[MAXE][NAMELEN];
 static int g_is_text[MAXE];
+static int g_pen[MAXE];
+static int g_has_box[MAXE];      /* 1 = g_box is set (objects added by lmc1_AddFileToLib) */
+static double g_box[MAXE][4];
 static int g_count = 0;
 
 static int env_int(const wchar_t *name, int dflt)
@@ -52,8 +57,8 @@ static int env_int(const wchar_t *name, int dflt)
 static int find(const wchar_t *name)
 {
     int i;
-    if (!name)
-        return -1;
+    if (!name || !*name)
+        return -1; /* an unnamed object cannot be found by name */
     for (i = 0; i < g_count; i++)
         if (wcscmp(g_names[i], name) == 0)
             return i;
@@ -133,6 +138,10 @@ API(int) lmc1_LoadEzdFile(wchar_t *strFileName)
             line[n - 1] = 0;
         if (!*line)
             continue;
+        g_pen[g_count] = 0;
+        g_has_box[g_count] = 0;
+        if (wcscmp(line, L"~") == 0)
+            line[0] = 0; /* unnamed non-text object */
         eq = wcschr(line, L'=');
         if (eq) {
             *eq = 0;
@@ -278,11 +287,68 @@ API(int) lmc1_GetEntSize(wchar_t *pEntName, double *dMinx, double *dMiny, double
     int i = find(pEntName);
     if (i < 0)
         return 18;
-    *dMinx = 10.0 + 5.0 * i;
-    *dMaxx = 30.0 + 5.0 * i;
-    *dMiny = 0.0;
-    *dMaxy = 10.0;
+    if (g_has_box[i]) {
+        *dMinx = g_box[i][0];
+        *dMiny = g_box[i][1];
+        *dMaxx = g_box[i][2];
+        *dMaxy = g_box[i][3];
+    } else {
+        *dMinx = 10.0 + 5.0 * i;
+        *dMaxx = 30.0 + 5.0 * i;
+        *dMiny = 0.0;
+        *dMaxy = 10.0;
+    }
     *dZ = 0.0;
+    return 0;
+}
+
+/* Name an object by its index (2018 manual p. 11); "" makes it unnamed again. */
+API(int) lmc1_SetEntityName(int nEntityIndex, wchar_t *pEntName)
+{
+    if (nEntityIndex < 0 || nEntityIndex >= g_count || !pEntName)
+        return 18;
+    copy_out(g_names[nEntityIndex], pEntName);
+    return 0;
+}
+
+/* Pen of a named object (2018 manual p. 24): the pen number itself, not an error code. */
+API(int) lmc1_GetPenNumberFromEnt(wchar_t *pEntName)
+{
+    int i = find(pEntName);
+    return i < 0 ? -1 : g_pen[i];
+}
+
+/* Add a file as one object (2018 manual p. 33). The stand-in reads no file: every file is a
+   20 x 10 mm object times dRatio, its nAlign point (0..8, as for text, p. 30) on (dPosX, dPosY). */
+API(int) lmc1_AddFileToLib(wchar_t *pFileName, wchar_t *pEntName, double dPosX, double dPosY, double dPosZ,
+                           int nAlign, double dRatio, int nPenNo, BOOL bHatchFile)
+{
+    static const double fx[9] = {0.0, 0.5, 1.0, 1.0, 1.0, 0.5, 0.0, 0.0, 0.5};
+    static const double fy[9] = {0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 0.5, 0.5};
+    double w, h;
+    (void)dPosZ;
+    if (!g_init)
+        return 11;
+    if (!pFileName || GetFileAttributesW(pFileName) == INVALID_FILE_ATTRIBUTES)
+        return 12; /* LMC1_ERR_READFILE */
+    if (nPenNo < 0 || nPenNo > 255)
+        return 15; /* LMC1_ERR_PENNO */
+    if (nAlign < 0 || nAlign > 8 || dRatio <= 0.0 || (bHatchFile != FALSE && bHatchFile != TRUE))
+        return 9; /* a garbled argument shows up as an unknown error */
+    if (g_count >= MAXE)
+        return 1;
+    w = 20.0 * dRatio;
+    h = 10.0 * dRatio;
+    copy_out(g_names[g_count], pEntName ? pEntName : L"");
+    g_texts[g_count][0] = 0;
+    g_is_text[g_count] = 0;
+    g_pen[g_count] = nPenNo;
+    g_has_box[g_count] = 1;
+    g_box[g_count][0] = dPosX - fx[nAlign] * w;
+    g_box[g_count][1] = dPosY - fy[nAlign] * h;
+    g_box[g_count][2] = g_box[g_count][0] + w;
+    g_box[g_count][3] = g_box[g_count][1] + h;
+    g_count++;
     return 0;
 }
 
@@ -339,7 +405,7 @@ API(int) lmc1_ClearEntLib(void)
 API(int) lmc1_AddTextToLib(wchar_t *pStr, wchar_t *pEntName, double dPosX, double dPosY, double dPosZ, int nAlign,
                            double dTextRotateAngle, int nPenNo, BOOL bHatchText)
 {
-    (void)dPosX; (void)dPosY; (void)dPosZ; (void)nAlign; (void)dTextRotateAngle; (void)nPenNo; (void)bHatchText;
+    (void)dPosX; (void)dPosY; (void)dPosZ; (void)nAlign; (void)dTextRotateAngle; (void)bHatchText;
     if (!g_init)
         return 11;
     if (g_count >= MAXE)
@@ -347,11 +413,13 @@ API(int) lmc1_AddTextToLib(wchar_t *pStr, wchar_t *pEntName, double dPosX, doubl
     copy_out(g_names[g_count], pEntName);
     copy_out(g_texts[g_count], pStr);
     g_is_text[g_count] = 1;
+    g_pen[g_count] = nPenNo;
+    g_has_box[g_count] = 0;
     g_count++;
     return 0;
 }
 
-/* Writes the stand-in's own format (NAME=TEXT lines, UTF-8), as lmc1_LoadEzdFile reads it. */
+/* Writes the stand-in's own format (see the top of this file), as lmc1_LoadEzdFile reads it. */
 API(int) lmc1_SaveEntLibToFile(wchar_t *strFileName)
 {
     HANDLE h;
@@ -366,6 +434,8 @@ API(int) lmc1_SaveEntLibToFile(wchar_t *strFileName)
         return 17; /* LMC1_ERR_SAVEFILE */
     for (i = 0; i < g_count; i++) {
         n = WideCharToMultiByte(CP_UTF8, 0, g_names[i], -1, line, (int)sizeof(line), NULL, NULL) - 1;
+        if (!g_is_text[i] && n == 0)
+            line[n++] = '~'; /* unnamed non-text object */
         if (g_is_text[i]) {
             line[n++] = '=';
             n += WideCharToMultiByte(CP_UTF8, 0, g_texts[i], -1, line + n, (int)sizeof(line) - n, NULL, NULL) - 1;

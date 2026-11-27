@@ -33,7 +33,8 @@ MARKER = ".sickshitserver-demo"
 def main(root: str = "demo-data", open_browser: bool = False) -> None:
     ROOT = os.path.abspath(root)
     marker = os.path.join(ROOT, MARKER)
-    demo_files = {MARKER, "templates", "logs", "portal.sqlite", "portal.sqlite-wal", "portal.sqlite-shm"}
+    demo_files = {MARKER, "templates", "logs", "portal.sqlite", "portal.sqlite-wal", "portal.sqlite-shm",
+                  "demo_logo.dxf"}
     if os.path.isdir(ROOT) and not os.path.isfile(marker) and not set(os.listdir(ROOT)) <= demo_files:
         # Rebuilt on every start: never delete a folder the demo did not make.
         raise SystemExit("%s is not a demo folder (no %s in it): choose another --dir" % (ROOT, MARKER))
@@ -72,6 +73,23 @@ def main(root: str = "demo-data", open_browser: bool = False) -> None:
         driver.close()  # the mock DLL's child process ends with the demo
 
 
+def _demo_dxf(path):
+    """A small drawing for trying the DXF import: a frame with a circle, and a text (which the
+    portal warns about)."""
+    try:
+        import ezdxf
+    except ImportError:
+        return
+    doc = ezdxf.new()
+    doc.header["$INSUNITS"] = 4  # mm
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (24, 0), (24, 12), (0, 12)], close=True)
+    m.add_circle((6, 6), 4)
+    m.add_line((12, 2), (22, 10))
+    m.add_text("CE", dxfattribs={"height": 4}).set_placement((14, 2))
+    doc.saveas(path)
+
+
 def _run(ROOT, tdir, ctl, driver, open_browser):
     ctl.connect()
 
@@ -90,10 +108,12 @@ def _run(ROOT, tdir, ctl, driver, open_browser):
                 "tag": "FT-%s%02d" % (order[-3:], i), "dn": str(25 * (i + 1)), "pn": "40",
                 "serial": "SN%s%02d" % (order[-3:], i), "material": "1.4571"}, "demo")
 
-    # Mock .ezd files: the mock driver reads their text objects from JSON.
+    # Mock .ezd files: the mock driver reads their text objects from JSON ("box": size in the
+    # lens field, as lmc1_GetEntSize gives it; "pen": the pen).
     admin = {"username": "admin"}
     tag = portal.upload_template("tag_schild", json.dumps({"objects": [
-        {"name": "TAG", "text": "FT-000"}, {"name": "RATING", "text": "DN50 PN40"}]}).encode(), admin)
+        {"name": "TAG", "text": "FT-000", "box": [-20, 1, 20, 7], "pen": 1},
+        {"name": "RATING", "text": "DN50 PN40", "box": [-20, -7, 20, -2], "pen": 2}]}).encode(), admin)
     portal.update_fields(tag["id"], [
         {"object_name": "TAG", "source_column": "tag", "max_length": 16},
         {"object_name": "RATING", "source_column": "=DN{dn} PN{pn} {material}", "max_length": 24},
@@ -102,15 +122,22 @@ def _run(ROOT, tdir, ctl, driver, open_browser):
     portal.activate_template(tag["id"])
     portal.assign_part_type("TAG", "tag_schild")
 
+    # One text object without a name (as often in files from SIC Laser PC): the upload names it T1.
     blende = portal.upload_template("blende_typenschild", json.dumps({"objects": [
-        {"name": "SERIAL", "text": "SN000"}, {"name": "TAG", "text": "FE-000"}, {"name": "DN", "text": "DN50"}]}).encode(),
-        admin)
+        {"name": "SERIAL", "text": "SN000", "box": [-25, 8, 5, 14], "pen": 1},
+        {"name": "TAG", "text": "FE-000", "box": [-25, 0, 5, 6], "pen": 1},
+        {"name": "DN", "text": "DN50", "box": [-25, -8, 0, -2], "pen": 1},
+        {"name": "", "text": "Made in Germany", "box": [-25, -14, 10, -10], "pen": 1},
+        {"name": "", "kind": "curve", "box": [10, -8, 28, 14], "pen": 3}]}).encode(), admin)
     portal.update_fields(blende["id"], [
+        {"object_name": "T1", "source_column": "=Made in Germany", "variable": False},
         {"object_name": "SERIAL", "source_column": "serial", "max_length": 12},
         {"object_name": "TAG", "source_column": "tag", "max_length": 16},
         {"object_name": "DN", "source_column": "=DN{dn} / {week}-{yy}", "max_length": 16, "required": 0},
     ])
+    portal.update_layout(blende["id"], {"plate_width_mm": 60, "plate_height_mm": 32})
     portal.activate_template(blende["id"])
+    _demo_dxf(os.path.join(ROOT, "demo_logo.dxf"))
     portal.assign_part_type("BLENDE", "blende_typenschild")
     portal.plan_add([r.ref for r in source.search("", limit=1000)], admin)  # into the Warteschlange
     portal.start_background()
@@ -118,7 +145,8 @@ def _run(ROOT, tdir, ctl, driver, open_browser):
     from .launcher import serve
 
     app = create_app(portal, auth, ["127.0.0.1", "::1"])
-    print("\nPortal: http://127.0.0.1:8700   users: admin / admin-demo, op / operator-demo\n")
+    print("\nPortal: http://127.0.0.1:8700   users: admin / admin-demo, op / operator-demo")
+    print("A DXF to try Vorlagen -> Aus DXF with: %s\n" % os.path.join(ROOT, "demo_logo.dxf"))
     try:
         return serve(app, "127.0.0.1", 8700, "http://127.0.0.1:8700", log_level="warning", open_browser=open_browser)
     finally:

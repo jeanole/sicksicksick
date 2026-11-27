@@ -28,8 +28,12 @@ both optional functions missing, but without `lmc1_StopMark` the Stop button can
 | `lmc1_Mark` | `int lmc1_Mark(BOOL bFlyMark)` – "will not return back until marking complete" | 4 | mark |
 | `lmc1_StopMark` | `int lmc1_StopMark()` – "stop laser shoot or red light" | 6 | Stop (2018 manual only; not in 2009 or the header copy) |
 | `lmc1_SetRotateMoveParam` | `void lmc1_SetRotateMoveParam(double dMoveX, double dMoveY, double dCenterX, double dCenterY, double dRotateAng)` – "all of the objects in database are rotated around the appointed center, and then move some distance" | 3 | several plates per run (2018 only) |
-| `lmc1_GetEntSize` | `int lmc1_GetEntSize(TCHAR* pEntName, double& dMinx, double& dMiny, double& dMaxx, double& dMaxy, double& dZ)` | 8 | centre of the plate, for rotating the alignment (2018 only) |
+| `lmc1_GetEntSize` | `int lmc1_GetEntSize(TCHAR* pEntName, double& dMinx, double& dMiny, double& dMaxx, double& dMaxy, double& dZ)` | 8 | centre of the plate, for rotating the alignment; object boxes for the layout warnings and the template preview (2018 only) |
 | `lmc1_ReadPort` | `int lmc1_ReadPort(WORD& data)` | 14 | door input |
+| `lmc1_SetEntityName` | `int lmc1_SetEntityName(int nEntityIndex, TCHAR* pEntName)` | 11 | template upload: name unnamed text objects T1, T2, … (optional) |
+| `lmc1_GetPenNumberFromEnt` | `int lmc1_GetPenNumberFromEnt(TCHAR* sPenName)` (the argument is the object name) – returns the pen number 0–255, not an error code | 24 | pens used in a template, offered for a DXF import (optional) |
+| `lmc1_SaveEntLibToFile` | `int lmc1_SaveEntLibToFile(TCHAR* strFileName)` | 8 | test template; save a named template; save a DXF import (optional) |
+| `lmc1_AddFileToLib` | `int lmc1_AddFileToLib(TCHAR* pFileName, TCHAR* pEntName, double dPosX, double dPosY, double dPosZ, int nAlign, double dRatio, int nPenNo, BOOL bHatchFile)` – "ezd, dxf, dst, plt, ai, bmp, jpg, tga, png, gif, tiff" | 33 | DXF → template (optional) |
 
 Facts taken from the manual:
 
@@ -61,6 +65,21 @@ Facts taken from the manual:
   stand-in DLL; whether the real DLL rotates about the given centre is checked on site.
 - **No motorised axes** on this XLbox (answered 14 Nov 2026): the axis functions (p. 39–40) are
   not used.
+- **Template upload (naming):** an unnamed object can only be asked by name (`lmc1_GetTextByName`,
+  `lmc1_GetEntSize`, `lmc1_GetPenNumberFromEnt`), so the agent names it with `lmc1_SetEntityName`
+  first: a text object keeps the name (T1, T2, … skipping names in use), any other object gets `""`
+  back. With names given, the file is saved (`lmc1_SaveEntLibToFile`) and becomes the version.
+  **Not verified on the board:** that `lmc1_SetEntityName(i, "")` really clears a name, and that a
+  saved file keeps everything else (fonts, pens, hatch). The smoke test's template editing step checks both.
+- **DXF import:** `lmc1_AddFileToLib` into the loaded base template, then `lmc1_SaveEntLibToFile` to a
+  new file. Taken from the manual, **not verified on the board**: `nAlign` uses the text numbering
+  (p. 30: 0 bottom left … 8 centre) about the file's bounding box; the DXF's numbers are read as mm
+  whatever `$INSUNITS` says (the portal suggests scale 25.4 for inch drawings); the hatch uses
+  the DLL's current hatch settings. The smoke test (`--dxf drawing.dxf`) logs where the drawing landed.
+  The portal reads the DXF itself first (ezdxf) and warns about texts, splines, dimensions, fills,
+  images and 3D objects, which EzCad tends to drop. `lmc1_MoveEnt`, `lmc1_ScaleEnt`, `lmc1_HatchEnt`,
+  `lmc1_ChangeEntPenNo` and `lmc1_DeleteEnt` exist in the DLL but are not needed: `lmc1_AddFileToLib`
+  takes position, scale, pen and hatch itself.
 - Error codes 0–19 (both manuals, p. 1–2) match `ERROR_NAMES` in `laserportal/agent/drivers/ezcad.py`.
 
 ## Pen parameters (not used yet)

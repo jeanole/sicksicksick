@@ -204,7 +204,10 @@ MIGRATIONS = {
                  ("align_dx_mm", "REAL"), ("align_dy_mm", "REAL"), ("align_angle_deg", "REAL"),
                  ("align_cx_mm", "REAL"), ("align_cy_mm", "REAL"),
                  # 0 = uploaded while the laser was not connected: fields still to be read.
-                 ("fields_read", "INTEGER NOT NULL DEFAULT 1")],
+                 ("fields_read", "INTEGER NOT NULL DEFAULT 1"),
+                 # JSON from the agent when it read the .ezd: every object's size and pen, the names it
+                 # gave unnamed text objects. For the layout warnings and the preview; NULL = not known.
+                 ("inspection", "TEXT")],
     "job": [("batch_id", "INTEGER REFERENCES batch(id)"), ("slot", "INTEGER")],
     # Order status: review, hold, ready, progress, done. NULL = ready (orders from before it existed).
     "order_plan": [("status", "TEXT")],

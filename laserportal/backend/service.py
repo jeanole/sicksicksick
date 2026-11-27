@@ -20,8 +20,9 @@ from typing import Dict, List, Optional
 from .. import __version__
 from ..common import states as S
 from ..common import fill as fill_rules
-from ..common.preview import layout_svg, values_svg
+from ..common.preview import field_svg, layout_svg, values_svg
 from ..common.validation import KINDS, FieldSpec, validate_fields
+from . import dxf as dxf_tools
 from . import plan as P
 from .agent_client import AgentClient, AgentRefused, AgentUnavailable
 from .changelog import log_change, query_changes
@@ -114,7 +115,30 @@ class Portal:
         t["file_missing"] = not os.path.isfile(path)
         t["changed_on_disk"] = (not t["file_missing"]) and file_hash(path) != t["file_hash"]
         t["problems"] = self._activation_problems(t)
+        try:
+            t["inspection"] = json.loads(t["inspection"]) if t.get("inspection") else None
+        except ValueError:
+            t["inspection"] = None
+        ents = (t["inspection"] or {}).get("entities")
+        t["pens"] = sorted({e["pen"] for e in ents or [] if e.get("pen") is not None})
+        plate = {"w": t["plate_width_mm"], "h": t["plate_height_mm"]} if t.get("plate_width_mm") else None
+        try:
+            run = self._layout(t) if plate else None
+        except PortalError:
+            run = None
+        t["layout_warnings"] = dxf_tools.layout_warnings(ents, self._field(), plate, run)
         return t
+
+    def _field(self) -> Dict:
+        return {"w": self.field_width_mm, "h": self.field_height_mm}
+
+    @staticmethod
+    def _inspection(found: Dict) -> Optional[str]:
+        """What the agent found besides the text objects, as stored in template.inspection."""
+        if found.get("entities") is None and not found.get("renamed"):
+            return None
+        return json.dumps({"entities": found.get("entities"), "renamed": found.get("renamed") or [],
+                           "naming": found.get("naming"), "at": time.time()})
 
     def list_templates(self) -> Dict:
         with self.db.connect() as conn:
@@ -149,11 +173,13 @@ class Portal:
             with open(os.path.join(self.template_dir, filename), "wb") as f:
                 f.write(data)
             try:
-                objects = self.agent.inspect_template(filename).get("objects")
+                # Unnamed text objects get names (T1, T2, ...) and the agent saves the file: only
+                # named objects can be filled. The version's file is the one with the names.
+                found = self.agent.inspect_template(filename, name_texts=True)
             except (AgentUnavailable, AgentRefused) as e:
                 log.info("fields of %s not read yet: %s", filename, e)
-                objects = None
-            return self._register_template(name, version, filename, prev, user, objects)
+                found = {"objects": None}
+            return self._register_template(name, version, filename, prev, user, found.get("objects"), found)
 
     # A real .ezd made once in SIC Laser PC and shipped with the program: the test template then
     # needs no laser. Its named text objects must be exactly these (name, text in the file).
@@ -188,24 +214,34 @@ class Portal:
         return self._register_template(name, version, filename, prev, user, objects)
 
     def _register_template(self, name: str, version: int, filename: str, prev: Optional[Dict], user: Dict,
-                           objects: Optional[List[Dict]]) -> Dict:
-        """objects None: fields not read yet (laser not connected)."""
+                           objects: Optional[List[Dict]], found: Optional[Dict] = None,
+                           copy_from: Optional[Dict] = None, action: Optional[str] = None,
+                           note: str = "") -> Dict:
+        """objects None: fields not read yet (laser not connected). found: the agent's whole answer
+        (sizes, names given). copy_from: the version whose mapping, plate size and alignment the new
+        one takes; default the newest version of the name."""
         path = os.path.join(self.template_dir, filename)
+        base = copy_from or prev
+        renamed = (found or {}).get("renamed") or []
         with self.db.connect() as conn:
             cur = conn.execute(
                 "INSERT INTO template (name, ezd_file, file_hash, version, active, created_at, created_by,"
-                " fields_read, %s) VALUES (?, ?, ?, ?, 0, ?, ?, ?, %s)"
+                " fields_read, inspection, %s) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, %s)"
                 % (", ".join(LAYOUT_KEYS + ALIGN_KEYS), ", ".join("?" * len(LAYOUT_KEYS + ALIGN_KEYS))),
                 (name, filename, file_hash(path), version, time.time(), user["username"], int(objects is not None),
-                 *(prev.get(k) if prev else None for k in LAYOUT_KEYS + ALIGN_KEYS)),
+                 self._inspection(found or {}), *(base.get(k) if base else None for k in LAYOUT_KEYS + ALIGN_KEYS)),
             )
             tid = cur.lastrowid
             if objects is not None:
-                self._store_fields(conn, tid, objects, prev["id"] if prev else None)
-            log_change(conn, _uname(user), "template", name, "new version" if prev else "upload",
+                self._store_fields(conn, tid, objects, base["id"] if base else None)
+            log_change(conn, _uname(user), "template", name, action or ("new version" if prev else "upload"),
                        ("v%d" % prev["version"]) if prev else None, "v%d" % version,
-                       note=filename + ("" if objects is not None else " (fields not read yet)"))
-            return self._template(conn, tid)
+                       note=filename + ("" if objects is not None else " (fields not read yet)")
+                       + ("; unnamed text objects named %s" % ", ".join(renamed) if renamed else "")
+                       + (("; " + note) if note else ""))
+            t = self._template(conn, tid)
+        t["renamed"] = renamed
+        return t
 
     def _store_fields(self, conn, template_id: int, objects: List[Dict], prev_id: Optional[int],
                       prev_fields: Optional[Dict[str, Dict]] = None) -> None:
@@ -234,14 +270,19 @@ class Portal:
         if t["file_missing"] or t["changed_on_disk"]:
             raise PortalError(409, "the .ezd file is missing or was changed outside the portal: upload it as a new version")
         try:
-            objects = self.agent.inspect_template(t["ezd_file"])["objects"]
+            found = self.agent.inspect_template(t["ezd_file"], name_texts=True)
         except (AgentUnavailable, AgentRefused) as e:
             raise PortalError(409, "the laser must be connected and Idle to read the fields (Station → Verbinden)", str(e))
+        objects, renamed = found["objects"], found.get("renamed") or []
         with self._fields_lock, self.db.connect() as conn:
             keep = {f["object_name"]: f for f in self._fields(conn, template_id)}
             conn.execute("DELETE FROM template_field WHERE template_id = ?", (template_id,))
             self._store_fields(conn, template_id, objects, None, keep)
-            conn.execute("UPDATE template SET fields_read = 1 WHERE id = ?", (template_id,))
+            # Names given to unnamed text objects are saved in the file: its new hash is the version's.
+            # Nothing marked changes (those objects could not be filled before), so it stays this version.
+            conn.execute("UPDATE template SET fields_read = 1, inspection = ?, file_hash = ? WHERE id = ?",
+                         (self._inspection(found), file_hash(os.path.join(self.template_dir, t["ezd_file"])),
+                          template_id))
             t = self._template(conn, template_id)
             deactivated = False
             if t["active"] and t["problems"]:
@@ -251,8 +292,10 @@ class Portal:
             before, after = set(keep), {o["name"] for o in objects}
             log_change(conn, _uname(user), "template", "%s v%d" % (t["name"], t["version"]), "fields",
                        sorted(before), sorted(after), note="read again from the .ezd"
+                       + ("; unnamed text objects named %s" % ", ".join(renamed) if renamed else "")
                        + ("; deactivated (open problems)" if deactivated else ""))
         t["reread"] = {"added": sorted(after - before), "removed": sorted(before - after)}
+        t["renamed"] = renamed
         return t
 
     def read_template_fields(self, template_id: Optional[int] = None) -> Dict:
@@ -263,27 +306,33 @@ class Portal:
         """
         with self._fields_lock:
             with self.db.connect() as conn:
-                sql = "SELECT id, name, version, ezd_file FROM template WHERE fields_read = 0"
+                sql = "SELECT id, name, version, ezd_file, file_hash FROM template WHERE fields_read = 0"
                 rows = [dict(r) for r in conn.execute(sql + (" AND id = ?" if template_id else "") + " ORDER BY id",
                                                       (template_id,) if template_id else ())]
             done = []
             for t in rows:
                 if not os.path.isfile(os.path.join(self.template_dir, t["ezd_file"])):
                     continue
+                path = os.path.join(self.template_dir, t["ezd_file"])
+                if file_hash(path) != t["file_hash"]:
+                    continue  # changed outside the portal: the Templates screen says so
                 try:
-                    objects = self.agent.inspect_template(t["ezd_file"])["objects"]
+                    found = self.agent.inspect_template(t["ezd_file"], name_texts=True)
                 except (AgentUnavailable, AgentRefused) as e:
                     if template_id:
                         raise PortalError(409, "the laser must be connected and Idle to read the fields "
                                                "(Station → Verbinden)", str(e))
                     break
+                objects, renamed = found["objects"], found.get("renamed") or []
                 with self.db.connect() as conn:
                     prev = conn.execute("SELECT id FROM template WHERE name = ? AND version < ? AND fields_read = 1"
                                         " ORDER BY version DESC LIMIT 1", (t["name"], t["version"])).fetchone()
                     self._store_fields(conn, t["id"], objects, prev["id"] if prev else None)
-                    conn.execute("UPDATE template SET fields_read = 1 WHERE id = ?", (t["id"],))
+                    conn.execute("UPDATE template SET fields_read = 1, inspection = ?, file_hash = ? WHERE id = ?",
+                                 (self._inspection(found), file_hash(path), t["id"]))
                     log_change(conn, "system", "template", "%s v%d" % (t["name"], t["version"]), "fields", None,
-                               sorted(o["name"] for o in objects), note="read from the .ezd")
+                               sorted(o["name"] for o in objects), note="read from the .ezd"
+                               + ("; unnamed text objects named %s" % ", ".join(renamed) if renamed else ""))
                 done.append(t["id"])
                 log.info("fields of %s read: %d object(s)", t["ezd_file"], len(objects))
             with self.db.connect() as conn:
@@ -1011,6 +1060,9 @@ class Portal:
             samples = [{f["object_name"]: f.get("example") or "" for f in t["fields"]}]
             caption = ("%s v%d · Beispieltexte aus der .ezd (keine offenen Einträge)" if de
                        else "%s v%d · example texts from the .ezd (no open entries)") % (t["name"], t["version"])
+        ents = [e for e in (t.get("inspection") or {}).get("entities") or [] if e.get("box")]
+        if ents:
+            return self._boxes_svg(t, ents, layout, samples, caption, de)
         if not layout:
             return values_svg(samples[0], caption=caption + (" · keine Plattengröße" if de else " · no plate size"))
         slots = []
@@ -1023,6 +1075,159 @@ class Portal:
             slots.append({"dx": dx, "dy": dy, "values": values})
         caption += " · %d × %d %s" % (layout["cols"], layout["rows"], "je Lauf" if de else "per run")
         return layout_svg(slots, layout["plate"], caption=caption)
+
+    def _boxes_svg(self, t: Dict, ents: List[Dict], layout: Optional[Dict], samples: List[Dict], caption: str,
+                   de: bool, extra: Optional[List[Dict]] = None, paths: Optional[List] = None) -> bytes:
+        """The template's objects to scale in the lens field (sizes from lmc1_GetEntSize), the plate
+        around them, and the objects' places on the run's other plates."""
+        bad = {(w.get("index"), w.get("object")) for w in t.get("layout_warnings") or [] if w["code"] == "outside_field"}
+        boxes = []
+        for e in ents:
+            value = samples[0].get(e["name"]) if e.get("text") and e.get("name") else None
+            boxes.append({"box": e["box"], "label": e.get("name") or ("(ohne Namen)" if de else "(unnamed)"),
+                          "value": value, "kind": "text" if e.get("text") else "other",
+                          "bad": (e.get("index"), e.get("name") or None) in bad})
+        boxes += extra or []
+        whole = [min(b["box"][0] for b in boxes), min(b["box"][1] for b in boxes),
+                 max(b["box"][2] for b in boxes), max(b["box"][3] for b in boxes)]
+        plates, ghosts = [], []
+        if t.get("plate_width_mm") and t.get("plate_height_mm"):
+            cx, cy = (whole[0] + whole[2]) / 2, (whole[1] + whole[3]) / 2  # where the plate is: unknown, so around the layout
+            pw, ph = t["plate_width_mm"], t["plate_height_mm"]
+            for slot in range(layout["capacity"] if layout else 1):
+                dx, dy = self._slot_offset(layout, slot) if layout else (0.0, 0.0)
+                plates.append([cx - pw / 2 + dx, cy - ph / 2 + dy, cx + pw / 2 + dx, cy + ph / 2 + dy])
+                if slot:
+                    ghosts += [[b["box"][0] + dx, b["box"][1] + dy, b["box"][2] + dx, b["box"][3] + dy] for b in boxes]
+            caption += " · %d × %d %s" % (layout["cols"], layout["rows"], "je Lauf" if de else "per run") if layout else ""
+        else:
+            caption += " · keine Plattengröße" if de else " · no plate size"
+        return field_svg(self._field(), boxes, plates, ghosts, paths, caption=caption)
+
+    # -- DXF -> template --------------------------------------------------------------------
+
+    DXF_MAX_BYTES = 20 * 1024 * 1024
+
+    @staticmethod
+    def _dxf_params(p: Dict) -> Dict:
+        out = {}
+        for k, default in (("x", 0.0), ("y", 0.0), ("ratio", None)):
+            v = p.get(k)
+            try:
+                out[k] = default if v in (None, "") else float(v)
+            except (TypeError, ValueError):
+                raise PortalError(422, "%s must be a number" % k)
+        if out["ratio"] is not None and not 0 < out["ratio"] <= 1000:
+            raise PortalError(422, "scale must be greater than 0")
+        for k, default, top in (("align", 8, 8), ("pen", 0, 255)):
+            v = p.get(k)
+            try:
+                out[k] = default if v in (None, "") else int(v)
+            except (TypeError, ValueError):
+                raise PortalError(422, "%s must be a whole number" % k)
+            if not 0 <= out[k] <= top:
+                raise PortalError(422, "%s must be 0..%d" % (k, top))
+        out["hatch"] = str(p.get("hatch")).lower() in ("1", "true", "on", "yes")
+        name = (p.get("object_name") or "").strip()
+        if name and not re.fullmatch(r"[A-Za-z0-9_\-]{1,60}", name):
+            raise PortalError(422, "object name: letters, digits, - and _ only, up to 60 characters")
+        out["object_name"] = name
+        return out
+
+    def _dxf_plan(self, data: bytes, base_id: int, params: Dict, lang: str = "de") -> Dict:
+        """Read the DXF, place it on the base template and say what to look out for."""
+        if len(data) > self.DXF_MAX_BYTES:
+            raise PortalError(413, "the DXF is larger than %d MB" % (self.DXF_MAX_BYTES // (1024 * 1024)))
+        with self.db.connect() as conn:
+            t = self._template(conn, base_id)
+        p = self._dxf_params(params)
+        try:
+            info = dxf_tools.read_dxf(data)
+        except dxf_tools.DxfError as e:
+            raise PortalError(422, str(e))
+        ents = (t.get("inspection") or {}).get("entities") or []
+        taken = {e.get("name") for e in ents} | {f["object_name"] for f in t["fields"]}
+        obj = p["object_name"] or next("DXF%d" % i for i in range(1, 1000) if "DXF%d" % i not in taken)
+        if obj in taken:
+            raise PortalError(409, "the template already has an object named %s" % obj)
+        suggested = dxf_tools.suggested_ratio(info)
+        ratio = p["ratio"] if p["ratio"] is not None else suggested
+        placed = dxf_tools.placement(info, p["x"], p["y"], p["align"], ratio)
+        try:
+            layout = self._layout(t)
+        except PortalError:
+            layout = None
+        plate = {"w": t["plate_width_mm"], "h": t["plate_height_mm"]} if t.get("plate_width_mm") else None
+        new = {"index": None, "name": obj, "box": placed["box"], "text": False}
+        warnings = dxf_tools.import_warnings(info, placed, self._field())
+        warnings += dxf_tools.layout_warnings([e for e in ents if e.get("box")] + [new], self._field(), plate, layout)
+        if t["pens"] and p["pen"] not in t["pens"]:
+            warnings.append({"code": "pen_unused", "pen": p["pen"], "pens": t["pens"]})
+        if not ents:
+            warnings.append({"code": "base_unmeasured"})
+        for w in warnings:
+            w["message"] = dxf_tools.message(w) if w["code"] not in ("pen_unused", "base_unmeasured") else (
+                "pen %d is not used in the base template (pens used: %s)" % (w["pen"], ", ".join(map(str, w["pens"])))
+                if w["code"] == "pen_unused" else "the base template's object sizes are not known: read its fields "
+                                                  "again with the laser connected")
+        de = lang != "en"
+        bad = any(w["code"] == "outside_field" and w.get("object") == obj for w in warnings)
+        samples = [{f["object_name"]: f.get("example") or "" for f in t["fields"]}]
+        caption = "%s v%d + DXF %.1f × %.1f mm" % (t["name"], t["version"], placed["size"][0], placed["size"][1])
+        svg = self._boxes_svg(t, [e for e in ents if e.get("box")], layout, samples, caption, de,
+                              extra=[{"box": placed["box"], "label": obj, "kind": "new", "bad": bad}],
+                              paths=placed["paths"])
+        return {"base": {k: t[k] for k in ("id", "name", "version", "ezd_file")}, "template": t,
+                "dxf": {k: info[k] for k in ("units", "insunits", "unit_mm", "extents", "size", "counts", "entities",
+                                             "dxf_version", "truncated")},
+                "params": dict(p, ratio=ratio, object_name=obj), "suggested_ratio": suggested,
+                "box": dxf_tools.r1(placed["box"]), "size": dxf_tools.r1(placed["size"]), "pens": t["pens"],
+                "warnings": warnings, "svg": svg.decode("utf-8")}
+
+    def dxf_check(self, data: bytes, base_id: int, params: Dict, lang: str = "de") -> Dict:
+        """What importing this DXF into the base template would give, without touching the laser."""
+        plan = self._dxf_plan(data, base_id, params, lang)
+        plan.pop("template")
+        return plan
+
+    def dxf_import(self, data: bytes, base_id: int, params: Dict, user: Dict, target_name: str = "",
+                   lang: str = "de") -> Dict:
+        """New template version = base version + the DXF as one object (the agent: lmc1_AddFileToLib).
+
+        The new version takes the base version's field mapping, plate size and alignment. Its source
+        DXF is kept next to its .ezd. Inactive until activated, like any upload.
+        """
+        plan = self._dxf_plan(data, base_id, params, lang)
+        t, p = plan["template"], plan["params"]
+        if t["file_missing"] or t["changed_on_disk"]:
+            raise PortalError(409, "the base template's .ezd is missing or was changed outside the portal")
+        with self._template_lock:  # see upload_template
+            name, prev, version, filename = self._next_version(target_name or t["name"])
+            src = filename[:-4] + ".dxf"
+            src_path = os.path.join(self.template_dir, src)
+            with open(src_path, "wb") as f:
+                f.write(data)
+            try:
+                found = self.agent.import_file(t["ezd_file"], src, filename, p["object_name"], p["x"], p["y"],
+                                               p["align"], p["ratio"], p["pen"], p["hatch"])
+            except AgentUnavailable as e:
+                os.remove(src_path)
+                raise PortalError(503, "the agent is not running", str(e))
+            except AgentRefused as e:
+                os.remove(src_path)
+                msg = e.body.get("error") if isinstance(e.body, dict) else None
+                if e.status_code == 409 and "not allowed in state" in (msg or ""):
+                    raise PortalError(409, "the laser must be connected and Idle (Station → Verbinden): "
+                                           "the DLL adds the DXF to the template", msg)
+                raise PortalError(e.status_code if e.status_code < 500 else 502, msg or str(e),
+                                  e.body.get("detail") if isinstance(e.body, dict) else None)
+            note = ("from %s v%d + %s (sha256 %s): object %s at x %g y %g, align %d, scale %g, pen %d, %s"
+                    % (t["name"], t["version"], src, hashlib.sha256(data).hexdigest()[:12], p["object_name"], p["x"],
+                       p["y"], p["align"], p["ratio"], p["pen"], "hatched" if p["hatch"] else "not hatched"))
+            out = self._register_template(name, version, filename, prev, user, found["objects"], found,
+                                          copy_from=t, action="dxf import", note=note)
+        out["dxf_warnings"] = plan["warnings"]
+        return out
 
     def create_batches(self, refs: List[str], template_id: int, user: Dict) -> Dict:
         """Jobs for the selected entries, laid out side by side; split into runs if they do not all fit."""
