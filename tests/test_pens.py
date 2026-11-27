@@ -234,9 +234,35 @@ def test_template_value_is_no_change(portal):
     assert r.status_code == 200 and r.json()["job"]["pens"] == {}
 
 
-def test_a_new_version_keeps_the_ranges(portal):
+def test_a_new_version_keeps_the_ranges_of_unchanged_settings(portal):
+    t, _ = setup_job(portal)
+    portal.put("/api/templates/%d/pen-limits" % t["id"],
+               json={"pens": {"1": {"power": [70, 90], "speed": [800, 1200]}}})
+    # Same speed, other power: the power range was set against 80 % and is not taken over.
+    t2 = upload(portal, "plate", tpl(power=75.0))
+    assert t2["pen_limits"] == {"1": {"speed": [800.0, 1200.0]}}
+    assert t2["pen_adjust"][0]["limits"] == {"speed": [800.0, 1200.0]}
+    note = [x for x in portal.get("/api/changes").json() if x["field"] == "new version"][0]["note"]
+    assert "pen ranges taken over from v1" in note and "not taken over" in note and "pen 1 power" in note
+    # Nothing changed at all: every range comes along.
+    t3 = upload(portal, "plate", tpl(power=75.0))
+    assert t3["pen_limits"] == {"1": {"speed": [800.0, 1200.0]}}
+
+
+def test_ranges_not_taken_over_when_the_new_pens_are_not_known(portal):
     t, _ = setup_job(portal)
     portal.put("/api/templates/%d/pen-limits" % t["id"], json={"pens": {"1": {"power": [70, 90]}}})
-    t2 = upload(portal, "plate", tpl(power=75.0))
-    assert t2["pen_limits"] == {"1": {"power": [70.0, 90.0]}}
-    assert t2["pen_adjust"][0]["params"]["power"] == 75.0
+    assert portal.post("/api/station/disconnect").status_code == 200
+    t2 = upload(portal, "plate", tpl())  # fields (and pens) read later
+    assert t2["pen_limits"] == {}
+
+
+def test_carry_limits():
+    old = [{"no": 1, "params": {"power": 80.0, "speed": 1000.0}}, {"no": 2, "params": {"power": 20.0}}]
+    new = [{"no": 1, "params": {"power": 80.0, "speed": 900.0}},
+           {"no": 2, "params": {"power": 20.0}, "disabled": True}]
+    kept, dropped = pen_tools.carry_limits(
+        {"1": {"power": [70, 90], "speed": [800, 1200]}, "2": {"power": [10, 30]}, "3": {"loops": [1, 2]}}, old, new)
+    assert kept == {"1": {"power": [70, 90]}}
+    assert dropped == ["pen 1 speed", "pen 2 power", "pen 3 loops"]
+    assert pen_tools.carry_limits({"1": {"power": [70, 90]}}, None, new) == ({}, ["pen 1 power"])

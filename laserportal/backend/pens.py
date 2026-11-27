@@ -89,6 +89,28 @@ def adjustable(rows: List[Dict], limits: Dict) -> List[Dict]:
     return out
 
 
+def carry_limits(limits: Optional[Dict], old_pens: Optional[List[Dict]], new_pens: Optional[List[Dict]]):
+    """The station ranges of a version, as a new version of the file may take them over.
+
+    A range was set against the pen's value in the old file: it is kept only where the new file has
+    the same pen, switched on, with that setting unchanged. Returns (kept, dropped): kept as
+    {"1": {"power": [60, 90]}}, dropped as ["pen 1 power", ...] (pens unknown: all dropped).
+    """
+    old = {p["no"]: p for p in old_pens or []}
+    new = {p["no"]: p for p in new_pens or []}
+    kept: Dict[str, Dict[str, list]] = {}
+    dropped: List[str] = []
+    for no in sorted(limits or {}, key=int):
+        a, b = old.get(int(no)), new.get(int(no))
+        for f, rng in sorted((limits[no] or {}).items()):
+            if a and b and not b.get("disabled") and _same((a.get("params") or {}).get(f),
+                                                           (b.get("params") or {}).get(f)):
+                kept.setdefault(no, {})[f] = rng
+            else:
+                dropped.append("pen %s %s" % (no, f))
+    return kept, dropped
+
+
 def run_note(changes: Optional[Dict]) -> str:
     """For the mark log: pen settings changed for this run, '' if none.
     changes: {"1": {"power": [template value, value used]}} as the agent reports them."""

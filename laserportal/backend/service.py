@@ -252,9 +252,7 @@ class Portal:
         path = os.path.join(self.template_dir, filename)
         base = copy_from or prev
         renamed = (found or {}).get("renamed") or []
-        limits = (base or {}).get("pen_limits")
-        if isinstance(limits, dict):  # copy_from is a _template() dict, prev a raw row
-            limits = json.dumps(limits) if limits else None
+        limits, limits_note = self._carried_pen_limits(base, found)
         with self.db.connect() as conn:
             cur = conn.execute(
                 "INSERT INTO template (name, ezd_file, file_hash, version, active, created_at, created_by,"
@@ -272,10 +270,35 @@ class Portal:
                        ("v%d" % prev["version"]) if prev else None, "v%d" % version,
                        note=filename + ("" if objects is not None else " (fields not read yet)")
                        + ("; unnamed text objects named %s" % ", ".join(renamed) if renamed else "")
-                       + (("; " + note) if note else "") + (("; " + pens) if pens else ""))
+                       + (("; " + note) if note else "") + (("; " + pens) if pens else "")
+                       + (("; " + limits_note) if limits_note else ""))
             t = self._template(conn, tid)
         t["renamed"] = renamed
         return t
+
+    @staticmethod
+    def _carried_pen_limits(base: Optional[Dict], found: Optional[Dict]):
+        """(pen_limits JSON for the new version or None, change-log note). The base's ranges are taken
+        over only for settings the new file has unchanged (pen_tools.carry_limits)."""
+        limits = (base or {}).get("pen_limits")
+        insp = (base or {}).get("inspection")
+        try:  # copy_from is a _template() dict (parsed), prev a raw row (JSON text)
+            if isinstance(limits, str):
+                limits = json.loads(limits)
+            if isinstance(insp, str):
+                insp = json.loads(insp)
+        except ValueError:
+            limits, insp = None, None
+        if not isinstance(limits, dict) or not limits:
+            return None, ""
+        kept, dropped = pen_tools.carry_limits(limits, (insp or {}).get("pens"), (found or {}).get("pens"))
+        notes = []
+        if kept:
+            notes.append("station pen ranges taken over from v%s" % base.get("version"))
+        if dropped:
+            notes.append("station pen ranges not taken over (pen settings changed or not read): %s"
+                         % ", ".join(dropped))
+        return (json.dumps(kept) if kept else None), "; ".join(notes)
 
     def _store_fields(self, conn, template_id: int, objects: List[Dict], prev_id: Optional[int],
                       prev_fields: Optional[Dict[str, Dict]] = None) -> None:
