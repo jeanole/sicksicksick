@@ -66,6 +66,10 @@ DEFAULTS: Dict = {
         "mark_timeout_s": 600.0,
         "_timeouts": "A DLL call longer than call_timeout_s counts as a hang; mark_timeout_s is the longest mark.",
         "auto_connect": True,
+        "pen_adjust": False,
+        "_pen_adjust": "UNCLEAR: true = power, speed, frequency and loops may be changed for a run at the station, "
+                       "within the ranges set per template. Only after the smoke test's pen step reported "
+                       "'the pen signatures are right'.",
     },
     "station": {
         "port": 80,
@@ -115,6 +119,7 @@ UNCLEAR: List[Tuple[str, str]] = [
     ("laser.field_height_mm", "default 100 mm"),
     ("laser.board_owner_processes", "default program names"),
     ("backup.dir", "empty: no nightly backup"),
+    ("laser.pen_adjust", "false: no pen changes at the station"),
 ]
 
 COMMON_EZCAD_DIRS = [
@@ -293,6 +298,7 @@ class AppConfig:
         c.call_timeout = float(laser["call_timeout_s"])
         c.mark_timeout = float(laser["mark_timeout_s"])
         c.isolate_driver = bool(laser["isolate_driver"])
+        c.pen_adjust = bool(laser.get("pen_adjust", False))
         return c
 
     def portal(self) -> PortalConfig:

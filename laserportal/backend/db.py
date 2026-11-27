@@ -207,7 +207,10 @@ MIGRATIONS = {
                  ("fields_read", "INTEGER NOT NULL DEFAULT 1"),
                  # JSON from the agent when it read the .ezd: every object's size and pen, the names it
                  # gave unnamed text objects. For the layout warnings and the preview; NULL = not known.
-                 ("inspection", "TEXT")],
+                 ("inspection", "TEXT"),
+                 # JSON: per pen, the range each setting may be set to for a run at the station,
+                 # {"1": {"power": [60, 90]}}. NULL = nothing adjustable.
+                 ("pen_limits", "TEXT")],
     "job": [("batch_id", "INTEGER REFERENCES batch(id)"), ("slot", "INTEGER")],
     # Order status: review, hold, ready, progress, done. NULL = ready (orders from before it existed).
     "order_plan": [("status", "TEXT")],

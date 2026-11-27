@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
-from .drivers.base import Driver, DriverError, Entity, TestText, TextObject
+from .drivers.base import Driver, DriverError, Entity, Pen, TestText, TextObject
 
 # Codes for faults of the driver process itself (the DLL's own codes are >= 0).
 HUNG = -10
@@ -227,6 +227,12 @@ class ProcessDriver(Driver):
     def add_file(self, path: str, name: str, x: float, y: float, align: int, ratio: float, pen: int,
                  hatch: bool) -> None:
         self._call("add_file", path, name, float(x), float(y), int(align), float(ratio), int(pen), bool(hatch))
+
+    def pen(self, no: int) -> Pen:
+        return self._call("pen", int(no))
+
+    def set_pen(self, no: int, params) -> None:
+        self._call("set_pen", int(no), dict(params))
 
     def set_text(self, name: str, value: str) -> None:
         self._call("set_text", name, value)

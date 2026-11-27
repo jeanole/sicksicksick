@@ -373,3 +373,19 @@ def test_reading_another_template_keeps_the_loaded_job(ctl, tdir):
     assert ctl.driver._texts["SERIAL"] == "SN1" and "X" not in ctl.driver._texts  # the job's file and texts are back
     ctl.make_test_template("test_v1.ezd")
     assert ctl.driver._texts["SERIAL"] == "SN1" and "TAG" not in ctl.driver._texts
+
+
+@pytest.mark.parametrize("wrapper", ["LoggingDriver", "ProcessDriver"])
+def test_driver_wrappers_forward_every_driver_method(wrapper):
+    """A wrapper that leaves a Driver method out answers with the base class's fallback ("this
+    driver cannot ...") instead of the real driver: in the exe, naming, sizes, DXF import and pens
+    would quietly not work."""
+    import inspect
+
+    from laserportal.agent import driver_host, system
+    from laserportal.agent.drivers.base import Driver
+
+    cls = getattr(system, wrapper, None) or getattr(driver_host, wrapper)
+    methods = {n for n, f in inspect.getmembers(Driver, inspect.isfunction) if not n.startswith("_")}
+    missing = sorted(n for n in methods if n not in cls.__dict__)
+    assert not missing, "%s does not forward %s" % (wrapper, missing)

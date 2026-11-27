@@ -30,6 +30,17 @@ startet damit (eine Vorrichtung muss nur einmal ausgerichtet werden).
 **Markieren** schaltet das Rotlicht ab und markiert an der gezeigten Stelle.
 Die Ausrichtung steht bei jedem Versuch im Verlauf.
 
+## Laserparameter für einen Durchgang
+
+Markiert ein Teil zu schwach oder zu stark (anderes Material, andere Charge): nach **Laden**
+**Laserparameter …** antippen. Je Stift lassen sich die Einstellungen ändern, für die der Admin
+in der Vorlage einen Bereich hinterlegt hat (Leistung, Geschwindigkeit, Frequenz, Durchläufe),
+mit − / + oder eintippen, dann **Übernehmen**. Das Rotlicht geht dabei aus. Ein gelber Hinweis
+im Ablauf zeigt die geänderten Werte. Sie gelten nur für diesen Durchgang: beim nächsten Laden
+gelten wieder die Werte der Vorlage, **Vorlage-Werte** setzt sie sofort zurück. Jeder Versuch
+im Verlauf nennt die benutzten Werte. Die Taste fehlt, wenn die Vorlage keine Bereiche hat oder
+die Stiftänderung an diesem Laser ausgeschaltet ist.
+
 ## Mehrere Schilder in einem Durchgang
 
 1. **Warteschlange:** oben die **Vorlage** wählen, die gewünschten Zeilen ankreuzen
@@ -78,6 +89,15 @@ Ist der Laser verbunden, liest das Portal die Textobjekte sofort, sonst beim nä
   das Layout größer als die Platte ist oder bei mehreren Platten je Durchgang die letzte Platte
   aus dem Feld fällt. Es sind nur Hinweise: aktivieren geht trotzdem. Die **Vorschau** zeigt die
   Objekte maßstäblich im Linsenfeld, gestrichelt die Platte(n).
+- **Stifte (Laserparameter):** Leistung, Geschwindigkeit, Frequenz usw. stehen in der .ezd, gehören
+  also zur Vorlagenversion. Die Karte **Stifte** zeigt die Stifte, die die Objekte benutzen, und
+  hebt hervor, was sich gegenüber der vorigen Version geändert hat (steht auch in der
+  Änderungshistorie). Ein in der .ezd **ausgeschalteter** Stift wird rot gemeldet: seine Objekte
+  werden nicht markiert. Eingestellt werden Stifte weiter in SIC Laser PC.
+- **Am Laser änderbar:** unter der Stifttabelle je Stift einen Bereich (von–bis) für Leistung,
+  Geschwindigkeit, Frequenz (kHz) oder Durchläufe eintragen, **Bereiche speichern**. Leer = nicht
+  änderbar. Neue Versionen übernehmen die Bereiche. Wirkt nur, wenn `laser.pen_adjust` in
+  `sickshitserver.json` eingeschaltet ist (erst nach dem Stift-Schritt des Smoke-Tests).
 
 **DXF übernehmen:** Vorlagen → **Aus DXF …** (oder in einer Vorlage **DXF hinzufügen**).
 
@@ -119,6 +139,14 @@ itself and shows the new position on the part. **Step** chooses 0.1 / 0.5 / 1 / 
 **0** resets. **Save for template** keeps the alignment: every further part of this template
 starts with it (a jig needs aligning only once). **Mark** switches the red light off and marks
 where it showed. History lists the alignment of every attempt.
+
+**Laser settings for one run.** If a part marks too faint or too strong (another material or
+batch): after **Load**, tap **Laser settings …**. Per pen you can change the settings the admin
+gave a range for in the template (power, speed, frequency, loops), with − / + or by typing, then
+**Apply**. The red light switches off. A yellow note in the steps shows the changed values. They
+apply to this run only: the next load has the template's values again, and **Template values**
+resets them at once. Every attempt in history lists the values used. The button is missing when
+the template has no ranges or pen changes are switched off for this laser.
 
 ## Several plates in one run
 
@@ -166,6 +194,14 @@ the laser connected the portal reads the text objects at once, otherwise on the 
   than the plate, or with several plates per run the last plate leaves the field. They are notes
   only: activating still works. The **preview** draws the objects to scale in the lens field, the
   plate(s) dashed.
+- **Pens (laser settings):** power, speed, frequency and so on are stored in the .ezd, so they belong
+  to the template version. The **Pens** card shows the pens the objects use and highlights what
+  changed since the previous version (also in the change log). A pen **switched off** in the .ezd
+  is reported in red: its objects are not marked. Pens are still set in SIC Laser PC.
+- **Changeable at the laser:** below the pen table, enter a range (from–to) per pen for power,
+  speed, frequency (kHz) or loops, **Save ranges**. Empty = not changeable. New versions keep the
+  ranges. Works only when `laser.pen_adjust` is switched on in `sickshitserver.json` (only after the
+  smoke test's pen step).
 
 **Take a DXF:** Templates → **From DXF …** (or **Add DXF** in a template).
 

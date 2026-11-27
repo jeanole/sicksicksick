@@ -97,3 +97,13 @@ class LoggingDriver(Driver):
     def read_inputs(self): return self._wrap("read_inputs")
     def read_outputs(self): return self._wrap("read_outputs")
     def write_outputs(self, value): return self._wrap("write_outputs", value)
+    # Every Driver method must be here: the base class's fallbacks ("this driver cannot ...") would
+    # otherwise answer instead of the real driver (tests/test_agent.py checks the list is complete).
+    def check_text(self, value): return self._inner.check_text(value)  # no DLL call: not logged
+    def name_unnamed_texts(self, prefix="T"): return self._wrap("name_unnamed_texts", prefix)
+    def entities(self): return self._wrap("entities")
+    def save_ezd(self, path): return self._wrap("save_ezd", path)
+    def add_file(self, path, name, x, y, align, ratio, pen, hatch):
+        return self._wrap("add_file", path, name, x, y, align, ratio, pen, hatch)
+    def pen(self, no): return self._wrap("pen", no)
+    def set_pen(self, no, params): return self._wrap("set_pen", no, params)

@@ -20,9 +20,11 @@ from typing import Dict, List, Optional
 from .. import __version__
 from ..common import states as S
 from ..common import fill as fill_rules
+from ..common import pens as pen_rules
 from ..common.preview import field_svg, layout_svg, values_svg
 from ..common.validation import KINDS, FieldSpec, validate_fields
 from . import dxf as dxf_tools
+from . import pens as pen_tools
 from . import plan as P
 from .agent_client import AgentClient, AgentRefused, AgentUnavailable
 from .changelog import log_change, query_changes
@@ -127,7 +129,33 @@ class Portal:
         except PortalError:
             run = None
         t["layout_warnings"] = dxf_tools.layout_warnings(ents, self._field(), plate, run)
+        prev_v, prev_pens = self._previous_pens(conn, t["name"], t["version"])
+        t["pen_table"] = pen_tools.table((t["inspection"] or {}).get("pens"), ents, prev_pens)
+        t["pen_prev_version"] = prev_v if prev_pens is not None else None
+        t["pen_warnings"] = pen_tools.warnings(t["pen_table"])
+        try:
+            t["pen_limits"] = json.loads(t["pen_limits"]) if t.get("pen_limits") else {}
+        except ValueError:
+            t["pen_limits"] = {}
+        t["pen_adjust"] = pen_tools.adjustable(t["pen_table"], t["pen_limits"])
         return t
+
+    @staticmethod
+    def _previous_pens(conn, name: str, version: int):
+        """(version, pens) of the newest earlier version whose pens were read; (None, None) if none."""
+        for r in conn.execute("SELECT version, inspection FROM template WHERE name = ? AND version < ?"
+                              " AND inspection IS NOT NULL ORDER BY version DESC", (name, version)):
+            try:
+                pens = (json.loads(r["inspection"]) or {}).get("pens")
+            except ValueError:
+                continue
+            if pens:
+                return r["version"], pens
+        return None, None
+
+    def _pen_note(self, conn, template_id: int) -> str:
+        t = self._template(conn, template_id)
+        return pen_tools.note(t["pen_table"], t["pen_prev_version"])
 
     def _field(self) -> Dict:
         return {"w": self.field_width_mm, "h": self.field_height_mm}
@@ -138,7 +166,7 @@ class Portal:
         if found.get("entities") is None and not found.get("renamed"):
             return None
         return json.dumps({"entities": found.get("entities"), "renamed": found.get("renamed") or [],
-                           "naming": found.get("naming"), "at": time.time()})
+                           "naming": found.get("naming"), "pens": found.get("pens"), "at": time.time()})
 
     def list_templates(self) -> Dict:
         with self.db.connect() as conn:
@@ -223,22 +251,27 @@ class Portal:
         path = os.path.join(self.template_dir, filename)
         base = copy_from or prev
         renamed = (found or {}).get("renamed") or []
+        limits = (base or {}).get("pen_limits")
+        if isinstance(limits, dict):  # copy_from is a _template() dict, prev a raw row
+            limits = json.dumps(limits) if limits else None
         with self.db.connect() as conn:
             cur = conn.execute(
                 "INSERT INTO template (name, ezd_file, file_hash, version, active, created_at, created_by,"
-                " fields_read, inspection, %s) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, %s)"
+                " fields_read, inspection, pen_limits, %s) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, %s)"
                 % (", ".join(LAYOUT_KEYS + ALIGN_KEYS), ", ".join("?" * len(LAYOUT_KEYS + ALIGN_KEYS))),
                 (name, filename, file_hash(path), version, time.time(), user["username"], int(objects is not None),
-                 self._inspection(found or {}), *(base.get(k) if base else None for k in LAYOUT_KEYS + ALIGN_KEYS)),
+                 self._inspection(found or {}), limits,
+                 *(base.get(k) if base else None for k in LAYOUT_KEYS + ALIGN_KEYS)),
             )
             tid = cur.lastrowid
             if objects is not None:
                 self._store_fields(conn, tid, objects, base["id"] if base else None)
+            pens = self._pen_note(conn, tid)
             log_change(conn, _uname(user), "template", name, action or ("new version" if prev else "upload"),
                        ("v%d" % prev["version"]) if prev else None, "v%d" % version,
                        note=filename + ("" if objects is not None else " (fields not read yet)")
                        + ("; unnamed text objects named %s" % ", ".join(renamed) if renamed else "")
-                       + (("; " + note) if note else ""))
+                       + (("; " + note) if note else "") + (("; " + pens) if pens else ""))
             t = self._template(conn, tid)
         t["renamed"] = renamed
         return t
@@ -330,9 +363,11 @@ class Portal:
                     self._store_fields(conn, t["id"], objects, prev["id"] if prev else None)
                     conn.execute("UPDATE template SET fields_read = 1, inspection = ?, file_hash = ? WHERE id = ?",
                                  (self._inspection(found), file_hash(path), t["id"]))
+                    pens = self._pen_note(conn, t["id"])
                     log_change(conn, "system", "template", "%s v%d" % (t["name"], t["version"]), "fields", None,
                                sorted(o["name"] for o in objects), note="read from the .ezd"
-                               + ("; unnamed text objects named %s" % ", ".join(renamed) if renamed else ""))
+                               + ("; unnamed text objects named %s" % ", ".join(renamed) if renamed else "")
+                               + (("; " + pens) if pens else ""))
                 done.append(t["id"])
                 log.info("fields of %s read: %d object(s)", t["ezd_file"], len(objects))
             with self.db.connect() as conn:
@@ -546,6 +581,91 @@ class Portal:
     def align(self, values: Dict) -> Dict:
         """Nudge the alignment of the job loaded on the station (red light shows it)."""
         return self._agent(self.agent.align, values)
+
+    def save_pen_limits(self, template_id: int, limits: Dict, user: Optional[Dict] = None) -> Dict:
+        """The ranges in which the station may change this template's pen settings for a run:
+        {"1": {"power": [60, 90], "speed": [500, 1500]}}. A pen or setting left out cannot be changed."""
+        if not isinstance(limits, dict):
+            raise PortalError(422, "pen ranges must be an object: pen number -> setting -> [from, to]")
+        with self.db.connect() as conn:
+            t = self._template(conn, template_id)
+            pens = {r["no"]: r for r in t["pen_table"]}
+            clean: Dict[str, Dict[str, list]] = {}
+            for k, fields_ in limits.items():
+                try:
+                    no = int(k)
+                except (TypeError, ValueError):
+                    raise PortalError(422, "pen %r is not a number" % (k,))
+                if no not in pens:
+                    raise PortalError(422, "pen %d is not used in this template version" % no)
+                if pens[no].get("disabled"):
+                    raise PortalError(422, "pen %d is switched off in the template: it cannot be adjusted" % no)
+                if not isinstance(fields_, dict):
+                    raise PortalError(422, "pen %d: ranges must be an object" % no)
+                out = {}
+                for f, rng in fields_.items():
+                    if rng is None:
+                        continue
+                    if not isinstance(rng, (list, tuple)) or len(rng) != 2:
+                        raise PortalError(422, "pen %d %s: give a range [from, to]" % (no, f))
+                    try:
+                        lo, hi = pen_rules.clean(f, rng[0]), pen_rules.clean(f, rng[1])
+                    except ValueError as e:
+                        raise PortalError(422, "pen %d: %s" % (no, e))
+                    if lo > hi:
+                        raise PortalError(422, "pen %d %s: from %g is above to %g" % (no, f, lo, hi))
+                    if lo < hi:  # a range of one value changes nothing
+                        out[f] = [lo, hi]
+                if out:
+                    clean[str(no)] = out
+            before = t["pen_limits"]
+            conn.execute("UPDATE template SET pen_limits = ? WHERE id = ?",
+                         (json.dumps(clean) if clean else None, template_id))
+            if clean != before:
+                log_change(conn, _uname(user), "template", "%s v%d" % (t["name"], t["version"]), "pen ranges",
+                           before or None, clean or None)
+            return self._template(conn, template_id)
+
+    def _loaded_template(self, st: Dict) -> Dict:
+        """The template of the job or run loaded on the agent."""
+        key = (st.get("job") or {}).get("job_id") or ""
+        if key.startswith("B"):
+            return self.get_batch(int(key[1:]))["template"]
+        if key.isdigit():
+            return self.get_job(int(key))["template"]
+        raise PortalError(409, "no job loaded")
+
+    def set_pens(self, pens: Dict, user: Optional[Dict] = None) -> Dict:
+        """Change pen settings of the job loaded on the station for this run, within the template's
+        ranges; settings left out go back to the template's. The red light is switched off first."""
+        with self._load_lock:  # the loaded job must not change under this check
+            st = self._agent(self.agent.status)
+            if st["state"] not in (S.LOADED, S.PREVIEW):
+                raise PortalError(409, "load a job on the station first")
+            t = self._loaded_template(st)
+            allowed = {str(p["no"]): p for p in t["pen_adjust"]}
+            try:
+                want = pen_rules.clean_request(pens or {})
+            except ValueError as e:
+                raise PortalError(422, str(e))
+            send: Dict[str, Dict[str, float]] = {}
+            for no, vals in want.items():
+                spec = allowed.get(str(no))
+                for f, v in vals.items():
+                    rng = (spec or {}).get("limits", {}).get(f)
+                    if v == (spec or {}).get("params", {}).get(f):
+                        continue  # the template's own value: nothing to change
+                    if not rng:
+                        raise PortalError(422, "pen %d %s cannot be changed at the station (no range set on the "
+                                               "Templates screen)" % (no, f))
+                    if not pen_rules.in_range(v, rng):
+                        raise PortalError(422, "pen %d %s must be %g..%g" % (no, f, rng[0], rng[1]))
+                    send.setdefault(str(no), {})[f] = v
+            if st["state"] == S.PREVIEW:
+                self._agent(self.agent.preview_stop)
+            out = self._agent(self.agent.set_pens, send)
+        log.info("pens for the loaded job set by %s: %s", _uname(user), send or "as in the template")
+        return out
 
     @staticmethod
     def _activation_problems(t: Dict) -> Dict[str, str]:
@@ -785,7 +905,7 @@ class Portal:
                 raise PortalError(404, "job not found")
             job["values"] = json.loads(job.pop("field_values"))
             t = self._template(conn, job["template_id"])
-            job["template"] = {k: t[k] for k in ("id", "name", "version", "active", "ezd_file", "changed_on_disk")}
+            job["template"] = {k: t[k] for k in ("id", "name", "version", "active", "ezd_file", "changed_on_disk", "pen_adjust")}
             job["fields"] = t["fields"]
             job["validation"] = validate_fields(job["values"], self._specs(t["fields"])).errors
             job["attempts"] = self._attempts(conn, "WHERE s.job_id = ?", (job_id,))
@@ -953,8 +1073,14 @@ class Portal:
         attempt_id = uuid.uuid4().hex
         slots = st["job"].get("slots") or [{"key": st["job"]["job_id"], "values": st["job"]["values"]}]
         a = st["job"].get("align") or {}
-        note = ("aligned dx=%+.2f mm dy=%+.2f mm angle=%+.2f deg" % (a.get("dx", 0), a.get("dy", 0), a.get("angle", 0))
-                if any(a.get(k) for k in ("dx", "dy", "angle")) else None)
+        notes = []
+        if any(a.get(k) for k in ("dx", "dy", "angle")):
+            notes.append("aligned dx=%+.2f mm dy=%+.2f mm angle=%+.2f deg"
+                         % (a.get("dx", 0), a.get("dy", 0), a.get("angle", 0)))
+        pens = pen_tools.run_note(st["job"].get("pens"))
+        if pens:
+            notes.append(pens)
+        note = "; ".join(notes) or None
         # Watched from before its 'started' rows exist: the recovery tick must not find them in the
         # moment before the agent knows the attempt, ask it, get "unknown attempt" and set the jobs
         # to Unknown.
@@ -1283,7 +1409,7 @@ class Portal:
                          "position": j["position"], "source_ref": j["source_ref"], "status": j["status"],
                          "values": j["values"], "validation": j["validation"], "already_marked": j["already_marked"]})
         return {"id": batch_id, "group_id": b["group_id"], "next_batch_id": nxt["id"] if nxt else None,
-                "template": {k: t[k] for k in ("id", "name", "version", "active", "ezd_file", "changed_on_disk")},
+                "template": {k: t[k] for k in ("id", "name", "version", "active", "ezd_file", "changed_on_disk", "pen_adjust")},
                 "fields": t["fields"], "layout": layout, "jobs": jobs,
                 "created_by": b["created_by"], "created_at": b["created_at"]}
 

@@ -11,9 +11,10 @@ Sources (page numbers are PDF pages):
 - A real `MarkEzd.dll` (built 2016-03-01): [`vendor/ezcad/`](../vendor/ezcad/README.md). It exports all functions
   below including `lmc1_StopMark`, is cdecl and Unicode (checked from the binary, not on the board).
 
-None is confirmed to be the version installed with SIC Laser PC on the XLbox; the header
-check in milestone 1 decides (`tools/smoke_test.py --check-header`). The agent copes with
-both optional functions missing, but without `lmc1_StopMark` the Stop button cannot work.
+The DLL in `vendor/ezcad/` is the one used with this laser (confirmed by the owner, 27 Nov 2026).
+Where it and a manual disagree, the DLL is right: `tests/test_vendor_dll.py` checks every function
+the agent calls is exported, and the pen calls' argument sizes against its code. The agent copes
+with the optional functions missing, but without `lmc1_StopMark` the Stop button cannot work.
 
 | Function | Manual definition | Page | Used for |
 | --- | --- | --- | --- |
@@ -33,6 +34,10 @@ both optional functions missing, but without `lmc1_StopMark` the Stop button can
 | `lmc1_SetEntityName` | `int lmc1_SetEntityName(int nEntityIndex, TCHAR* pEntName)` | 11 | template upload: name unnamed text objects T1, T2, … (optional) |
 | `lmc1_GetPenNumberFromEnt` | `int lmc1_GetPenNumberFromEnt(TCHAR* sPenName)` (the argument is the object name) – returns the pen number 0–255, not an error code | 24 | pens used in a template, offered for a DXF import (optional) |
 | `lmc1_SaveEntLibToFile` | `int lmc1_SaveEntLibToFile(TCHAR* strFileName)` | 8 | test template; save a named template; save a DXF import (optional) |
+| `lmc1_GetPenParam` | as in the DLL, not the manual: `int lmc1_GetPenParam(int nPenNo, int* nMarkLoop, double* dMarkSpeed, double* dPowerRatio, double* dCurrent, int* nFreq, double* dQPulseWidth, int* nStartTC, int* nLaserOffTC, int* nEndTC, int* nPolyTC, double* dJumpSpeed, int* nJumpPosTC, int* nJumpDistTC, double* dEndComp, double* dAccDist, double* dPointTime, BOOL* bPulsePointMode, int* nPulseNum, double* dFlySpeed)` | 19 | a template's pens, shown in the portal (optional) |
+| `lmc1_SetPenParam` | the same settings as values (manual: references) | 21 | a pen changed for one run at the station (only with `laser.pen_adjust`); the smoke test's round trip |
+| `lmc1_GetPenDisableState` | `int lmc1_GetPenDisableState(int nPenNo, BOOL* bDisableMark)` (manual: `BOOL` by value) | 23 | pen switched off in the .ezd (optional) |
+| `lmc1_GetPenName` | `int lmc1_GetPenName(int nPenNo, TCHAR szPenName[256])` (not in the manual; read from the DLL) | – | pen name (optional) |
 | `lmc1_AddFileToLib` | `int lmc1_AddFileToLib(TCHAR* pFileName, TCHAR* pEntName, double dPosX, double dPosY, double dPosZ, int nAlign, double dRatio, int nPenNo, BOOL bHatchFile)` – "ezd, dxf, dst, plt, ai, bmp, jpg, tga, png, gif, tiff" | 33 | DXF → template (optional) |
 
 Facts taken from the manual:
@@ -82,22 +87,38 @@ Facts taken from the manual:
   takes position, scale, pen and hatch itself.
 - Error codes 0–19 (both manuals, p. 1–2) match `ERROR_NAMES` in `laserportal/agent/drivers/ezcad.py`.
 
-## Pen parameters (not used yet)
+## Pen parameters
 
 The `MarkEzd.dll` in `vendor/ezcad/` is the one that drives this laser, so where it and a manual
 disagree, the DLL is right. It was built in 2016, which is older than the 2018 manual. The
 findings below come from disassembling it (capstone, 27 Nov 2026), not from running it on the board.
+`tests/test_vendor_dll.py` checks the argument sizes in `C_SIGS` against its code on every test run.
+
+The agent reads the pens the template's objects use whenever it reads a template
+(`EzCadDriver.pen`, stored with the version), and the portal shows them on the template screen,
+says what changed against the previous version (also in the change log) and warns about a pen
+that is switched off.
+
+**Changing a pen for one run** (`EzCadDriver.set_pen`, `Controller.set_pens`): after a job is
+loaded, the station may change power, speed, frequency and loops within ranges the admin set per
+template and pen, and within hard limits (`laserportal/common/pens.py`). The agent writes the
+whole pen with `lmc1_SetPenParam` into the loaded copy and never saves it, so the next
+`lmc1_LoadEzdFile` brings the file's values back. Not while the red light runs (the loop holds
+the DLL), and not for a pen switched off in the file (writing would switch it on). Each attempt
+records the values used, and the mark log's note says so. **Off by default** (`laser.pen_adjust`
+false): switch it on only after the smoke test's pen step (read, write the same values back,
+read again) reported the signatures right on the board.
 
 - **The pens are stored in the .ezd file.** On `lmc1_LoadEzdFile` the 2018 manual (p. 7) says the
   user does not need to set process parameters, because they are loaded from the template
   file. Each object only refers to a pen number (0–255). `lmc1_SaveEntLibToFile` writes the pens
   back into the file. So power, speed and frequency belong to a template version.
   SIC Laser PC's own library of named settings, `PARAM\MarkParam.lib`, is a separate file in a format we don't know.
-- **`lmc1_GetPenParam`**: pen number, then 20 pointers (84 bytes of arguments, cdecl), in the
+- **`lmc1_GetPenParam`**: pen number, then 19 pointers (80 bytes of arguments, cdecl), in the
   order the manual gives, **except that the Q-pulse width is a `double*`**. The manual says `int&`,
   but the DLL writes 8 bytes there, so an `int` would be overwritten past its end.
 - **`lmc1_SetPenParam` takes values, not references** (both manuals show `int&`/`double&`, wrongly):
-  21 arguments, 116 bytes. Types in order: `int nPenNo, int nMarkLoop, double dMarkSpeed,
+  20 arguments, 116 bytes. Types in order: `int nPenNo, int nMarkLoop, double dMarkSpeed,
   double dPowerRatio, double dCurrent, int nFreq, double dQPulseWidth, int nStartTC,
   int nLaserOffTC, int nEndTC, int nPolyTC, double dJumpSpeed, int nJumpPosTC, int nJumpDistTC,
   double dEndComp, double dAccDist, double dPointTime, BOOL bPulsePointMode, int nPulseNum,
@@ -108,5 +129,10 @@ findings below come from disassembling it (capstone, 27 Nov 2026), not from runn
   pen therefore switches a disabled pen back on.
 - **`lmc1_GetPenParam4`** also gives the pen's name (`TCHAR[256]`), its colour and those two flags. When
   `bUseDefParam` is set, it runs extra code that wasn't traced. It may take default values from
-  somewhere else, so check this flag before trusting the numbers.
+  somewhere else, so check this flag before trusting the numbers. Its argument list doesn't match
+  the manual's (the DLL reads about 30 arguments, the manual lists 32) and was not mapped further:
+  the agent does not use it. Name and the "disabled" flag come from
+  `lmc1_GetPenName` and `lmc1_GetPenDisableState` instead; "use default parameters" is not read.
+- **`lmc1_GetPenNumberFromEnt`** returns -1 when it fails (an object not found), never an error code
+  that could pass for a pen number.
 - Errors: 15 `PENNO` for a pen number outside 0–255, 19 `STATUE` while the DLL is busy, 11 when it is not initialised.

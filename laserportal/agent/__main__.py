@@ -47,6 +47,7 @@ def build(cfg: AgentConfig) -> Controller:
         board_owner_check=make_board_owner_check(cfg.board_owner_processes),
         call_timeout=controller_timeout,
         mark_timeout=None if cfg.isolate_driver else cfg.mark_timeout,
+        pen_adjust=bool(cfg.pen_adjust),
     )
 
 

@@ -331,6 +331,19 @@ Object.assign(T.de, {
   dxfChooseFile: "Bitte eine .dxf-Datei wählen.", unitNone: "keine",
   "al.0": "unten links", "al.1": "unten Mitte", "al.2": "unten rechts", "al.3": "rechts Mitte", "al.4": "oben rechts",
   "al.5": "oben Mitte", "al.6": "oben links", "al.7": "links Mitte", "al.8": "Mitte",
+  pensTitle: "Stifte (Laserparameter)", pensHint: "Aus der .ezd dieser Version, eingestellt in SIC Laser PC. Am Laser lassen sie sich für einen Durchgang in den Bereichen unten ändern; die .ezd bleibt dabei unverändert.",
+  pensUnknown: "Die Stifte dieser Version sind noch nicht gelesen: „Felder neu lesen“ mit verbundenem Laser.",
+  pensNone: "Keine Stifte bekannt.", penCol: "Stift", penName: "Name", penObjects: "Objekte", penOff: "aus",
+  "pp.power": "Leistung %", "pp.speed": "Geschw. mm/s", "pp.freq": "Frequenz kHz", "pp.q_pulse": "Q-Puls µs",
+  "pp.loops": "Durchläufe", "pp.jump_speed": "Sprung mm/s",
+  pensChanged: "Gegenüber v{v} geändert: {list}.", pensSame: "Gleich wie v{v}.", penNew: "neu",
+  penUnnamed: "{n} Objekt(e) ohne Namen", "w.pen_disabled": "Stift {pen} ist in der .ezd ausgeschaltet: {objs} werden nicht markiert.",
+  penWas: "vorher {v}",
+  penLimTitle: "Am Laser für einen Durchgang änderbar", penLimHint: "Bereich von–bis je Einstellung; leer = nicht änderbar. Gilt nur, wenn die Stiftänderung am Laser eingeschaltet ist (laser.pen_adjust).",
+  penLimSave: "Bereiche speichern", penLimSaved: "Bereiche gespeichert.", penFrom: "von", penTo: "bis",
+  pensBtn: "Laserparameter …", pensTitle2: "Laserparameter für diesen Durchgang", pensDlgHint: "Gilt nur für diesen Durchgang: beim nächsten Laden gelten wieder die Werte der Vorlage. Das Rotlicht geht dabei aus.",
+  pensApply: "Übernehmen", pensReset: "Vorlage-Werte", pensCancel: "Abbrechen", pensSet: "Laserparameter übernommen.",
+  pensTpl: "Vorlage {v}", pensRange: "{lo} – {hi}", pensChangedRun: "Laser angepasst: {list}", pensOffLaser: "Stiftänderung ist an diesem Laser ausgeschaltet.",
 });
 Object.assign(T.en, {
   renamedToast: "Unnamed text objects were given names: {names}. They can be filled now.",
@@ -366,6 +379,19 @@ Object.assign(T.en, {
   dxfChooseFile: "Please choose a .dxf file.", unitNone: "none",
   "al.0": "bottom left", "al.1": "bottom centre", "al.2": "bottom right", "al.3": "right centre", "al.4": "top right",
   "al.5": "top centre", "al.6": "top left", "al.7": "left centre", "al.8": "centre",
+  pensTitle: "Pens (laser settings)", pensHint: "From this version's .ezd, set in SIC Laser PC. At the laser they can be changed for one run within the ranges below; the .ezd itself stays as it is.",
+  pensUnknown: "This version's pens have not been read yet: “Read fields again” with the laser connected.",
+  pensNone: "No pens known.", penCol: "Pen", penName: "Name", penObjects: "Objects", penOff: "off",
+  "pp.power": "Power %", "pp.speed": "Speed mm/s", "pp.freq": "Frequency kHz", "pp.q_pulse": "Q pulse µs",
+  "pp.loops": "Loops", "pp.jump_speed": "Jump mm/s",
+  pensChanged: "Changed since v{v}: {list}.", pensSame: "Same as v{v}.", penNew: "new",
+  penUnnamed: "{n} unnamed object(s)", "w.pen_disabled": "Pen {pen} is switched off in the .ezd: {objs} will not be marked.",
+  penWas: "was {v}",
+  penLimTitle: "Changeable at the laser for a run", penLimHint: "Range from–to per setting; empty = not changeable. Applies only when pen changes are switched on for the laser (laser.pen_adjust).",
+  penLimSave: "Save ranges", penLimSaved: "Ranges saved.", penFrom: "from", penTo: "to",
+  pensBtn: "Laser settings …", pensTitle2: "Laser settings for this run", pensDlgHint: "For this run only: the next load has the template's values again. The red light is switched off.",
+  pensApply: "Apply", pensReset: "Template values", pensCancel: "Cancel", pensSet: "Laser settings applied.",
+  pensTpl: "template {v}", pensRange: "{lo} – {hi}", pensChangedRun: "Laser adjusted: {list}", pensOffLaser: "Pen changes are switched off for this laser.",
 });
 const tf =(k, vars) => Object.entries(vars || {}).reduce((s, [a, b]) => s.split("{" + a + "}").join(b), t(k));
 const fmtMm = (v) => (Math.round(Number(v) * 10) / 10).toLocaleString(lang === "de" ? "de-DE" : "en-GB");
@@ -381,6 +407,85 @@ function warnText(w) {
     unit: w.unit, ratio: w.unit_mm, pen: w.pen, pens: (w.pens || []).join(", ") });
 }
 const warnList = (ws) => `<ul class="todo">${ws.map((w) => `<li>${esc(warnText(w))}</li>`).join("")}</ul>`;
+// A pen setting as shown: frequency in kHz (the DLL gives Hz), the rest as the SDK gives them.
+const PEN_SHOWN = ["power", "speed", "freq", "q_pulse", "loops", "jump_speed"];
+const penVal = (k, v) => v == null ? "" : typeof v === "boolean" ? String(v)
+  : (k === "freq" ? Math.round(Number(v) / 10) / 100 : Math.round(Number(v) * 1000) / 1000).toLocaleString(lang === "de" ? "de-DE" : "en-GB");
+const penShort = (p) => `${p.no}${p.params ? ` (${penVal("power", p.params.power)} %, ${penVal("speed", p.params.speed)} mm/s, ${penVal("freq", p.params.freq)} kHz${p.disabled ? ", " + t("penOff") : ""})` : ""}`;
+// A setting's name without its unit ("Leistung"), or its SDK name if the screen has no column for it.
+const penLabel = (k) => { const l = t("pp." + k); return l === "pp." + k ? k : l.replace(/ (%|mm\/s|kHz|µs)$/, ""); };
+function penObjs(r) {
+  const names = r.objects.slice();
+  if (r.unnamed) names.push(tf("penUnnamed", { n: r.unnamed }));
+  return names.join(", ");
+}
+// Adjustable settings as shown and typed: frequency in kHz (the DLL takes Hz).
+const PEN_ADJ = ["power", "speed", "freq", "loops"];
+const PEN_UNIT = { power: "%", speed: "mm/s", freq: "kHz", loops: "×" };
+const PEN_STEP = { power: 1, speed: 50, freq: 1, loops: 1 };
+const toShown = (k, v) => v == null ? null : k === "freq" ? Number(v) / 1000 : Number(v);
+const fromShown = (k, v) => k === "freq" ? Math.round(Number(v) * 1000) : Number(v);
+// "Stift 1 Leistung 85 % (Vorlage 80 %)" for every setting changed on the loaded run.
+function runPenText(pens) {
+  return Object.entries(pens || {}).flatMap(([no, ch]) => Object.entries(ch).map(([k, [a, b]]) =>
+    `${t("penCol")} ${no} ${penLabel(k)} ${penVal(k, b)} ${PEN_UNIT[k] || ""} (${tf("pensTpl", { v: penVal(k, a) })})`)).join("; ");
+}
+// The admin's ranges: two inputs per adjustable setting of each pen that is switched on.
+function penLimitsHtml(tp) {
+  const rows = (tp.pen_table || []).filter((r) => !r.disabled);
+  if (!rows.length) return "";
+  const lim = tp.pen_limits || {};
+  const cell = (r, k) => {
+    const rng = (lim[r.no] || {})[k] || [];
+    const inp = (i, ph) => `<input class="plim" data-pen="${r.no}" data-k="${k}" data-i="${i}" type="number" min="0" step="any" style="width:76px"
+      value="${rng[i] == null ? "" : toShown(k, rng[i])}" placeholder="${esc(ph)}" aria-label="${t("penCol")} ${r.no} ${penLabel(k)} ${t(i ? "penTo" : "penFrom")}">`;
+    return `<td class="num">${inp(0, t("penFrom"))} – ${inp(1, t("penTo"))}</td>`;
+  };
+  return `<h3 style="margin-top:16px">${t("penLimTitle")}</h3><p class="muted small-text">${t("penLimHint")}</p>
+    <table class="fields pens"><thead><tr><th>${t("penCol")}</th>${PEN_ADJ.map((k) => `<th>${penLabel(k)} ${PEN_UNIT[k]}</th>`).join("")}</tr></thead><tbody>
+    ${rows.map((r) => `<tr><td><b>${r.no}</b> <span class="muted small-text">${esc(r.name || "")}</span></td>${PEN_ADJ.map((k) => cell(r, k)).join("")}</tr>`).join("")}
+    </tbody></table><button id="penLimSave" class="small" type="button">${t("penLimSave")}</button>`;
+}
+function bindPenLimits(tp) {
+  if (!$("#penLimSave")) return;
+  $("#penLimSave").onclick = run(async () => {
+    const out = {};
+    document.querySelectorAll(".plim").forEach((el) => {
+      if (el.value === "") return;
+      const pen = out[el.dataset.pen] = out[el.dataset.pen] || {};
+      const r = pen[el.dataset.k] = pen[el.dataset.k] || [null, null];
+      r[Number(el.dataset.i)] = fromShown(el.dataset.k, el.value);
+    });
+    for (const p of Object.values(out)) for (const [k, r] of Object.entries(p)) if (r[0] == null || r[1] == null) delete p[k];
+    await api("PUT", `/api/templates/${tp.id}/pen-limits`, { pens: out });
+    toast(t("penLimSaved"));
+    viewTemplate(tp.id);
+  });
+}
+
+// The pens a template version uses, with what changed against the version before.
+function penCard(tp) {
+  const rows = tp.pen_table || [];
+  const insp = tp.inspection || {};
+  let body;
+  if (!rows.length) body = `<p class="muted">${esc(tp.fields_read && insp.entities && !insp.pens ? t("pensNone") : t("pensUnknown"))}</p>`;
+  else {
+    const changed = rows.filter((r) => r.new || Object.keys(r.changed).length);
+    const pv = tp.pen_prev_version;
+    const cell = (r, k) => {
+      const c = r.changed[k];
+      return `<td class="num${c ? " chg" : ""}">${esc(penVal(k, r.params[k]))}${c ? `<div class="muted small-text">${esc(tf("penWas", { v: penVal(k, c[0]) }))}</div>` : ""}</td>`;
+    };
+    body = `<table class="fields pens"><thead><tr><th>${t("penCol")}</th><th>${t("penName")}</th><th>${t("penObjects")}</th>${PEN_SHOWN.map((k) => `<th>${t("pp." + k)}</th>`).join("")}</tr></thead><tbody>
+      ${rows.map((r) => `<tr${r.disabled ? ' class="off"' : ""}><td><b>${r.no}</b>${r.disabled ? ` <span class="badge b-failed">${t("penOff")}</span>` : ""}${r.new ? ` <span class="badge b-Unknown">${t("penNew")}</span>` : ""}</td>
+        <td>${esc(r.name || "")}</td><td class="small-text">${esc(penObjs(r))}</td>${PEN_SHOWN.map((k) => cell(r, k)).join("")}</tr>`).join("")}
+      </tbody></table>
+      ${pv != null ? `<p class="muted small-text">${esc(changed.length ? tf("pensChanged", { v: pv, list: changed.map((r) => r.new ? `${r.no} (${t("penNew")})` : `${r.no}: ${Object.keys(r.changed).map(penLabel).join(", ")}`).join("; ") }) : tf("pensSame", { v: pv }))}</p>` : ""}`;
+  }
+  const ws = (tp.pen_warnings || []).map((w) => tf("w.pen_disabled", { pen: w.pen, objs: penObjs(w) || "–" }));
+  return `<section class="card"><h2>${t("pensTitle")}</h2><p class="muted small-text">${t("pensHint")}</p>
+    ${ws.length ? `<div class="warn bad"><ul class="todo">${ws.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}${body}${penLimitsHtml(tp)}</section>`;
+}
 const label = (prefix, s) => { const v = t(prefix + s); return v === prefix + s ? String(s || "") : v; };
 const stLabel = (s) => label("st.", s);
 const jsLabel = (s) => label("js.", s);
@@ -1295,7 +1400,8 @@ function openAlign(templateId) {
 // image (it flickers) and replaces the buttons under the operator's finger. The alignment window
 // still follows every event.
 const agentKey = (a) => (a ? JSON.stringify([a.state, a.job && a.job.job_id, a.job && (a.job.slots || []).length,
-  a.door_open, a.door_close_supported, a.stop_supported, a.layout_supported, a.last_error && a.last_error.at]) : "offline");
+  a.door_open, a.door_close_supported, a.stop_supported, a.layout_supported, a.last_error && a.last_error.at,
+  a.pen_adjust, a.job && JSON.stringify(a.job.pens || {})]) : "offline");
 function drawOnChange(draw) {
   let last = agentKey(agent);
   return (a) => {
@@ -1373,6 +1479,52 @@ document.addEventListener("keydown", (e) => {
   current.align.nudge(...k);
 });
 
+/* ------------------------------------------------------------ laser settings for one run */
+
+// Power, speed, frequency, loops of the loaded run, each within the template's range. Sent as the
+// whole set of changes (a setting at the template's value is no change); the agent writes them into
+// the loaded copy only.
+function openPens(spec) {
+  let d = $("#penDlg");
+  if (!d) { d = document.createElement("dialog"); d.id = "penDlg"; d.className = "aldlg"; document.body.appendChild(d); }
+  const cur = (agent && agent.job && agent.job.pens) || {};
+  const val = (p, k) => ((cur[p.no] || {})[k] ? cur[p.no][k][1] : p.params[k]);
+  const fmt = (k, v) => penVal(k, v) + " " + PEN_UNIT[k];
+  d.innerHTML = `<form method="dialog"><h2>${t("pensTitle2")}</h2><p class="muted">${t("pensDlgHint")}</p>
+    ${spec.map((p) => `<div class="card"><h3>${t("penCol")} ${p.no}${p.name ? " – " + esc(p.name) : ""} <span class="muted small-text">${esc(penObjs(p))}</span></h3>
+      ${Object.entries(p.limits).map(([k, [lo, hi]]) => `<div class="row penrow" style="align-items:center;gap:10px;margin:6px 0">
+        <span style="min-width:130px"><b>${penLabel(k)}</b></span>
+        <button type="button" class="pstep" data-d="-1" aria-label="−">−</button>
+        <input class="pval" data-pen="${p.no}" data-k="${k}" type="number" step="${PEN_STEP[k]}" min="${toShown(k, lo)}" max="${toShown(k, hi)}" value="${toShown(k, val(p, k))}" style="width:110px" aria-label="${penLabel(k)}">
+        <button type="button" class="pstep" data-d="1" aria-label="+">+</button>
+        <span>${PEN_UNIT[k]}</span>
+        <span class="muted small-text">${esc(tf("pensRange", { lo: fmt(k, lo), hi: fmt(k, hi) }))} · ${esc(tf("pensTpl", { v: fmt(k, p.params[k]) }))}</span></div>`).join("")}</div>`).join("")}
+    <div class="row" style="margin-top:16px"><button type="button" id="pReset">${t("pensReset")}</button><span class="spacer"></span>
+      <button value="cancel">${t("pensCancel")}</button><button type="button" id="pApply" class="primary">${t("pensApply")}</button></div></form>`;
+  d.onclose = () => { d.innerHTML = ""; };
+  d.showModal();
+  d.querySelectorAll(".pstep").forEach((b) => (b.onclick = () => {
+    const inp = b.parentElement.querySelector(".pval");
+    const v = Number(inp.value) + Number(b.dataset.d) * Number(inp.step);
+    inp.value = Math.min(Number(inp.max), Math.max(Number(inp.min), Math.round(v * 1000) / 1000));
+  }));
+  const send = run(async (pens) => {
+    await api("POST", "/api/pens", { pens });
+    toast(t("pensSet"));
+    d.close();
+  });
+  $("#pApply").onclick = () => {
+    const pens = {};
+    d.querySelectorAll(".pval").forEach((el) => {
+      pens[el.dataset.pen] = pens[el.dataset.pen] || {};
+      pens[el.dataset.pen][el.dataset.k] = fromShown(el.dataset.k, el.value);
+    });
+    send(pens);
+  };
+  $("#pReset").onclick = () => send({});
+}
+window.addEventListener("hashchange", () => { const d = $("#penDlg"); if (d && d.open) d.close(); });
+
 /* ------------------------------------------------------------ the marking steps (job and run) */
 
 // The red light as a switch: a bulb that is lit while it is on (the click switches it).
@@ -1384,7 +1536,7 @@ const redBtnInner = (on) => `${BULB(on)}<span>${t("redLight")}</span>`;  // the 
 const redBtnAttrs = (on) => `class="redbtn${on ? " on" : ""}" aria-pressed="${on}" title="${on ? t("redStop") : t("redStart")}"`;
 
 // Load, close the door, check with the red light, then mark. Shared by one job and a run of plates.
-function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, extraLoad = "", after = "", alignOk = false }) {
+function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, extraLoad = "", after = "", alignOk = false, pensOk = false }) {
   const door = agent ? agent.door_open : null;
   const canClose = agent && agent.door_close_supported;
   const ready = loadedHere && ["Loaded", "Preview"].includes(st);
@@ -1394,15 +1546,18 @@ function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, ex
       <li class="${door === false ? "done" : loadedHere ? "now" : ""}">
         ${canClose ? `<button id="bDoor" ${!agent || st === "Marking" ? "disabled" : ""}>${t("closeDoor")}</button>` : `<span>${t("stepDoorHand")}</span>`}
         <span class="hint doorline"><i class="dot ${door === false ? "go" : door ? "stop" : ""}"></i>${doorText}</span></li>
-      <li class="${ready ? "now" : ""}"><div class="redrow"><button id="bRed" ${!ready ? "disabled" : ""} ${redBtnAttrs(st === "Preview")}>${redBtnInner(st === "Preview")}</button>
-        ${alignOk ? `<button id="bAlign" ${!ready ? "disabled" : ""}>${t("alignBtn")}</button>` : ""}</div></li>
+      <li class="${ready ? "now" : ""}"><div><div class="redrow"><button id="bRed" ${!ready ? "disabled" : ""} ${redBtnAttrs(st === "Preview")}>${redBtnInner(st === "Preview")}</button>
+        ${alignOk ? `<button id="bAlign" ${!ready ? "disabled" : ""}>${t("alignBtn")}</button>` : ""}</div>
+        ${pensOk ? `<button id="bPens" class="pensbtn" ${!ready ? "disabled" : ""}>${t("pensBtn")}</button>` : ""}
+        ${loadedHere && agent.job && Object.keys(agent.job.pens || {}).length ? `<div class="warn">${esc(tf("pensChangedRun", { list: runPenText(agent.job.pens) }))}</div>` : ""}</div></li>
     </ol>
     <button id="bMark" class="mark" ${markOk ? "" : "disabled"}>${markLabel}</button>
     <button id="bStop" class="stop">${t("stop")}</button>${after}</div>`;
 }
 
-function bindFlow({ load, markUrl, needsReason, st, templateId }) {
+function bindFlow({ load, markUrl, needsReason, st, templateId, pens = [] }) {
   if ($("#bAlign")) $("#bAlign").onclick = () => openAlign(templateId);
+  if ($("#bPens")) $("#bPens").onclick = () => openPens(pens);
   refreshAlign();  // the page was drawn again after an agent change: follow it in the open window
   // Stop is never held back while an earlier Stop is on its way (no event passed: run() does not disable it).
   $("#bStop").onclick = () => run(() => api("POST", "/api/stop"))();
@@ -1455,6 +1610,7 @@ async function viewBatch(id) {
       extraLoad: `<label class="hint row" style="gap:8px"><input type="checkbox" id="inclM" ${incl ? "checked" : ""}>${t("includeMarked")}</label>`,
       after: b.next_batch_id ? `<a class="btn" href="#/batch/${b.next_batch_id}">${t("nextRun")}</a>` : "",
       alignOk: !!(agent && agent.layout_supported),
+      pensOk: !!(agent && agent.pen_adjust && (b.template.pen_adjust || []).length),
     }) : `<div class="card"><p>${t("notStation")}</p></div>`;
     main.innerHTML = `${laserBanner()}
       ${allDone ? `<div class="warn">${t("runDone")} ${b.next_batch_id ? `<a href="#/batch/${b.next_batch_id}">${t("nextRun")}</a>` : ""}</div>` : ""}
@@ -1474,7 +1630,7 @@ async function viewBatch(id) {
     if (!station) return;
     $("#inclM").onchange = () => draw();
     bindFlow({ load: () => loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: $("#inclM").checked }),
-      markUrl: `/api/batches/${b.id}/mark`, needsReason: anyMarked, st, templateId: b.template.id });
+      markUrl: `/api/batches/${b.id}/mark`, needsReason: anyMarked, st, templateId: b.template.id, pens: b.template.pen_adjust || [] });
   };
 
   current.onAgent = drawOnChange(draw);  // not on every input change: the preview would flicker
@@ -1836,6 +1992,7 @@ async function viewJob(id) {
       loadDisabled: busy || valErrors.length || ["Unknown", "Cancelled"].includes(job.status),
       after: cancel,
       alignOk: !!(agent && agent.layout_supported),
+      pensOk: !!(agent && agent.pen_adjust && (job.template.pen_adjust || []).length),
     }) : `<div class="card"><p>${t("notStation")}</p>${cancel}</div>`;
     main.innerHTML = `${laserBanner()}
       ${job.status === "Unknown" ? `<div class="warn">${t("unknown")}<div class="row">
@@ -1855,7 +2012,7 @@ async function viewJob(id) {
 
     if (station) {
       bindFlow({ load: () => loadOnLaser(`/api/jobs/${job.id}/load`), markUrl: `/api/jobs/${job.id}/mark`,
-        needsReason: job.already_marked, st, templateId: job.template.id });
+        needsReason: job.already_marked, st, templateId: job.template.id, pens: job.template.pen_adjust || [] });
     }
     if ($("#bCancel")) $("#bCancel").onclick = run(async () => { job = await api("POST", `/api/jobs/${job.id}/cancel`); draw(); });
     if ($("#resM")) {
@@ -2126,6 +2283,7 @@ async function viewTemplate(id) {
         <div class="row">${lay.map(([k, l]) => `<label>${t(l)}<br><input class="lay" name="${k}" type="number" min="0" step="any" style="width:110px" value="${tp[k] == null ? "" : tp[k]}"></label>`).join("")}</div>
         <p style="margin-top:10px">${tp.layout ? `<b>${tp.layout.capacity} ${t("perRun")}</b> (${tp.layout.cols} × ${tp.layout.rows})` : `<span class="muted">${t("noPlateSize")}</span>`}</p>
         ${(tp.layout_warnings || []).length ? `<div class="warn"><b>${t("layoutWarn")}</b>${warnList(tp.layout_warnings)}<p class="muted small-text">${t("layoutWarnHint")}</p></div>` : ""}</section>
+      ${penCard(tp)}
       <section class="card">${stepHead(4, "tplStep4")}
         <p class="pchips">${parts.length ? parts.map((p) => `<span class="pchip">${esc(p)}<button type="button" class="small icon prm" data-pt="${esc(p)}" aria-label="${t("removeAssign")}: ${esc(p)}" title="${t("removeAssign")}">×</button></span>`).join("") : `<span class="muted">${t("partTypesNone")}</span>`}</p>
         <form id="pf" class="row"><input name="pt" list="allParts" placeholder="${t("part")}" aria-label="${t("part")}" autocomplete="off" required><button class="small">${t("partTypeAssign")}</button></form>
@@ -2176,6 +2334,7 @@ async function viewTemplate(id) {
     if (out.renamed && out.renamed.length) toast(tf("renamedToast", { names: out.renamed.join(", ") }), 9000);
     viewTemplate(tp.id);
   });
+  bindPenLimits(tp);
   $("#nvFile").onchange = run(async (e) => {
     const inp = e.target;
     if (!inp.files.length) return;
@@ -2231,7 +2390,8 @@ async function viewDxf(baseId) {
   const showPens = () => {
     const tp = tps.find((x) => String(x.id) === form.base_id.value) || base0;
     $("#dxfPens").innerHTML = (tp.pens || []).map((p) => `<option value="${p}">`).join("");
-    $("#dxfPenHint").textContent = (tp.pens || []).length ? tf("dxfPensUsed", { pens: tp.pens.join(", ") }) : t("dxfPensUnknown");
+    const known = (tp.pen_table || []).length ? tp.pen_table.map(penShort) : (tp.pens || []).map(String);
+    $("#dxfPenHint").textContent = known.length ? tf("dxfPensUsed", { pens: known.join("; ") }) : t("dxfPensUnknown");
     if (form.pen.value === "") form.pen.value = (tp.pens || [])[0] != null ? tp.pens[0] : 0;
     if (!form.file.files.length) $("#dxfImg").src = `/api/templates/${tp.id}/preview?ts=${Date.now()}`;
   };

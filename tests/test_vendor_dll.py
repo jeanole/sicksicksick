@@ -50,6 +50,30 @@ class _PE:
         names = struct.unpack_from("<I", self.d, o + 32)[0]
         return {self.cstr(struct.unpack_from("<I", self.d, self.off(names) + 4 * i)[0]) for i in range(n_names)}
 
+    def export_rvas(self) -> dict:
+        o = self.off(self.dirs[0][0])
+        n_names = struct.unpack_from("<I", self.d, o + 24)[0]
+        funcs, names, ords = (self.off(x) for x in struct.unpack_from("<III", self.d, o + 28))
+        out = {}
+        for i in range(n_names):
+            ordinal = struct.unpack_from("<H", self.d, ords + 2 * i)[0]
+            name = self.cstr(struct.unpack_from("<I", self.d, names + 4 * i)[0])
+            out[name] = struct.unpack_from("<I", self.d, funcs + 4 * ordinal)[0]
+        return out
+
+    def arg_bytes_read(self, name: str) -> int:
+        """Bytes of arguments a cdecl function with an EBP frame reads: the highest [ebp+disp8] it
+        loads with mov r32 (8B /r), up to its epilogue (mov esp, ebp; pop ebp; ret). Each argument
+        is read whole, a double as two dwords, so the highest slot ends the argument list."""
+        o = self.off(self.export_rvas()[name])
+        assert self.d[o:o + 3] == bytes([0x55, 0x8B, 0xEC]), "%s has no EBP frame" % name  # push ebp; mov ebp, esp
+        body = self.d[o:self.d.index(bytes([0x8B, 0xE5, 0x5D, 0xC3]), o)]  # mov esp, ebp; pop ebp; ret
+        top = 4
+        for i in range(len(body) - 2):
+            if body[i] == 0x8B and body[i + 1] & 0xC7 == 0x45 and body[i + 2] < 0x80:
+                top = max(top, body[i + 2])
+        return top + 4 - 8
+
     def imports(self) -> set:
         o, out = self.off(self.dirs[1][0]), set()
         while True:
@@ -77,6 +101,15 @@ def test_32_bit(pe):
 def test_exports_every_function_the_agent_calls(pe):
     missing = set(ezcad.C_SIGS) - pe.exports()
     assert not missing, "not exported: %s" % sorted(missing)
+
+
+@pytest.mark.parametrize("fname", ezcad.PEN_CALLS)
+def test_pen_calls_take_the_arguments_the_agent_passes(pe, fname):
+    """The manuals print these wrongly (docs/sdk-notes.md "Pen parameters"): the argument bytes in
+    C_SIGS must be what the laser's own DLL reads, or the DLL writes past our cells or reads garbage."""
+    size = {"double": 8}
+    expected = sum(size.get(a, 4) for a in ezcad.C_SIGS[fname][1])
+    assert pe.arg_bytes_read(fname) == expected
 
 
 def test_has_stop(pe):

@@ -53,6 +53,11 @@ class MarkModel(BaseModel):
     attempt_id: str
 
 
+class PensModel(BaseModel):
+    """Pen settings changed for the loaded job's run: {"1": {"power": 85}}; the rest as in the file."""
+    pens: Dict[str, Dict[str, float]] = {}
+
+
 class ImportModel(BaseModel):
     """A vector file (in the template folder) added to a template as one object, saved as OUT."""
     source: str
@@ -138,6 +143,10 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
         slots = [dump(sl) for sl in job.slots] if job.slots else None
         return c.load_job(job.job_id, job.template, job.values, fields, slots=slots, plate=job.plate,
                           align=job.align)
+
+    @app.post("/job/pens", dependencies=auth)
+    def job_pens(body: PensModel):
+        return c.set_pens(body.pens)
 
     @app.post("/job/align", dependencies=auth)
     def job_align(body: AlignModel):

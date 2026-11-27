@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import abc
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from ...common.align import ALIGN_POINTS, placed_box  # noqa: F401 - part of the driver interface
 
@@ -42,6 +42,25 @@ class Entity:
     pen: Optional[int] = None            # pen number 0..255; None = unknown
 
 
+# The laser settings of a pen, in the order and with the C types lmc1_GetPenParam writes them
+# (checked in the laser's own MarkEzd.dll, docs/sdk-notes.md "Pen parameters"). Units as the SDK:
+# speeds mm/s, power % (0-100), current A, frequency Hz, Q pulse and delays µs, point time ms.
+PEN_FIELDS = (
+    ("loops", "int"), ("speed", "double"), ("power", "double"), ("current", "double"), ("freq", "int"),
+    ("q_pulse", "double"), ("start_tc", "int"), ("laser_off_tc", "int"), ("end_tc", "int"), ("poly_tc", "int"),
+    ("jump_speed", "double"), ("jump_pos_tc", "int"), ("jump_dist_tc", "int"), ("end_comp", "double"),
+    ("acc_dist", "double"), ("point_time", "double"), ("pulse_point", "BOOL"), ("pulse_num", "int"),
+    ("fly_speed", "double"),
+)
+
+
+@dataclass
+class Pen:
+    """One pen of the loaded .ezd: its settings travel with the template file."""
+    no: int
+    params: Dict[str, float]             # PEN_FIELDS name -> value
+    name: Optional[str] = None           # None = the DLL cannot tell
+    disabled: Optional[bool] = None      # True: objects with this pen are not marked; None = unknown
 
 
 @dataclass
@@ -115,6 +134,15 @@ class Driver(abc.ABC):
         """Add a vector file (DXF, PLT, AI, ...) to what is loaded, as one object NAME: its ALIGN point
         (ALIGN_POINTS) on (x, y) mm, scaled by RATIO, marked with pen PEN, hatched or not."""
         raise DriverError("add_file", -3, "this driver cannot import files")
+
+    def pen(self, no: int) -> Pen:
+        """Settings of pen NO (0..255) in the loaded file."""
+        raise DriverError("pen", -3, "this driver cannot read pens")
+
+    def set_pen(self, no: int, params: Dict[str, float]) -> None:
+        """Write all PEN_FIELDS settings of pen NO into what is loaded (in memory: the next
+        load_ezd of the file has its own values again). Also switches the pen on (the DLL does)."""
+        raise DriverError("set_pen", -3, "this driver cannot write pens")
 
     @abc.abstractmethod
     def text_objects(self) -> List[TextObject]:

@@ -26,6 +26,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Dict, List, Optional
 
+from ..common import pens as pen_rules
 from ..common import states as S
 from ..common.preview import layout_svg, values_svg
 from ..common.validation import FieldSpec, validate_fields
@@ -112,6 +113,8 @@ class Attempt:
     # not_fired), error_code, error_message, started_at, finished_at.
     slots: List[Dict] = field(default_factory=list)
     align: Dict[str, float] = field(default_factory=dict)
+    # Pen settings changed for this run: {"1": {"power": [template value, value used]}}.
+    pens: Dict[str, Dict[str, list]] = field(default_factory=dict)
     done: threading.Event = field(default_factory=threading.Event, repr=False)
 
     @property
@@ -127,6 +130,7 @@ class Attempt:
         d["values"] = dict(self.values)
         d["slots"] = [dict(x) for x in self.slots]
         d["align"] = dict(self.align)
+        d["pens"] = {k: dict(v) for k, v in self.pens.items()}
         d["duration_ms"] = self.duration_ms
         d["finished"] = self.done.is_set()
         return d
@@ -143,6 +147,14 @@ class LoadedJob:
     # Alignment on top of each plate's place: shift dx/dy (mm), rotation angle (degrees) about
     # (cx, cy). Set at load (the template's saved value) and adjusted live with the red light.
     align: Dict[str, float] = field(default_factory=lambda: dict(NO_ALIGN))
+    # Pen settings changed for this run (set_pens), as {"1": {"power": [template value, value]}},
+    # and the file's own settings of every pen touched (all PEN_FIELDS), to put back or re-apply.
+    pens: Dict[str, Dict[str, list]] = field(default_factory=dict)
+    pen_base: Dict[int, Dict] = field(default_factory=dict)
+
+    def pen_params(self, no: int) -> Dict:
+        """All settings to write for pen NO: the file's, with this run's changes."""
+        return dict(self.pen_base[no], **{f: v[1] for f, v in self.pens.get(str(no), {}).items()})
 
     @property
     def values(self) -> Dict[str, str]:
@@ -186,6 +198,7 @@ class Controller:
         input_poll_seconds: float = 1.0,
         keep_attempts: int = 200,
         mark_timeout: Optional[float] = None,
+        pen_adjust: bool = False,
     ):
         self.driver = driver
         self.template_dir = os.path.abspath(template_dir)
@@ -202,6 +215,9 @@ class Controller:
         # Seconds per plate after which a mark that has not returned is ended (fault). Only needed
         # without the driver process, which kills itself on a hung mark (ProcessDriver.mark_timeout).
         self.mark_timeout = mark_timeout
+        # Pen settings may be changed for a run (lmc1_SetPenParam, in memory). Off until the smoke
+        # test's pen step has passed on this laser (laser.pen_adjust in the settings).
+        self.pen_adjust = pen_adjust
 
         self.worker = Worker()
         self._lock = threading.RLock()
@@ -351,7 +367,8 @@ class Controller:
                 "job_id": job.job_id, "template": job.template, "values": job.values,
                 "slots": [{"key": sl["key"], "values": sl["values"], "dx": sl["dx"], "dy": sl["dy"]}
                           for sl in job.slots],
-                "align": dict(job.align)},
+                "align": dict(job.align), "pens": {k: dict(v) for k, v in job.pens.items()}},
+            "pen_adjust": self.pen_adjust,
             "layout_supported": getattr(self.driver, "layout_supported", False),
             "current_attempt": cur.attempt_id if cur is not None and not cur.done.is_set() else None,
             "unacked_attempt": unacked.attempt_id if unacked else None,
@@ -499,6 +516,9 @@ class Controller:
             self.driver.load_ezd(path)
             for name, value in job.slots[0]["values"].items():
                 self.driver.set_text(name, value)
+            for no in job.pen_base:  # loading the file again brought its own pen settings back
+                if job.pens.get(str(no)):
+                    self.driver.set_pen(no, job.pen_params(no))
         return restore
 
     def _read_loaded(self) -> Dict:
@@ -510,7 +530,19 @@ class Controller:
             if e.code not in (-2, -3):
                 raise
             ents = None  # this DLL cannot tell: no layout checks
-        return {"objects": [asdict(o) for o in objects], "entities": ents}
+        return {"objects": [asdict(o) for o in objects], "entities": ents, "pens": self._read_pens(ents)}
+
+    def _read_pens(self, ents: Optional[List[Dict]]) -> Optional[List[Dict]]:
+        """Settings of the pens the objects use (they are part of the .ezd). None = not known."""
+        used = sorted({e["pen"] for e in ents or [] if e.get("pen") is not None})
+        if not used:
+            return None
+        try:
+            return [asdict(self.driver.pen(n)) for n in used]
+        except DriverError as e:
+            if e.code not in (-2, -3):
+                raise
+            return None  # this DLL or driver cannot read pens
 
     @_serialised
     def inspect_template(self, template: str, name_texts: bool = False) -> Dict:
@@ -747,6 +779,58 @@ class Controller:
         return self.status()
 
     @_serialised
+    def set_pens(self, pens: Dict) -> Dict:
+        """Change pen settings of the loaded job for this run: PENS gives every change wanted, as
+        {"1": {"power": 85}}; settings left out go back to the file's own. In memory only (the
+        file is not saved), so the next load has the template's values again.
+
+        Not with the red light on: the red-light loop holds the DLL. A pen switched off in the
+        file is refused, because writing it would switch it on.
+        """
+        if not self.pen_adjust:
+            raise AgentError(409, "pen adjustment is switched off on this laser (setting laser.pen_adjust, "
+                                  "after the smoke test's pen step)")
+        try:
+            want = pen_rules.clean_request(pens)
+        except ValueError as e:
+            raise AgentError(422, str(e))
+        with self._lock:
+            self._require(S.LOADED)
+            job = self.job
+            if job is None:
+                raise AgentError(409, "no job loaded")
+        touched = sorted(set(want) | {int(k) for k in job.pens})
+
+        def work():
+            base = dict(job.pen_base)
+            try:
+                for no in touched:  # every check before the first write
+                    if no not in base:
+                        p = self.driver.pen(no)
+                        if p.disabled:
+                            return 409, "pen %d is switched off in the template: it cannot be adjusted" % no
+                        base[no] = dict(p.params)
+                changes = {}
+                for no in touched:
+                    ch = {f: [base[no][f], v] for f, v in want.get(no, {}).items() if v != base[no][f]}
+                    self.driver.set_pen(no, dict(base[no], **{f: v[1] for f, v in ch.items()}))
+                    if ch:
+                        changes[str(no)] = ch
+            except DriverError as e:
+                if e.code in (-2, -3):  # this DLL or driver cannot: no fault, the board is fine
+                    return 501, str(e)
+                raise
+            job.pen_base, job.pens = base, changes
+            return None
+
+        refused = self._dll(work)
+        if refused:
+            raise AgentError(*refused)
+        log.info("pens of job %s for this run: %s", job.job_id, job.pens or "as in the template")
+        self._emit({"type": "state", **self.status()})
+        return self.status()
+
+    @_serialised
     def unload_job(self) -> Dict:
         with self._lock:
             self._require(S.LOADED, S.IDLE)
@@ -853,6 +937,7 @@ class Controller:
                 raise AgentError(409, "door is open")
         attempt = Attempt(attempt_id, job.job_id, job.template, dict(job.values), time.time())
         attempt.align = dict(job.align)
+        attempt.pens = {k: dict(v) for k, v in job.pens.items()}
         attempt.slots = [{"slot": i, "key": sl["key"], "values": dict(sl["values"]), "dx": sl["dx"], "dy": sl["dy"],
                           "result": None, "error_code": None, "error_message": None,
                           "started_at": None, "finished_at": None} for i, sl in enumerate(job.slots)]

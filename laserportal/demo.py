@@ -53,7 +53,8 @@ def main(root: str = "demo-data", open_browser: bool = False) -> None:
 
     # Like production: the (mock) DLL runs in a child process the agent can kill.
     driver = ProcessDriver("mock", {"mark_seconds": 3, "red_light_seconds": 0.3, "door_output_bit": 1, "door_bit": 0})
-    ctl = Controller(driver, tdir, door_input_bit=0, door_close_output_bit=1, door_close_pulse_ms=400, call_timeout=40)
+    ctl = Controller(driver, tdir, door_input_bit=0, door_close_output_bit=1, door_close_pulse_ms=400, call_timeout=40,
+                     pen_adjust=True)
     agent_server = uvicorn.Server(uvicorn.Config(create_agent_app(ctl, KEY), host="127.0.0.1", port=AGENT_PORT,
                                                  log_level="warning"))
     agent_thread = threading.Thread(target=agent_server.run, name="demo-agent", daemon=True)
@@ -113,13 +114,18 @@ def _run(ROOT, tdir, ctl, driver, open_browser):
     admin = {"username": "admin"}
     tag = portal.upload_template("tag_schild", json.dumps({"objects": [
         {"name": "TAG", "text": "FT-000", "box": [-20, 1, 20, 7], "pen": 1},
-        {"name": "RATING", "text": "DN50 PN40", "box": [-20, -7, 20, -2], "pen": 2}]}).encode(), admin)
+        {"name": "RATING", "text": "DN50 PN40", "box": [-20, -7, 20, -2], "pen": 2}],
+        "pens": {"1": {"power": 80.0, "speed": 800.0, "freq": 30000, "name": "Edelstahl tief"},
+                 "2": {"power": 60.0, "speed": 1200.0, "freq": 40000, "name": "Edelstahl"}}}).encode(), admin)
     portal.update_fields(tag["id"], [
         {"object_name": "TAG", "source_column": "tag", "max_length": 16},
         {"object_name": "RATING", "source_column": "=DN{dn} PN{pn} {material}", "max_length": 24},
     ])
     portal.update_layout(tag["id"], {"plate_width_mm": 50, "plate_height_mm": 20, "gap_mm": 5})
     portal.activate_template(tag["id"])
+    # The station may change these for a run (Laser button next to Ausrichten), within these ranges.
+    portal.save_pen_limits(tag["id"], {"1": {"power": [60, 95], "speed": [500, 1500], "loops": [1, 3]},
+                                       "2": {"power": [40, 80]}}, admin)
     portal.assign_part_type("TAG", "tag_schild")
 
     # One text object without a name (as often in files from SIC Laser PC): the upload names it T1.
@@ -128,7 +134,10 @@ def _run(ROOT, tdir, ctl, driver, open_browser):
         {"name": "TAG", "text": "FE-000", "box": [-25, 0, 5, 6], "pen": 1},
         {"name": "DN", "text": "DN50", "box": [-25, -8, 0, -2], "pen": 1},
         {"name": "", "text": "Made in Germany", "box": [-25, -14, 10, -10], "pen": 1},
-        {"name": "", "kind": "curve", "box": [10, -8, 28, 14], "pen": 3}]}).encode(), admin)
+        {"name": "", "kind": "curve", "box": [10, -8, 28, 14], "pen": 3}],
+        "pens": {"1": {"power": 70.0, "speed": 1000.0, "freq": 30000, "name": "Edelstahl"},
+                 "3": {"power": 35.0, "speed": 2000.0, "freq": 60000, "name": "Logo", "disabled": True}}}).encode(),
+        admin)
     portal.update_fields(blende["id"], [
         {"object_name": "T1", "source_column": "=Made in Germany", "variable": False},
         {"object_name": "SERIAL", "source_column": "serial", "max_length": 12},

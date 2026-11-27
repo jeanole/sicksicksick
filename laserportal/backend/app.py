@@ -66,6 +66,11 @@ class BatchLoadBody(BaseModel):
     include_marked: bool = False
 
 
+class PensBody(BaseModel):
+    """{"1": {"power": 85}}: pen settings for this run (station) or [from, to] ranges (template)."""
+    pens: Dict[str, Dict[str, Any]] = {}
+
+
 class AlignBody(BaseModel):
     dx: Optional[float] = None
     dy: Optional[float] = None
@@ -527,6 +532,16 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def align(body: AlignBody, _u: Dict = Depends(station_operator)):
         """Nudge the loaded job's alignment; the running red light shows the new position."""
         return portal.align(_dump(body))
+
+    @app.post("/api/pens")
+    def pens(body: PensBody, user: Dict = Depends(station_operator)):
+        """Pen settings of the loaded job for this run, within the template's ranges."""
+        return portal.set_pens(body.pens, user)
+
+    @app.put("/api/templates/{template_id}/pen-limits")
+    def template_pen_limits(template_id: int, body: PensBody, user: Dict = Depends(role("admin"))):
+        """Ranges in which the station may change this template's pen settings for a run."""
+        return portal.save_pen_limits(template_id, body.pens, user)
 
     @app.put("/api/templates/{template_id}/align")
     def template_align(template_id: int, body: AlignBody, user: Dict = Depends(station_operator)):

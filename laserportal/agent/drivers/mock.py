@@ -7,6 +7,9 @@ those are its text objects, otherwise it has one object named TEXT1.
 An object may also carry "kind" ("text", the default, or e.g. "curve", "file": not text),
 "box" ([min x, min y, max x, max y] in field mm) and "pen" (0..255). A name "" is an
 unnamed object, which text_objects() leaves out, as the real DLL does.
+
+"pens" ({"1": {"power": 80, "speed": 1000, "freq": 30000, "name": "Stahl", "disabled": false}, ...})
+sets pen settings (PEN_FIELDS names); every other pen has DEFAULT_PEN.
 """
 
 from __future__ import annotations
@@ -17,7 +20,13 @@ import threading
 from typing import Dict, List, Optional, Tuple
 
 from ...common.preview import values_svg
-from .base import Driver, DriverError, Entity, TestText, TextObject, placed_box
+from .base import PEN_FIELDS, Driver, DriverError, Entity, Pen, TestText, TextObject, placed_box
+
+# Settings of a pen the mock file does not mention (plausible values for a fiber laser).
+DEFAULT_PEN = {"loops": 1, "speed": 500.0, "power": 50.0, "current": 0.0, "freq": 20000, "q_pulse": 10.0,
+               "start_tc": 300, "laser_off_tc": 100, "end_tc": 300, "poly_tc": 100, "jump_speed": 4000.0,
+               "jump_pos_tc": 500, "jump_dist_tc": 100, "end_comp": 0.0, "acc_dist": 0.0, "point_time": 0.1,
+               "pulse_point": False, "pulse_num": 1, "fly_speed": 0.0}
 
 
 def dxf_extents(path: str) -> Optional[List[float]]:
@@ -86,6 +95,9 @@ class MockDriver(Driver):
         self._ents: List[Dict] = []    # objects of the loaded file: name, kind, text, variable, box, pen
         self._texts: Dict[str, str] = {}
         self._box = None
+        self._pens: Dict[str, Dict] = {}  # pens the loaded file sets ("1": {...}), as in the mock JSON
+        self._pen_mem: Dict[str, Dict] = {}  # pens written with set_pen since the last load (memory only)
+        self.pen_writes: List[Tuple[int, Dict]] = []  # every set_pen call, for tests
         self._stop = threading.Event()
 
     def _check(self, call: str) -> None:
@@ -121,17 +133,21 @@ class MockDriver(Driver):
             raise DriverError("load_ezd", 3, str(e))
         ents = None
         box = None
+        pens = {}
         try:
             data = json.loads(raw.decode("utf-8"))
             ents = [{"name": str(o.get("name") or ""), "kind": o.get("kind") or "text", "text": o.get("text", ""),
                      "variable": bool(o.get("variable", False)), "box": o.get("box"), "pen": o.get("pen", 0)}
                     for o in data.get("objects", [])]
             box = data.get("box")  # [minx, miny, maxx, maxy] of the layout, optional
+            pens = {str(k): dict(v) for k, v in (data.get("pens") or {}).items()}
         except (ValueError, UnicodeDecodeError, AttributeError, KeyError, TypeError):
             pass
         self._ents = ents or [{"name": "TEXT1", "kind": "text", "text": "", "variable": False, "box": None, "pen": 0}]
         self._texts = {e["name"]: e["text"] or "" for e in self._ents if e["name"] and e["kind"] == "text"}
         self._box = box if ents else None
+        self._pens = pens if ents else {}
+        self._pen_mem = {}  # like the DLL: the file's own pens again
 
     def make_test_file(self, path: str, objects: List[TestText]) -> None:
         """The mock's own .ezd format (JSON), as load_ezd reads it."""
@@ -187,6 +203,9 @@ class MockDriver(Driver):
         data = {"objects": objs}
         if self._box:
             data["box"] = self._box
+        pens = dict(self._pens, **self._pen_mem)  # like the DLL: what is in memory, written pens too
+        if pens:
+            data["pens"] = pens
         try:
             with open(path, "wb") as f:
                 f.write(json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"))
@@ -206,6 +225,24 @@ class MockDriver(Driver):
         self._ents.append({"name": name, "kind": "file", "text": "", "variable": False, "box": box, "pen": int(pen)})
         self.added_files.append({"path": path, "name": name, "x": x, "y": y, "align": align, "ratio": ratio,
                                  "pen": pen, "hatch": bool(hatch)})
+
+    def pen(self, no: int) -> Pen:
+        self._check("pen")
+        if not 0 <= int(no) <= 255:
+            raise DriverError("pen", 15, "invalid pen number")
+        given = self._pens.get(str(int(no)), {})
+        params = {f: given.get(f, DEFAULT_PEN[f]) for f, _ in PEN_FIELDS}
+        written = self._pen_mem.get(str(int(no)))
+        if written is not None:
+            return Pen(int(no), dict(written), str(given.get("name", "Default")), False)
+        return Pen(int(no), params, str(given.get("name", "Default")), bool(given.get("disabled", False)))
+
+    def set_pen(self, no: int, params) -> None:
+        self._check("set_pen")
+        if not 0 <= int(no) <= 255:
+            raise DriverError("set_pen", 15, "invalid pen number")
+        self._pen_mem[str(int(no))] = {f: params[f] for f, _ in PEN_FIELDS}  # KeyError: a setting missing
+        self.pen_writes.append((int(no), dict(self._pen_mem[str(int(no))])))
 
     def set_text(self, name: str, value: str) -> None:
         self._check("set_text")

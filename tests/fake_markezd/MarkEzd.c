@@ -12,6 +12,8 @@
  *   =TEXT       an unnamed text object
  *   ~           an unnamed non-text object
  * Special file names: "hang.ezd" never returns, "crash.ezd" crashes the process.
+ * Pens: every lmc1_LoadEzdFile resets all 256 pens to values that depend on the pen number
+ * (reset_pens); the signatures of the pen calls are those of the laser's own DLL.
  *
  * Environment variables:
  *   FAKE_MARK_MS     duration of one mark in ms (default 500)
@@ -45,6 +47,29 @@ static int g_pen[MAXE];
 static int g_has_box[MAXE];      /* 1 = g_box is set (objects added by lmc1_AddFileToLib) */
 static double g_box[MAXE][4];
 static int g_count = 0;
+
+/* One pen: the settings lmc1_GetPenParam / lmc1_SetPenParam carry, plus on/off. */
+typedef struct {
+    int loops; double speed, power, current; int freq; double q_pulse;
+    int start_tc, laser_off_tc, end_tc, poly_tc; double jump_speed; int jump_pos_tc, jump_dist_tc;
+    double end_comp, acc_dist, point_time; BOOL pulse_point; int pulse_num; double fly_speed;
+    BOOL disabled;
+} PEN;
+static PEN g_pens[256];
+
+static void reset_pens(void)
+{
+    int n;
+    for (n = 0; n < 256; n++) {
+        PEN *p = &g_pens[n];
+        p->loops = 1; p->speed = 100.0 * (n + 1); p->power = 10.0 + n; p->current = 0.0;
+        p->freq = 20000 + 1000 * n; p->q_pulse = 1.5 + n;
+        p->start_tc = 300; p->laser_off_tc = 100; p->end_tc = 300; p->poly_tc = 100 + n;
+        p->jump_speed = 4000.0; p->jump_pos_tc = 500; p->jump_dist_tc = 100;
+        p->end_comp = 0.0; p->acc_dist = 0.0; p->point_time = 0.1; p->pulse_point = FALSE; p->pulse_num = 1;
+        p->fly_speed = 0.0; p->disabled = FALSE;
+    }
+}
 
 static int env_int(const wchar_t *name, int dflt)
 {
@@ -105,6 +130,7 @@ API(int) lmc1_LoadEzdFile(wchar_t *strFileName)
 
     if (!g_init)
         return 11; /* LMC1_ERR_NOINITIAL */
+    reset_pens(); /* the pens come with the file */
     base = wcsrchr(strFileName, L'\\');
     base = base ? base + 1 : strFileName;
     if (wcscmp(base, L"hang.ezd") == 0)
@@ -308,6 +334,63 @@ API(int) lmc1_SetEntityName(int nEntityIndex, wchar_t *pEntName)
     if (nEntityIndex < 0 || nEntityIndex >= g_count || !pEntName)
         return 18;
     copy_out(g_names[nEntityIndex], pEntName);
+    return 0;
+}
+
+/* Pens, with the argument types the laser's own DLL has (docs/sdk-notes.md "Pen parameters"). */
+API(int) lmc1_GetPenParam(int nPenNo, int *nMarkLoop, double *dMarkSpeed, double *dPowerRatio, double *dCurrent,
+                          int *nFreq, double *dQPulseWidth, int *nStartTC, int *nLaserOffTC, int *nEndTC, int *nPolyTC,
+                          double *dJumpSpeed, int *nJumpPosTC, int *nJumpDistTC, double *dEndComp, double *dAccDist,
+                          double *dPointTime, BOOL *bPulsePointMode, int *nPulseNum, double *dFlySpeed)
+{
+    PEN *p;
+    if (nPenNo < 0 || nPenNo > 255)
+        return 15; /* LMC1_ERR_PENNO */
+    if (!g_init)
+        return 11;
+    p = &g_pens[nPenNo];
+    *nMarkLoop = p->loops; *dMarkSpeed = p->speed; *dPowerRatio = p->power; *dCurrent = p->current;
+    *nFreq = p->freq; *dQPulseWidth = p->q_pulse; *nStartTC = p->start_tc; *nLaserOffTC = p->laser_off_tc;
+    *nEndTC = p->end_tc; *nPolyTC = p->poly_tc; *dJumpSpeed = p->jump_speed; *nJumpPosTC = p->jump_pos_tc;
+    *nJumpDistTC = p->jump_dist_tc; *dEndComp = p->end_comp; *dAccDist = p->acc_dist; *dPointTime = p->point_time;
+    *bPulsePointMode = p->pulse_point; *nPulseNum = p->pulse_num; *dFlySpeed = p->fly_speed;
+    return 0;
+}
+
+/* Values, not references; like the real DLL it also switches the pen on. */
+API(int) lmc1_SetPenParam(int nPenNo, int nMarkLoop, double dMarkSpeed, double dPowerRatio, double dCurrent,
+                          int nFreq, double dQPulseWidth, int nStartTC, int nLaserOffTC, int nEndTC, int nPolyTC,
+                          double dJumpSpeed, int nJumpPosTC, int nJumpDistTC, double dEndComp, double dAccDist,
+                          double dPointTime, BOOL bPulsePointMode, int nPulseNum, double dFlySpeed)
+{
+    PEN *p;
+    if (nPenNo < 0 || nPenNo > 255)
+        return 15;
+    if (!g_init)
+        return 11;
+    p = &g_pens[nPenNo];
+    p->loops = nMarkLoop; p->speed = dMarkSpeed; p->power = dPowerRatio; p->current = dCurrent;
+    p->freq = nFreq; p->q_pulse = dQPulseWidth; p->start_tc = nStartTC; p->laser_off_tc = nLaserOffTC;
+    p->end_tc = nEndTC; p->poly_tc = nPolyTC; p->jump_speed = dJumpSpeed; p->jump_pos_tc = nJumpPosTC;
+    p->jump_dist_tc = nJumpDistTC; p->end_comp = dEndComp; p->acc_dist = dAccDist; p->point_time = dPointTime;
+    p->pulse_point = bPulsePointMode; p->pulse_num = nPulseNum; p->fly_speed = dFlySpeed;
+    p->disabled = FALSE;
+    return 0;
+}
+
+API(int) lmc1_GetPenDisableState(int nPenNo, BOOL *bDisableMark)
+{
+    if (nPenNo < 0 || nPenNo > 255)
+        return 15;
+    *bDisableMark = g_pens[nPenNo].disabled;
+    return 0;
+}
+
+API(int) lmc1_GetPenName(int nPenNo, wchar_t *sPenName)
+{
+    if (nPenNo < 0 || nPenNo > 255)
+        return 15;
+    swprintf(sPenName, NAMELEN, L"Pen %d", nPenNo);
     return 0;
 }
 

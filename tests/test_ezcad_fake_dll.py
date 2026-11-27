@@ -118,6 +118,30 @@ def test_entities_sizes_and_pens_also_of_unnamed_objects(env):
     d.close()
 
 
+def test_pen_settings_cross_the_boundary(env):
+    """GetPenParam fills int*, double* and BOOL* cells of the right width; SetPenParam takes values."""
+    from laserportal.agent.drivers.base import PEN_FIELDS, DriverError
+
+    path = env["tdir"] / "pens.ezd"
+    path.write_text("SERIAL=1\n", encoding="utf-8")
+    d = driver()
+    d.initialise()
+    d.load_ezd(str(path))
+    p = d.pen(3)  # the stand-in's pen n: power 10 + n, speed 100 (n + 1), freq 20000 + 1000 n, Q pulse 1.5 + n
+    assert (p.no, p.name, p.disabled) == (3, "Pen 3", False)
+    assert p.params["power"] == 13.0 and p.params["speed"] == 400.0 and p.params["freq"] == 23000
+    assert p.params["q_pulse"] == 4.5 and p.params["poly_tc"] == 103 and p.params["pulse_point"] is False
+    values = dict(p.params, power=55.5, q_pulse=7.25, freq=31000, pulse_num=4)
+    d._call("lmc1_SetPenParam", 3, *[values[f] for f, _ in PEN_FIELDS])  # what the smoke test does on the board
+    assert d.pen(3).params == values
+    d.load_ezd(str(path))
+    assert d.pen(3).params["power"] == 13.0  # the pens come with the file
+    with pytest.raises(DriverError) as e:
+        d.pen(256)
+    assert e.value.code == 15
+    d.close()
+
+
 def test_add_file_places_scales_and_saves(env):
     src = env["tdir"] / "logo.dxf"
     src.write_text("0\nEOF\n")

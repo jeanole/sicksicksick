@@ -74,6 +74,17 @@ C_SIGS = {
     # DXF import into a template (2018 manual p. 33): file, object name, x, y, z, align 0-8, ratio, pen, hatch.
     "lmc1_AddFileToLib": ("int", ["TCHAR*", "TCHAR*", "double", "double", "double", "int", "double", "int",
                                   "BOOL"]),
+    # Pens (2018 manual p. 19-24), as the laser's own DLL has them, not as the manuals print them
+    # (docs/sdk-notes.md "Pen parameters"): the Q pulse width is a double, SetPenParam takes values,
+    # GetPenDisableState writes through a BOOL*. Order of the settings: PEN_FIELDS below.
+    "lmc1_GetPenParam": ("int", ["int", "int*", "double*", "double*", "double*", "int*", "double*", "int*", "int*",
+                                 "int*", "int*", "double*", "int*", "int*", "double*", "double*", "double*", "BOOL*",
+                                 "int*", "double*"]),
+    "lmc1_SetPenParam": ("int", ["int", "int", "double", "double", "double", "int", "double", "int", "int", "int",
+                                 "int", "double", "int", "int", "double", "double", "double", "BOOL", "int",
+                                 "double"]),
+    "lmc1_GetPenDisableState": ("int", ["int", "BOOL*"]),
+    "lmc1_GetPenName": ("int", ["int", "TCHAR*"]),
 }
 # Not in every SDK version. Older MarkEzdDll.h copies have no lmc1_StopMark: there a running
 # mark is stopped through messages to the owner window passed to lmc1_Initial.
@@ -83,6 +94,16 @@ TEST_FILE_CALLS = ("lmc1_ClearEntLib", "lmc1_AddTextToLib", "lmc1_SaveEntLibToFi
 OPTIONAL |= set(TEST_FILE_CALLS) | {"lmc1_WritePort", "lmc1_GetOutPort"}  # only needed to create a test .ezd
 EDIT_CALLS = ("lmc1_SetEntityName", "lmc1_GetPenNumberFromEnt", "lmc1_AddFileToLib")
 OPTIONAL |= set(EDIT_CALLS)  # only for editing templates in the portal (upload naming, DXF import)
+PEN_CALLS = ("lmc1_GetPenParam", "lmc1_SetPenParam", "lmc1_GetPenDisableState", "lmc1_GetPenName")
+OPTIONAL |= set(PEN_CALLS)  # only for showing a template's pens (and, once this test passes, setting them)
+# The settings lmc1_GetPenParam writes, in order (same as PEN_FIELDS in laserportal/agent/drivers/base.py).
+PEN_FIELDS = (
+    ("loops", "int"), ("speed", "double"), ("power", "double"), ("current", "double"), ("freq", "int"),
+    ("q_pulse", "double"), ("start_tc", "int"), ("laser_off_tc", "int"), ("end_tc", "int"), ("poly_tc", "int"),
+    ("jump_speed", "double"), ("jump_pos_tc", "int"), ("jump_dist_tc", "int"), ("end_comp", "double"),
+    ("acc_dist", "double"), ("point_time", "double"), ("pulse_point", "BOOL"), ("pulse_num", "int"),
+    ("fly_speed", "double"),
+)
 # Where (x, y) sits on an object for nAlign 0..8 (2018 manual p. 30): fraction of width, height.
 ALIGN_POINTS = {0: (0.0, 0.0), 1: (0.5, 0.0), 2: (1.0, 0.0), 3: (1.0, 0.5), 4: (1.0, 1.0),
                 5: (0.5, 1.0), 6: (0.0, 1.0), 7: (0.0, 0.5), 8: (0.5, 0.5)}
@@ -260,6 +281,7 @@ class Dll:
         string = ctypes.c_char_p if ansi else ctypes.c_wchar_p
         types = {"int": ctypes.c_int, "void": None, "double": ctypes.c_double,
                  "double*": ctypes.POINTER(ctypes.c_double),
+                 "int*": ctypes.POINTER(ctypes.c_int), "BOOL*": ctypes.POINTER(wintypes.BOOL),
                  "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort),
                  "WORD": ctypes.c_ushort}
         for name, (ret, args) in C_SIGS.items():
@@ -291,6 +313,66 @@ class Dll:
         data = ctypes.c_ushort(0)
         self.call("lmc1_ReadPort", ctypes.byref(data))
         return data.value
+
+
+def read_pen(d: Dll, no: int):
+    """(code, {setting: value}) from lmc1_GetPenParam, one cell of the right C type per setting."""
+    from ctypes import wintypes
+
+    kinds = {"int": ctypes.c_int, "double": ctypes.c_double, "BOOL": wintypes.BOOL}
+    cells = [kinds[k]() for _, k in PEN_FIELDS]
+    code = d.call("lmc1_GetPenParam", no, *[ctypes.byref(c) for c in cells])
+    return code, {f: c.value for (f, _), c in zip(PEN_FIELDS, cells)}
+
+
+def pen_state(d: Dll, no: int):
+    from ctypes import wintypes
+
+    if not hasattr(d.dll, "lmc1_GetPenDisableState"):
+        return None
+    flag = wintypes.BOOL()
+    return bool(flag.value) if d.call("lmc1_GetPenDisableState", no, ctypes.byref(flag)) == 0 else None
+
+
+def pen_test(d: Dll, args) -> None:
+    """Read the pens the .ezd's objects use, write the same values back with lmc1_SetPenParam and read
+    again: equal values mean the signatures are right and the portal may one day set pens. In memory
+    only: the .ezd is loaded again at the end, nothing is saved, nothing is marked."""
+    if d.call("lmc1_LoadEzdFile", d.s(os.path.abspath(args.ezd))) != 0:
+        log("RESULT: loading the .ezd for the pen test failed")
+        return
+    pens = set()
+    for i in range(max(d.dll.lmc1_GetEntityCount(), 0)):
+        b = d.buf()
+        if d.dll.lmc1_GetEntityName(i, b) == 0 and d.text(b) and hasattr(d.dll, "lmc1_GetPenNumberFromEnt"):
+            n = d.dll.lmc1_GetPenNumberFromEnt(d.s(d.text(b)))
+            if 0 <= n <= 255:
+                pens.add(n)
+    for no in sorted(pens) or [0]:
+        name = d.buf(256)
+        if hasattr(d.dll, "lmc1_GetPenName") and d.dll.lmc1_GetPenName(no, name) == 0:
+            log("pen %d name %r" % (no, d.text(name)))
+        disabled = pen_state(d, no)
+        code, before = read_pen(d, no)
+        log("pen %d (switched off: %s): %s" % (no, disabled, before))
+        if code != 0:
+            log("RESULT: lmc1_GetPenParam(%d) failed with %d" % (no, code))
+            continue
+        if disabled:
+            log("pen %d is switched off: not written (lmc1_SetPenParam would switch it on)" % no)
+            continue
+        if not hasattr(d.dll, "lmc1_SetPenParam"):
+            log("RESULT: this DLL has no lmc1_SetPenParam: the portal can only show pens")
+            break
+        code = d.call("lmc1_SetPenParam", no, *[before[f] for f, _ in PEN_FIELDS])
+        _, after = read_pen(d, no)
+        diff = {f: (before[f], after[f]) for f, _ in PEN_FIELDS if before[f] != after[f]}
+        log("RESULT: pen %d written back (code %d): %s" % (no, code, "all %d settings the same -> the pen "
+            "signatures are right" % len(PEN_FIELDS) if not diff else "CHANGED %s -> report it, the portal must "
+            "not write pens" % diff))
+        if pen_state(d, no) is not False:
+            log("RESULT: pen %d is not reported as switched on after writing -> report it" % no)
+    d.call("lmc1_LoadEzdFile", d.s(os.path.abspath(args.ezd)))  # drop the in-memory changes
 
 
 def ent_size(d: Dll, name: str):
@@ -490,6 +572,11 @@ def smoke(args) -> None:
             log("RESULT: measure the marks: %.0f mm and %.0f mm right of the original position means the offset "
                 "is absolute (as the agent expects); %.0f mm and %.0f mm means it adds up -> report it"
                 % (args.pitch, 2 * args.pitch, args.pitch, 3 * args.pitch))
+
+        # Pens: read them, write the same values back, read again (in memory, no marking).
+        if hasattr(d.dll, "lmc1_GetPenParam") and ask(
+                "Pen test: read the pens of the .ezd, write the same values back and compare (nothing is saved)?"):
+            pen_test(d, args)
 
         # Template editing, as the portal does on upload and DXF import (on a copy, no marking).
         if any(hasattr(d.dll, f) for f in EDIT_CALLS) and ask(

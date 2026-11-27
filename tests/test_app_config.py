@@ -25,7 +25,7 @@ def test_values_set_on_site_are_no_longer_unclear(tmp_path):
     p = tmp_path / "laserportal.json"
     raw = AppConfig.write_default(str(p))
     raw["laser"].update({"door_input_bit": 3, "start_input_bit": 5, "field_width_mm": 110, "field_height_mm": 110,
-                         "door_close_output_bit": 2})
+                         "door_close_output_bit": 2, "pen_adjust": True})
     raw["backup"]["dir"] = r"\\srv\backup"
     p.write_text(json.dumps(raw), encoding="utf-8")
     cfg = AppConfig.load(str(p))
@@ -33,6 +33,7 @@ def test_values_set_on_site_are_no_longer_unclear(tmp_path):
     assert left == ["laser.ezcad_dir", "laser.board_owner_processes"]
     a, pc = cfg.agent(), cfg.portal()
     assert (a.door_input_bit, a.start_input_bit) == (3, 5) and pc.field_width_mm == 110.0
+    assert a.pen_adjust is True and AppConfig.load(str(p)).agent().pen_adjust is True
 
 
 def test_typos_are_refused(tmp_path):

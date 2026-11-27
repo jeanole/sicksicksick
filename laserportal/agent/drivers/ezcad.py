@@ -23,7 +23,7 @@ import threading
 import time
 from typing import List, Optional, Tuple
 
-from .base import Driver, DriverError, Entity, TestText, TextObject
+from .base import PEN_FIELDS, Driver, DriverError, Entity, Pen, TestText, TextObject
 
 # Return codes as remembered from MarkEzd.h. 0 = success.
 ERROR_NAMES = {
@@ -85,6 +85,17 @@ C_SIGS = {
     # DXF import into a template (2018 manual p. 33): file, object name, x, y, z, align 0-8, ratio, pen, hatch.
     "lmc1_AddFileToLib": ("int", ["TCHAR*", "TCHAR*", "double", "double", "double", "int", "double", "int",
                                   "BOOL"]),
+    # Pens (2018 manual p. 19-24), as the laser's own DLL has them, not as the manuals print them
+    # (docs/sdk-notes.md "Pen parameters"): the Q pulse width is a double, SetPenParam takes values,
+    # GetPenDisableState writes through a BOOL*. Order of the settings: PEN_FIELDS in drivers/base.py.
+    "lmc1_GetPenParam": ("int", ["int", "int*", "double*", "double*", "double*", "int*", "double*", "int*", "int*",
+                                 "int*", "int*", "double*", "int*", "int*", "double*", "double*", "double*", "BOOL*",
+                                 "int*", "double*"]),
+    "lmc1_SetPenParam": ("int", ["int", "int", "double", "double", "double", "int", "double", "int", "int", "int",
+                                 "int", "double", "int", "int", "double", "double", "double", "BOOL", "int",
+                                 "double"]),
+    "lmc1_GetPenDisableState": ("int", ["int", "BOOL*"]),
+    "lmc1_GetPenName": ("int", ["int", "TCHAR*"]),
 }
 # Not in every SDK version (see tools/smoke_test.py).
 OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam",
@@ -93,6 +104,12 @@ TEST_FILE_CALLS = ("lmc1_ClearEntLib", "lmc1_AddTextToLib", "lmc1_SaveEntLibToFi
 OPTIONAL |= set(TEST_FILE_CALLS) | {"lmc1_WritePort", "lmc1_GetOutPort"}  # only needed for test files
 # Only for editing templates in the portal; the portal says so when one is missing.
 OPTIONAL |= {"lmc1_SetEntityName", "lmc1_GetPenNumberFromEnt", "lmc1_AddFileToLib"}
+# A template's pens: shown in the portal, and changed for one run at the station (lmc1_SetPenParam,
+# in memory only; only with laser.pen_adjust, after the smoke test's round trip passed on the board).
+PEN_CALLS = ("lmc1_GetPenParam", "lmc1_SetPenParam", "lmc1_GetPenDisableState", "lmc1_GetPenName")
+OPTIONAL |= set(PEN_CALLS)
+# lmc1_GetPenName copies the name from a 256-character field of the pen.
+PEN_NAME_BUFFER = 256
 # Temporary name of an unnamed object while its size is read; given back to "" right after.
 PROBE_NAME = "__laserportal_probe_%d__"
 
@@ -138,6 +155,7 @@ class EzCadDriver(Driver):
         dll = (ctypes.CDLL if self.cdecl else ctypes.WinDLL)(self.dll_path)
         types = {"int": ctypes.c_int, "void": None, "double": ctypes.c_double,
                  "double*": ctypes.POINTER(ctypes.c_double),
+                 "int*": ctypes.POINTER(ctypes.c_int), "BOOL*": ctypes.POINTER(wintypes.BOOL),
                  "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": ctypes.c_char_p if self.ansi else ctypes.c_wchar_p,
                  "WORD*": ctypes.POINTER(ctypes.c_ushort),
                  "WORD": ctypes.c_ushort}
@@ -329,6 +347,39 @@ class EzCadDriver(Driver):
         self._need("lmc1_AddFileToLib")
         self._call("lmc1_AddFileToLib", self._s(os.path.abspath(path)), self._s(name), float(x), float(y), 0.0,
                    int(align), float(ratio), int(pen), bool(hatch))
+
+    def pen(self, no: int) -> Pen:
+        """lmc1_GetPenParam into one cell per setting, of exactly the C type the DLL writes."""
+        from ctypes import wintypes
+
+        self._need("lmc1_GetPenParam")
+        if not 0 <= int(no) <= 255:
+            raise DriverError("lmc1_GetPenParam", 15, ERROR_NAMES[15])
+        kinds = {"int": ctypes.c_int, "double": ctypes.c_double, "BOOL": wintypes.BOOL}
+        cells = [kinds[kind]() for _, kind in PEN_FIELDS]
+        self._call("lmc1_GetPenParam", int(no), *[ctypes.byref(c) for c in cells])
+        params = {}
+        for (field, kind), c in zip(PEN_FIELDS, cells):
+            params[field] = bool(c.value) if kind == "BOOL" else c.value
+        out = Pen(int(no), params)
+        dll = self._load()
+        if hasattr(dll, "lmc1_GetPenName"):
+            buf = self._buf(PEN_NAME_BUFFER)
+            if self._raw("lmc1_GetPenName", int(no), buf) == 0:
+                out.name = self._text(buf)
+        if hasattr(dll, "lmc1_GetPenDisableState"):
+            flag = wintypes.BOOL()
+            if self._raw("lmc1_GetPenDisableState", int(no), ctypes.byref(flag)) == 0:
+                out.disabled = bool(flag.value)
+        return out
+
+    def set_pen(self, no: int, params) -> None:
+        """lmc1_SetPenParam with every setting as a value of its C type (PEN_FIELDS order)."""
+        self._need("lmc1_SetPenParam")
+        if not 0 <= int(no) <= 255:
+            raise DriverError("lmc1_SetPenParam", 15, ERROR_NAMES[15])
+        conv = {"int": int, "double": float, "BOOL": bool}
+        self._call("lmc1_SetPenParam", int(no), *[conv[kind](params[field]) for field, kind in PEN_FIELDS])
 
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
         # lmc1_GetPrevBitmap returns an MFC CBitmap* in the public header copy, which is

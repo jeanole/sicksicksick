@@ -41,6 +41,9 @@ class AgentConfig:
     mark_timeout: float = 600.0              # longest single mark
     # Run the DLL in a child process that is killed when it hangs (risk table, section 11).
     isolate_driver: bool = True
+    # Pen settings (power, speed, ...) may be changed for a run at the station. Only after the smoke
+    # test's pen step said "the pen signatures are right" on this laser.
+    pen_adjust: bool = False
     log_dir: str = "data/logs"
     mock_mark_seconds: float = 2.0
 

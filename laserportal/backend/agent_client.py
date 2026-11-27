@@ -91,6 +91,9 @@ class AgentClient:
         return self._json("POST", "/job", json={"job_id": job_id, "template": template_file, "fields": fields,
                                                "slots": slots, "plate": plate, "align": align})
 
+    def set_pens(self, pens: Dict) -> Dict:
+        return self._json("POST", "/job/pens", json={"pens": pens})
+
     def align(self, values: Dict) -> Dict:
         return self._json("POST", "/job/align", json=values)
 
