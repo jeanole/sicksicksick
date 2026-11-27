@@ -63,6 +63,20 @@ def query_changes(conn, date_from: Optional[float] = None, date_to: Optional[flo
     return [dict(r) for r in conn.execute(sql, args)]
 
 
+# A cell starting with one of these is read by Excel as a formula ("=DN{dn} PN{pn}" is a normal
+# field source here, and order values are typed by people).
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_cell(v: Any) -> Any:
+    """A value for a CSV cell that Excel shows as text, never runs as a formula."""
+    if v is None:
+        return ""
+    if isinstance(v, str) and v.startswith(_FORMULA_START):
+        return "'" + v
+    return v
+
+
 def changes_csv(rows: List[Dict]) -> str:
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";")
@@ -71,5 +85,5 @@ def changes_csv(rows: List[Dict]) -> str:
     for r in rows:
         out = dict(r)
         out["ts"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(out["ts"])) if out.get("ts") else ""
-        w.writerow(["" if out.get(c) is None else out.get(c) for c in cols])
+        w.writerow([csv_cell(out.get(c)) for c in cols])
     return buf.getvalue()

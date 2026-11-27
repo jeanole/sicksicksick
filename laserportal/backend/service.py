@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -27,7 +28,7 @@ from . import dxf as dxf_tools
 from . import pens as pen_tools
 from . import plan as P
 from .agent_client import AgentClient, AgentRefused, AgentUnavailable
-from .changelog import log_change, query_changes
+from .changelog import csv_cell, log_change, query_changes
 from .db import Database
 from .source import LocalSource, SourceAdapter, SourceUnavailable
 
@@ -1235,6 +1236,16 @@ class Portal:
     DXF_MAX_BYTES = 20 * 1024 * 1024
 
     @staticmethod
+    def _remove_quietly(path: str) -> None:
+        """Delete a file the portal wrote; on Windows the DLL may still hold it (after a hang)."""
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log.warning("could not remove %s: %s", path, e)
+
+    @staticmethod
     def _dxf_params(p: Dict) -> Dict:
         out = {}
         for k, default in (("x", 0.0), ("y", 0.0), ("ratio", None)):
@@ -1242,6 +1253,8 @@ class Portal:
             try:
                 out[k] = default if v in (None, "") else float(v)
             except (TypeError, ValueError):
+                raise PortalError(422, "%s must be a number" % k)
+            if out[k] is not None and not math.isfinite(out[k]):  # "nan" passes every range test
                 raise PortalError(422, "%s must be a number" % k)
         if out["ratio"] is not None and not 0 < out["ratio"] <= 1000:
             raise PortalError(422, "scale must be greater than 0")
@@ -1331,16 +1344,22 @@ class Portal:
             name, prev, version, filename = self._next_version(target_name or t["name"])
             src = filename[:-4] + ".dxf"
             src_path = os.path.join(self.template_dir, src)
+            out_path = os.path.join(self.template_dir, filename)
+            if os.path.exists(out_path):
+                # No version has this file (it is the next one): left behind by an import that failed
+                # after the DLL saved it. The agent refuses to overwrite, so every retry would fail.
+                log.warning("removing %s, left behind by a failed import", filename)
+                self._remove_quietly(out_path)
             with open(src_path, "wb") as f:
                 f.write(data)
             try:
                 found = self.agent.import_file(t["ezd_file"], src, filename, p["object_name"], p["x"], p["y"],
                                                p["align"], p["ratio"], p["pen"], p["hatch"])
             except AgentUnavailable as e:
-                os.remove(src_path)
+                self._remove_quietly(src_path)
                 raise PortalError(503, "the agent is not running", str(e))
             except AgentRefused as e:
-                os.remove(src_path)
+                self._remove_quietly(src_path)
                 msg = e.body.get("error") if isinstance(e.body, dict) else None
                 if e.status_code == 409 and "not allowed in state" in (msg or ""):
                     raise PortalError(409, "the laser must be connected and Idle (Station → Verbinden): "
@@ -2156,6 +2175,11 @@ class Portal:
         if stale:
             raise PortalError(409, "stale", body={"error": "stale", "refs": stale})
         change = [r for r in refs if where[r][2]["template_name"] != target]
+        # Like the position's own template setting: not while an attempt has no result (it may be
+        # marking right now, and its job would be cancelled under it). A move within the group is fine.
+        busy = [r for r in change if self._ref_state(r)["busy"]]
+        if busy:
+            raise PortalError(409, "position %s has an attempt without result; resolve it first" % busy[0])
         need: Dict[str, List[str]] = {}
         supplied = body.get("values") or {}
         if change:
@@ -2365,7 +2389,7 @@ class Portal:
             for k in ("started_at", "finished_at"):
                 out[k] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(out[k])) if out[k] else ""
             out["values_marked"] = json.dumps(out["values_marked"], ensure_ascii=False)
-            w.writerow(["" if out.get(c) is None else out.get(c) for c in cols])
+            w.writerow([csv_cell(out.get(c)) for c in cols])
         return buf.getvalue()
 
     # ================================================================ station

@@ -600,6 +600,8 @@ class Controller:
             raise AgentError(422, "scale must be greater than 0")
         if not 0 <= int(pen) <= 255:
             raise AgentError(422, "pen must be 0..255")
+        if not all(math.isfinite(float(v)) for v in (x, y, ratio)):  # NaN passes every "abs(x) > limit" test
+            raise AgentError(422, "position and scale must be finite numbers")
         if abs(float(x)) > PLACE_LIMIT_MM or abs(float(y)) > PLACE_LIMIT_MM:
             raise AgentError(422, "position beyond %.0f mm" % PLACE_LIMIT_MM)
         restore = self._keep_loaded_job()
@@ -609,6 +611,9 @@ class Controller:
                 self.driver.load_ezd(base_path)
                 if name in {e.name for e in self.driver.entities()}:
                     return AgentError(409, "the template already has an object named %s" % name)
+                # entities() lends unnamed objects a name for a moment: if the DLL did not take the
+                # empty name back, that name must not be saved into the new file. Load it fresh.
+                self.driver.load_ezd(base_path)
                 try:
                     self.driver.add_file(src_path, name, float(x), float(y), int(align), float(ratio), int(pen),
                                          bool(hatch))
@@ -625,10 +630,21 @@ class Controller:
                 if restore:
                     restore()
 
-        res = self._dll(work)
+        def drop_out_file():
+            # Not left behind half-made: the portal would get "already exists" for every retry.
+            try:
+                if os.path.exists(out_path):
+                    os.remove(out_path)
+            except OSError as e:  # e.g. the DLL still holds it after a hang
+                log.warning("could not remove %s after a failed import: %s", out, e)
+
+        try:
+            res = self._dll(work)
+        except AgentError:
+            drop_out_file()
+            raise
         if isinstance(res, AgentError):
-            if os.path.exists(out_path):
-                os.remove(out_path)
+            drop_out_file()
             raise res
         return {"template": out, **res}
 

@@ -308,7 +308,13 @@ class EzCadDriver(Driver):
                 taken.add(cand)
                 n += 1
             else:
-                self._raw("lmc1_SetEntityName", idx, self._s(""))  # not text: leave it unnamed
+                code = self._raw("lmc1_SetEntityName", idx, self._s(""))  # not text: leave it unnamed
+                if code != 0:
+                    # It would keep CAND, and the next text object would get CAND too: two objects
+                    # of one name, saved into the template. Give up; the caller loads the file again.
+                    raise DriverError("lmc1_SetEntityName", code,
+                                      "%s; the empty name of a non-text object was not taken back, so "
+                                      "unnamed text objects cannot be named on this DLL" % ERROR_NAMES.get(code, ""))
         return given
 
     def entities(self) -> List[Entity]:
@@ -333,8 +339,11 @@ class EzCadDriver(Driver):
                 if has_pen:
                     pen = self._raw("lmc1_GetPenNumberFromEnt", self._s(probe))
                     ent.pen = pen if 0 <= pen <= 255 else None
-                if probe != name:
-                    self._raw("lmc1_SetEntityName", idx, self._s(""))
+                if probe != name and self._raw("lmc1_SetEntityName", idx, self._s("")) != 0:
+                    # The probe name stays on this object until the file is loaded again (callers
+                    # that save load it first): lend no more names.
+                    self._trace("!! %s kept its probe name: no more probing of unnamed objects" % probe)
+                    can_name = False
             out.append(ent)
         return out
 

@@ -461,3 +461,24 @@ def test_upgrade_puts_open_local_items_in_queue_once(tmp_path):
     with db.connect() as conn:
         assert sorted(r[0] for r in conn.execute("SELECT ref FROM queue_item")) == ["A/10", "B/10"]
         assert conn.execute("SELECT COUNT(*) FROM change_log WHERE area = 'queue'").fetchone()[0] == 2
+
+
+def test_move_to_another_template_refused_while_the_position_is_marking(env):
+    c = login(env["c"])
+    make_template(c)
+    make_mat_template(c)
+    r = order(c, "B1", 2, extra={"material": "1.4571"})
+    job = c.post("/api/jobs/from-source", json={"ref": r[0]}).json()
+    env["driver"].mark_seconds = 2
+    assert c.post("/api/jobs/%d/load" % job["id"]).status_code == 200
+    assert c.post("/api/jobs/%d/mark" % job["id"], json={}).status_code == 200
+    try:
+        resp = c.post("/api/plan/move", json={"refs": [r[0]], "template_name": "mat_plate", "run_index": 0,
+                                               "scope": "once"})
+        assert resp.status_code == 409 and "without result" in resp.json()["error"]
+        assert c.get("/api/jobs/%d" % job["id"]).json()["status"] != "Cancelled"
+        # Within its own group it may still move (nothing about the position changes).
+        resp = c.post("/api/plan/move", json={"refs": [r[0]], "template_name": "tag_plate", "after_ref": r[1]})
+        assert resp.status_code == 200, resp.text
+    finally:
+        env["ctl"].stop()

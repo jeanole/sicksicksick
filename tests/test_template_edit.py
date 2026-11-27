@@ -285,3 +285,47 @@ def test_dxf_import_refused_while_marking(portal):
     r = c.post("/api/templates/dxf", data=dxf_form(base["id"]), files={"file": ("logo.dxf", make_dxf())})
     assert r.status_code == 409
     ctl.stop()
+
+
+def test_dxf_position_must_be_a_finite_number(portal):
+    c, ctl = portal
+    base = upload(c, "plate", UNNAMED)
+    for bad in ({"x": "nan"}, {"y": "NaN"}, {"ratio": "nan"}, {"x": "inf"}):
+        r = c.post("/api/templates/dxf/check", data=dxf_form(base["id"], **bad), files={"file": ("l.dxf", make_dxf())})
+        assert r.status_code == 422, (bad, r.text)
+        r = c.post("/api/templates/dxf", data=dxf_form(base["id"], **bad), files={"file": ("l.dxf", make_dxf())})
+        assert r.status_code == 422, (bad, r.text)
+    assert ctl.driver.added_files == []
+    # The agent refuses it too (its API takes JSON NaN).
+    from laserportal.agent.controller import AgentError
+
+    with pytest.raises(AgentError) as e:
+        ctl.import_file(base["ezd_file"], base["ezd_file"], "x.ezd", "DXF1", float("nan"), 0.0)
+    assert e.value.status_code == 422
+
+
+def test_failed_dxf_import_leaves_no_file_that_blocks_the_next(portal, monkeypatch):
+    c, ctl = portal
+    base = upload(c, "plate", UNNAMED)
+    from laserportal.agent.drivers.base import DriverError
+
+    real_load = ctl.driver.load_ezd
+
+    def load(path):
+        if path.endswith("plate_v2.ezd"):
+            raise DriverError("load_ezd", 3, "cannot read the new file")
+        return real_load(path)
+
+    monkeypatch.setattr(ctl.driver, "load_ezd", load)
+    r = c.post("/api/templates/dxf", data=dxf_form(base["id"]), files={"file": ("l.dxf", make_dxf())})
+    assert r.status_code == 502
+    assert not os.path.exists(os.path.join(c.tdir, "plate_v2.ezd"))  # saved by the DLL, removed again
+    monkeypatch.setattr(ctl.driver, "load_ezd", real_load)
+    ctl.reset()
+    ctl.connect()
+    # A file left behind anyway (e.g. the DLL saved it after a hang): the portal clears it first.
+    with open(os.path.join(c.tdir, "plate_v2.ezd"), "wb") as f:
+        f.write(b"half")
+    r = c.post("/api/templates/dxf", data=dxf_form(base["id"]), files={"file": ("l.dxf", make_dxf())})
+    assert r.status_code == 200, r.text
+    assert r.json()["version"] == 2 and stored(c, r.json())["objects"][-1]["name"] == "DXF1"

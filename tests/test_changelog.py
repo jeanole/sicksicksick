@@ -69,3 +69,21 @@ def test_query_changes_filters_by_user_date_subject_prefix(tmp_path):
         out = changes_csv(query_changes(conn, subject="V27"))
     lines = out.strip().splitlines()
     assert lines[0].startswith("ts;username;area;subject;field") and len(lines) == 2 and "V27-1/10" in lines[1]
+
+
+def test_csv_cells_that_excel_would_run_as_formulas_are_text():
+    from laserportal.backend.changelog import csv_cell
+    from laserportal.backend.service import Portal
+
+    assert csv_cell("=DN{dn} PN{pn}") == "'=DN{dn} PN{pn}"
+    assert [csv_cell(v) for v in ("+1", "-x", "@SUM(A1)", "\tx", "FT-1", "", None, -5, 3.5)] == \
+        ["'+1", "'-x", "'@SUM(A1)", "'\tx", "FT-1", "", "", -5, 3.5]
+    out = changes_csv([{"ts": 0, "username": "anna", "area": "template", "subject": "plate", "field": "source_column",
+                        "old_value": None, "new_value": '=HYPERLINK("http://x","y")', "note": None, "id": 1}])
+    import csv
+    import io
+
+    row = list(csv.reader(io.StringIO(out), delimiter=";"))[1]
+    assert row[6] == '\'=HYPERLINK("http://x","y")'
+    hist = Portal.history_csv([{"started_at": 0, "finished_at": None, "order_no": "=1+1", "values_marked": {"T": "x"}}])
+    assert ";'=1+1;" in hist.splitlines()[1]
