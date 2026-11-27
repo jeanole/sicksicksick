@@ -24,7 +24,7 @@ from .system import LoggingDriver, make_board_owner_check, setup_call_log
 def build(cfg: AgentConfig) -> Controller:
     kwargs = dict(ezcad_dir=cfg.ezcad_dir, dll_name=cfg.dll_name, owner_window=cfg.owner_window,
                   calling_convention=cfg.calling_convention, string_encoding=cfg.string_encoding,
-                  mark_seconds=cfg.mock_mark_seconds)
+                  mark_seconds=cfg.mock_mark_seconds, trace_path=os.path.join(cfg.log_dir, "dll_trace.log"))
     if cfg.isolate_driver:
         driver = ProcessDriver(cfg.driver, kwargs, call_timeout=cfg.call_timeout, mark_timeout=cfg.mark_timeout)
         # The child kills itself on a hang first; the controller's own limit is a backstop.

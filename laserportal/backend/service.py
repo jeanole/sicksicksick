@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -120,9 +121,20 @@ class Portal:
             objects = None
         return self._register_template(name, version, filename, prev, user, objects)
 
+    # A real .ezd made once in SIC Laser PC and shipped with the program: the test template then
+    # needs no laser. Its named text objects must be exactly these (name, text in the file).
+    BUILTIN_TEST_EZD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_template", "test.ezd")
+    BUILTIN_TEST_OBJECTS = [{"name": "TAG", "text": "{tag}", "variable": False},
+                            {"name": "DN", "text": "DN{dn} PN{pn}", "variable": False}]
+
     def create_test_template(self, user: Dict) -> Dict:
-        """A template "test" whose .ezd the DLL writes: named text objects TAG and DN."""
+        """A template "test" with named text objects TAG and DN: the built-in .ezd if the program
+        has one (no laser needed), else written by the DLL."""
         name, prev, version, filename = self._next_version("test")
+        if os.path.isfile(self.BUILTIN_TEST_EZD):
+            shutil.copyfile(self.BUILTIN_TEST_EZD, os.path.join(self.template_dir, filename))
+            return self._register_template(name, version, filename, prev, user,
+                                           [dict(o) for o in self.BUILTIN_TEST_OBJECTS])
         try:
             objects = self.agent.make_test_template(filename)["objects"]
         except AgentUnavailable as e:

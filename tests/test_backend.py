@@ -384,3 +384,18 @@ def test_reread_keeps_mapping_and_reports_changes(env):
     assert {f["object_name"]: f["source_column"] for f in t2["fields"]} == {"SERIAL": "serial", "TAG": "tag"}
     a.post("/api/station/disconnect")
     assert a.post("/api/templates/%d/reread" % t["id"]).status_code == 409
+
+
+def test_builtin_test_template_needs_no_laser(env, tmp_path, monkeypatch):
+    from laserportal.backend.service import Portal
+
+    ezd = tmp_path / "test.ezd"
+    ezd.write_bytes(b"EZCADUNI-built-in")  # stands for the real file made in SIC Laser PC
+    monkeypatch.setattr(Portal, "BUILTIN_TEST_EZD", str(ezd))
+    a = login(env["station"], "admin", "admin-pass")
+    a.post("/api/station/disconnect")
+    r = a.post("/api/templates/test")
+    assert r.status_code == 200, r.text
+    t = r.json()
+    assert t["fields_read"] == 1 and {f["object_name"]: f["source_column"] for f in t["fields"]} == {"TAG": "tag", "DN": "=DN{dn} PN{pn}"}
+    assert t["problems"] == {}  # plain texts, confirmed: ready to use

@@ -20,6 +20,7 @@ import os
 import struct
 import sys
 import threading
+import time
 from typing import List, Optional, Tuple
 
 from .base import Driver, DriverError, TestText, TextObject
@@ -87,7 +88,8 @@ class EzCadDriver(Driver):
     name = "ezcad"
 
     def __init__(self, ezcad_dir: str, dll_name: str = "MarkEzd.dll", owner_window: str = "desktop",
-                 calling_convention: str = "cdecl", string_encoding: str = "unicode", **_ignored):
+                 calling_convention: str = "cdecl", string_encoding: str = "unicode", trace_path: str = "",
+                 **_ignored):
         if sys.platform != "win32":
             raise RuntimeError("the EzCad driver only runs on Windows")
         if struct.calcsize("P") != 4:
@@ -96,6 +98,8 @@ class EzCadDriver(Driver):
             raise ValueError("calling_convention must be stdcall or cdecl")
         if string_encoding not in ("unicode", "ansi"):
             raise ValueError("string_encoding must be unicode or ansi")
+        # Every DLL call, written BEFORE it runs: after a hang the last line names the call.
+        self.trace_path = trace_path
         self.ezcad_dir = os.path.abspath(ezcad_dir)
         self.dll_path = os.path.join(self.ezcad_dir, dll_name)
         self.owner_window = owner_window
@@ -145,8 +149,28 @@ class EzCadDriver(Driver):
     def _text(self, buf) -> str:
         return buf.value.decode("mbcs") if self.ansi else buf.value
 
+    def _trace(self, text: str) -> None:
+        if not self.trace_path:
+            return
+        try:
+            if os.path.exists(self.trace_path) and os.path.getsize(self.trace_path) > 5_000_000:
+                os.replace(self.trace_path, self.trace_path + ".1")
+            with open(self.trace_path, "a", encoding="utf-8") as f:
+                f.write("%s pid %d %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), text))
+        except OSError:
+            pass
+
+    def _raw(self, fname: str, *args):
+        """Call one DLL function, traced before and after."""
+        dll = self._load()
+        shown = ", ".join(repr(a) if isinstance(a, (str, int, float, bool)) or a is None else type(a).__name__ for a in args)
+        self._trace("-> %s(%s)" % (fname, shown))
+        out = getattr(dll, fname)(*args)
+        self._trace("<- %s = %r" % (fname, out))
+        return out
+
     def _call(self, fname: str, *args) -> int:
-        code = getattr(self._load(), fname)(*args)
+        code = self._raw(fname, *args)
         if code != 0:
             raise DriverError(fname, code, ERROR_NAMES.get(code, ""))
         return code
@@ -164,25 +188,25 @@ class EzCadDriver(Driver):
     def close(self) -> None:
         if self._dll is not None:
             with self._lock:
-                self._dll.lmc1_Close()
+                self._raw("lmc1_Close")
 
     def load_ezd(self, path: str) -> None:
         self._call("lmc1_LoadEzdFile", self._s(os.path.abspath(path)))
 
     def text_objects(self) -> List[TextObject]:
         dll = self._load()
-        count = dll.lmc1_GetEntityCount()
+        count = self._raw("lmc1_GetEntityCount")
         objects = []
         for idx in range(max(count, 0)):
             name_buf = self._buf()
-            if dll.lmc1_GetEntityName(idx, name_buf) != 0 or not self._text(name_buf):
+            if self._raw("lmc1_GetEntityName", idx, name_buf) != 0 or not self._text(name_buf):
                 continue  # unnamed objects cannot be filled by name
             name = self._text(name_buf)
             if not hasattr(dll, "lmc1_GetTextByName"):  # 2009 SDK: cannot tell text objects apart
                 objects.append(TextObject(name, None, None))
                 continue
             text_buf = self._buf()
-            if dll.lmc1_GetTextByName(self._s(name), text_buf) != 0:
+            if self._raw("lmc1_GetTextByName", self._s(name), text_buf) != 0:
                 continue  # named, but not a text object (NOTTEXT)
             # The SDK gives no reliable flag for variable text (serial/date); the
             # admin confirms it on upload. TODO: check MarkEzd.h for such a call.
@@ -220,7 +244,7 @@ class EzCadDriver(Driver):
         # Treated as an absolute transform parameter, applied at the next mark; the smoke
         # test's layout step confirms it is not cumulative on the real DLL. The manual gives
         # the angle in radians (p. 3): "rotated around the appointed center, and then move".
-        self._dll.lmc1_SetRotateMoveParam(float(dx), float(dy), float(cx), float(cy),
+        self._raw("lmc1_SetRotateMoveParam", float(dx), float(dy), float(cx), float(cy),
                                           math.radians(float(angle_deg)))
 
     def layout_center(self):
@@ -230,7 +254,7 @@ class EzCadDriver(Driver):
         box = None
         for o in self.text_objects():
             v = [ctypes.c_double() for _ in range(5)]
-            if dll.lmc1_GetEntSize(self._s(o.name), *[ctypes.byref(x) for x in v]) != 0:
+            if self._raw("lmc1_GetEntSize", self._s(o.name), *[ctypes.byref(x) for x in v]) != 0:
                 continue
             b = [x.value for x in v[:4]]
             box = b if box is None else [min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3])]
@@ -256,7 +280,7 @@ class EzCadDriver(Driver):
             # which message is unknown. Get a current SDK instead (README, milestone 1).
             raise DriverError("lmc1_StopMark", -2, "this MarkEzd.dll has no lmc1_StopMark")
         with self._lock:
-            self._dll.lmc1_StopMark()
+            self._raw("lmc1_StopMark")
 
     def read_inputs(self) -> int:
         data = ctypes.c_ushort(0)
