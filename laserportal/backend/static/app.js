@@ -570,12 +570,14 @@ async function activeTemplates() {
 // The body of a failed call ({error, missing, refs}), whether the server sends it flat or under "detail".
 // Load onto the laser. If another person's job is loaded, ask before taking the laser over
 // (their page then cannot mark any more: the server checks what is loaded). Resolves null if not.
-async function loadOnLaser(url, body) {
+// auto: loading by itself on opening a page – then never ask, just leave the other job loaded.
+async function loadOnLaser(url, body, { auto = false } = {}) {
   try {
     return await api("POST", url, body);
   } catch (e) {
-    const b = errBody(e);
+    const b = (e && e.data && typeof e.data === "object") ? e.data : {};  // {error, job_id, by, at}
     if (b.error !== "loaded_by_other") throw e;
+    if (auto) return null;
     const run_ = /^B(\d+)$/.exec(b.job_id || "");
     const what = run_ ? tf("loadedRun", { id: run_[1], n: "?" }).replace(/ · .*$/, "") : loadedNames[b.job_id] || tf("loadedJob", { id: b.job_id });
     const ok = await ask({ title: t("takeOverTitle"), body: tf("takeOverBody", { job: what, by: b.by, at: fmtTime(b.at) }),
@@ -1305,7 +1307,7 @@ async function viewBatch(id) {
   const otherLoaded = agent && agent.state === "Loaded" && (!agent.job || agent.job.job_id !== key);
   if (station && agent && (agent.state === "Idle" || otherLoaded) && !b.jobs.every((j) => ["Marked", "Cancelled"].includes(j.status))
       && !b.jobs.some((j) => Object.keys(j.validation).length)) {
-    run(() => loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: false }))();
+    run(() => loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: false }, { auto: true }))();
   }
 }
 
@@ -1686,7 +1688,7 @@ async function viewJob(id) {
   const otherLoaded = agent && agent.state === "Loaded" && (!agent.job || agent.job.job_id !== String(job.id));
   if (station && agent && (agent.state === "Idle" || otherLoaded) && !Object.keys(job.validation).length
       && ["Open", "Failed", "Marked"].includes(job.status)) {
-    run(() => loadOnLaser(`/api/jobs/${job.id}/load`))();
+    run(() => loadOnLaser(`/api/jobs/${job.id}/load`, undefined, { auto: true }))();
   }
 }
 
