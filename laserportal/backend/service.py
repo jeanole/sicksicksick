@@ -196,7 +196,7 @@ class Portal:
                    if o.get("barcode") is not None or o.get("font")]
         return json.dumps({"entities": found.get("entities"), "renamed": found.get("renamed") or [],
                            "naming": found.get("naming"), "pens": found.get("pens"), "objects": objects or None,
-                           "at": time.time()})
+                           "original": found.get("original"), "at": time.time()})
 
     def list_templates(self) -> Dict:
         with self.db.connect() as conn:
@@ -355,10 +355,21 @@ class Portal:
             t = self._template(conn, template_id)
         if t["file_missing"] or t["changed_on_disk"]:
             raise PortalError(409, "the .ezd file is missing or was changed outside the portal: upload it as a new version")
+        with self.db.connect() as conn:
+            # A version that has marked parts keeps its file exactly as it was: naming would save
+            # it through the DLL, and the history would point at a file that is not the one marked.
+            marked_with = conn.execute("SELECT 1 FROM mark_log WHERE template_id = ? LIMIT 1",
+                                       (template_id,)).fetchone() is not None
         try:
-            found = self.agent.inspect_template(t["ezd_file"], name_texts=True)
+            found = self.agent.inspect_template(t["ezd_file"], name_texts=not marked_with)
         except (AgentUnavailable, AgentRefused) as e:
             raise PortalError(409, "the laser must be connected and Idle to read the fields (Station → Verbinden)", str(e))
+        if marked_with:
+            unnamed = sum(1 for e in found.get("entities") or [] if not e.get("name") and e.get("text"))
+            if unnamed:
+                found["naming"] = ("%d unnamed text object(s) not named: this version has been marked with, so "
+                                   "its .ezd stays as it is. Upload the .ezd again as a new version to name them."
+                                   % unnamed)
         objects, renamed = found["objects"], found.get("renamed") or []
         with self._fields_lock, self.db.connect() as conn:
             keep = {f["object_name"]: f for f in self._fields(conn, template_id)}

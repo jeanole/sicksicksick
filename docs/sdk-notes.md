@@ -89,7 +89,9 @@ Facts taken from the manual:
 - **Template upload (naming):** an unnamed object can only be asked by name (`lmc1_GetTextByName`,
   `lmc1_GetEntSize`, `lmc1_GetPenNumberFromEnt`), so the agent names it with `lmc1_SetEntityName`
   first: a text object keeps the name (T1, T2, … skipping names in use), any other object gets `""`
-  back. With names given, the file is saved (`lmc1_SaveEntLibToFile`) and becomes the version.
+  back. With names given, the file is saved (`lmc1_SaveEntLibToFile`) and becomes the version; the
+  file as uploaded is kept next to it as `<file>.orig` first. A version that has marked parts is
+  never saved over: "read again" then only reads, and says how many text objects are unnamed.
   **Not verified on the board:** that `lmc1_SetEntityName(i, "")` really clears a name, and that a
   saved file keeps everything else (fonts, pens, hatch). The smoke test's template editing step checks both.
 - **DXF import:** `lmc1_AddFileToLib` into the loaded base template, then `lmc1_SaveEntLibToFile` to a

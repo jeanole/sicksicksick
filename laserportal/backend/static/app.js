@@ -299,7 +299,7 @@ Object.assign(T.en, {
 /* Template upload naming, layout warnings, DXF import. */
 Object.assign(T.de, {
   renamedToast: "Unbenannte Textobjekte haben Namen bekommen: {names}. Sie können jetzt gefüllt werden.",
-  renamedNote: "Beim Lesen benannt (in der .ezd dieser Version gespeichert): {names}.",
+  renamedNote: "Beim Lesen benannt (in der .ezd dieser Version gespeichert): {names}.", originalKept: "Die Datei wie hochgeladen liegt daneben als {file}.",
   namingFailed: "Unbenannte Textobjekte konnten nicht benannt werden: {msg}",
   layoutWarn: "Hinweise zur Lage", layoutWarnHint: "Nur Hinweise: die Vorlage kann trotzdem aktiviert werden.",
   "w.outside_field": "{obj} liegt außerhalb des Linsenfelds {fw} × {fh} mm (x {x0} … {x1}, y {y0} … {y1} mm).",
@@ -350,7 +350,7 @@ Object.assign(T.de, {
 });
 Object.assign(T.en, {
   renamedToast: "Unnamed text objects were given names: {names}. They can be filled now.",
-  renamedNote: "Named when read (saved in this version's .ezd): {names}.",
+  renamedNote: "Named when read (saved in this version's .ezd): {names}.", originalKept: "The file as uploaded is kept next to it as {file}.",
   namingFailed: "Unnamed text objects could not be named: {msg}",
   layoutWarn: "Layout notes", layoutWarnHint: "Notes only: the template can still be activated.",
   "w.outside_field": "{obj} lies outside the {fw} × {fh} mm lens field (x {x0} … {x1}, y {y0} … {y1} mm).",
@@ -2373,7 +2373,7 @@ async function viewTemplate(id) {
         <p><span class="val">${esc(tp.ezd_file)}</span> <span class="muted small-text">(${esc(tp.file_hash.slice(0, 12))})</span></p>
         ${probs.file ? `<div class="warn bad">${esc(/missing/.test(probs.file) ? t("probFileMissing") : t("probFileChanged"))}</div>` : ""}
         ${tp.fields_read ? "" : `<div class="warn">${esc(t("fieldsPendingHint"))}</div>`}
-        ${insp.renamed && insp.renamed.length ? `<p class="muted small-text">${esc(tf("renamedNote", { names: insp.renamed.join(", ") }))}</p>` : ""}
+        ${insp.renamed && insp.renamed.length ? `<p class="muted small-text">${esc(tf("renamedNote", { names: insp.renamed.join(", ") }))}${insp.original ? " " + esc(tf("originalKept", { file: insp.original })) : ""}</p>` : ""}
         ${insp.naming ? `<div class="warn">${esc(tf("namingFailed", { msg: insp.naming }))}</div>` : ""}
         <button id="reread" class="small">${tp.fields_read ? t("reread") : t("readFields")}</button></section>
       <section class="card">${stepHead(2, "tplStep2")}

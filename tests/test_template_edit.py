@@ -114,6 +114,39 @@ def test_reread_names_them_too_and_keeps_the_version(portal):
     assert any("named T2, T3" in (x["note"] or "") for x in changes(c) if x["field"] == "fields")
 
 
+def test_the_file_as_uploaded_is_kept_before_the_dll_saves_over_it(portal):
+    c, ctl = portal
+    t = upload(c, "plate", UNNAMED)
+    orig = os.path.join(c.tdir, t["ezd_file"] + ".orig")
+    with open(orig, "rb") as f:
+        assert f.read() == UNNAMED  # byte for byte what SIC Laser PC wrote
+    assert t["inspection"]["original"] == t["ezd_file"] + ".orig"
+    assert ctl.list_template_files() == [t["ezd_file"]]  # the .orig is never offered as a template
+
+
+def test_reread_of_a_version_marked_with_leaves_its_file_alone(portal):
+    c, ctl = portal
+    assert c.post("/api/station/disconnect").status_code == 200
+    t = upload(c, "used", UNNAMED)  # not read yet: the file is still as uploaded
+    path = os.path.join(c.tdir, t["ezd_file"])
+    with ctl_db(c) as conn:  # as if a part had been marked with this version
+        conn.execute("INSERT INTO job (template_id, field_values, status, created_at) VALUES (?, '{}', 'Marked', 0)",
+                     (t["id"],))
+        jid = conn.execute("SELECT max(id) FROM job").fetchone()[0]
+        conn.execute("INSERT INTO mark_log (job_id, attempt_id, entry, timestamp, operator, template_id,"
+                     " template_version, values_marked, app_version) VALUES (?, 'a.0', 'started', 0, 'op', ?, ?, '{}', 't')",
+                     (jid, t["id"], t["version"]))
+    ctl.connect()
+    out = c.post("/api/templates/%d/reread" % t["id"])
+    assert out.status_code == 200, out.text
+    out = out.json()
+    with open(path, "rb") as f:
+        assert f.read() == UNNAMED  # not saved through the DLL
+    assert out["renamed"] == [] and not out["changed_on_disk"]
+    assert "2 unnamed text object(s) not named" in out["inspection"]["naming"]
+    assert not os.path.exists(path + ".orig")
+
+
 def ctl_db(c):
     return c.app.state.portal.db.connect()
 
