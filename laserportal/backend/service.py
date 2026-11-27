@@ -1152,15 +1152,19 @@ class Portal:
             ref = conn.execute("SELECT source_ref FROM job WHERE id = ?", (s["job_id"],)).fetchone()["source_ref"]
             if set_job_status and result == S.RESULT_MARKED and ref:
                 self._clear_once(conn, ref, None, "marked (job #%d)" % s["job_id"])
-        if set_job_status and result == S.RESULT_MARKED and ref:
+            local = isinstance(self.source, LocalSource)
+            if set_job_status and result == S.RESULT_MARKED and ref and local and self.source.close_on_mark:
+                # The portal's own orders: the position leaves the queue in the same step as the job
+                # becomes Marked, so no page ever shows one without the other.
+                if self.source.is_open(ref, conn=conn):
+                    self.source.set_open(ref, False, conn=conn)
+                    log_change(conn, "system", "order", ref, "open", True, False, note="marked")
+        if set_job_status and result == S.RESULT_MARKED and ref and not local:
             try:
-                was_open = isinstance(self.source, LocalSource) and self.source.is_open(ref)
-                self.source.on_marked(ref)  # the local source takes the item out of the queue
-                if was_open and self.source.is_open(ref) is False:
-                    with self.db.connect() as conn:
-                        log_change(conn, "system", "order", ref, "open", True, False, note="marked")
+                self.source.on_marked(ref)  # an external source: read-only (nothing happens) or its own way
             except Exception:  # noqa: BLE001 - the log entry is what matters
                 log.exception("source could not record the mark of %s", ref)
+        if set_job_status and result == S.RESULT_MARKED and ref:
             try:
                 with self.db.connect() as conn:
                     j = conn.execute("SELECT order_no FROM job WHERE source_ref = ? AND order_no IS NOT NULL LIMIT 1",

@@ -105,6 +105,7 @@ Object.assign(T.de, {
   "err.3": "Die Steuerkarte ließ sich nicht öffnen. USB-Kabel und Strom der XLbox prüfen, dann „Neu verbinden“.",
   "err.4": "Keine Steuerkarte gefunden. USB-Kabel und Strom der XLbox prüfen, dann „Neu verbinden“.",
   "err.hang": "Der Laser hat nicht geantwortet. „Neu verbinden“; hilft das nicht, das Programm neu starten.",
+  "err.dllLoad": "MarkEzd.dll ließ sich nicht laden. Unter Einstellungen den Ordner von SIC Laser PC angeben (die DLL braucht ihre Begleitdateien dort) oder „Automatisch einrichten“ nutzen.",
   "err.generic": "„Neu verbinden“ versuchen. Die genaue Meldung steht unter „Technische Angaben“.",
   "err.unreachable": "Der Laserdienst läuft nicht. SickShitServer über das Symbol in der Taskleiste neu starten.",
   notReady: "Der Laser ist nicht verbunden. Oben auf „Verbinden“ tippen.",
@@ -157,6 +158,7 @@ Object.assign(T.en, {
   "err.3": "The controller could not be opened. Check the XLbox's USB cable and power, then Reconnect.",
   "err.4": "No controller found. Check the XLbox's USB cable and power, then Reconnect.",
   "err.hang": "The laser did not answer. Reconnect; if that does not help, restart the program.",
+  "err.dllLoad": "MarkEzd.dll could not be loaded. In Settings, give the SIC Laser PC folder (the DLL needs its companion files there), or use Set up automatically.",
   "err.generic": "Try Reconnect. The exact message is under Technical details.",
   "err.unreachable": "The laser service is not running. Restart SickShitServer from its taskbar icon.",
   notReady: "The laser is not connected. Tap Connect at the top.",
@@ -484,7 +486,13 @@ function explainError(a) {
   if (!le) return "";
   const known = { 1: "err.1", 2: "err.2", 3: "err.3", 4: "err.4" }[le.code];
   if (known) return t(known);
-  if (le.code === -1 || /no answer|not respond|did not return/i.test(le.message || "")) return t("err.hang");
+  const m = le.message || "";
+  // MarkEzd.dll itself could not be loaded (missing, its companion files missing, 64/32-bit): code -1
+  // like a hang, but "Neu verbinden" cannot help – the folder setting or the files must be fixed.
+  if (/Failed to load dynlib|WinError (126|193)|could not find module|not a valid Win32|cannot load library|MarkEzd\.dll not found/i.test(m)) {
+    return t("err.dllLoad");
+  }
+  if (le.code === -10 || le.call === "worker" || /no answer|not respond|did not return|did not end/i.test(m)) return t("err.hang");
   return t("err.generic");
 }
 
