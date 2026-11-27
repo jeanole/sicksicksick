@@ -214,6 +214,9 @@ MIGRATIONS = {
     "job": [("batch_id", "INTEGER REFERENCES batch(id)"), ("slot", "INTEGER")],
     # Order status: review, hold, ready, progress, done. NULL = ready (orders from before it existed).
     "order_plan": [("status", "TEXT")],
+    # Only this named object of the layout was marked (Station: one object); NULL = the whole layout.
+    # Such an attempt does not make the plate marked.
+    "mark_log": [("entity", "TEXT")],
 }
 
 

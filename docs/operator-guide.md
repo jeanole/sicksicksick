@@ -41,6 +41,15 @@ gelten wieder die Werte der Vorlage, **Vorlage-Werte** setzt sie sofort zurück.
 im Verlauf nennt die benutzten Werte. Die Taste fehlt, wenn die Vorlage keine Bereiche hat oder
 die Stiftänderung an diesem Laser ausgeschaltet ist.
 
+## Rotlicht genauer, ein Objekt allein, Stifte aus
+
+Unter **Rotlicht** wählt **Rotlicht zeigt** den **Rahmen** um alles oder die **Konturen** selbst,
+**Objekt** ein einzelnes Objekt der Vorlage (oder alle). Läuft das Rotlicht, wechselt es sofort.
+Ist ein Objekt gewählt, lasert **Nur dieses Objekt lasern** nur dieses (z. B. ein Feld, das zu
+schwach kam). Der Auftrag bleibt geladen und gilt danach nicht als gelasert; der Verlauf nennt
+das Objekt. **Stifte ausschalten …** lässt für diesen Durchgang alle Objekte eines Stifts weg
+(z. B. ein Logo, das schon auf dem Teil ist); ein gelber Hinweis zeigt es, der Verlauf auch.
+
 ## Mehrere Schilder in einem Durchgang
 
 1. **Warteschlange:** oben die **Vorlage** wählen, die gewünschten Zeilen ankreuzen
@@ -72,6 +81,8 @@ aus der Warteschlange; unter „erledigte zeigen“ bleiben sie sichtbar.
 | Quelldatenbank nicht erreichbar | Weiter mit **Manuelle Eingabe**. |
 | Auftrag soll nicht markiert werden | **Auftrag abbrechen**. |
 | Layout in SIC Laser PC ändern | Admin: Station → **Freigeben**, dann SIC Laser PC öffnen. Danach SIC Laser PC schließen und **Verbinden**. |
+| „Laserquelle nicht bereit" | Schlüsselschalter, Not-Aus und Aufwärmzeit der Laserquelle prüfen; Station → **Neu lesen**. |
+| Feldgröße oder Strichstärke prüfen | Admin an der Maschine: Station → **Testbrand** (Linie, Punkt, Kreuze, Prüfmuster) auf Ausschuss, nachmessen. |
 
 Nur der Browser an der Maschine kann markieren. Im Büro lassen sich Aufträge vorbereiten
 und der **Verlauf** (mit CSV-Export) ansehen.
@@ -148,6 +159,14 @@ apply to this run only: the next load has the template's values again, and **Tem
 resets them at once. Every attempt in history lists the values used. The button is missing when
 the template has no ranges or pen changes are switched off for this laser.
 
+**Red light, one object, pens off.** Under **Red light**, **Red light shows** chooses the
+**Frame** around everything or the **Shapes** themselves, **Object** a single object of the
+template (or all). While the red light runs it switches at once. With an object chosen, **Mark
+this object only** marks just that one (e.g. a field that came out too faint). The job stays
+loaded and does not count as marked; history names the object. **Switch pens off …** leaves out
+every object of a pen for this run (e.g. a logo already on the part); a yellow note shows it,
+and so does history.
+
 ## Several plates in one run
 
 1. **Queue:** choose the **template** at the top, tick the rows (or all, in the table header).
@@ -178,6 +197,8 @@ values, **Save** – or **import** a CSV file from Excel. Marked positions leave
 | Source database unreachable | Carry on with **Manual entry**. |
 | Job must not be marked | **Cancel job**. |
 | Change a layout in SIC Laser PC | Admin: Station → **Release**, then open SIC Laser PC. Afterwards close it and **Connect**. |
+| "Laser source not ready" | Check the laser source's key switch, emergency stop and warm-up; Station → **Read again**. |
+| Check the field size or line width | Admin at the machine: Station → **Test burn** (line, point, crosses, check pattern) on scrap, then measure. |
 
 Only the browser at the machine can mark. Office PCs can prepare jobs and read **History**
 (with CSV export).

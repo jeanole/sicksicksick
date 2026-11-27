@@ -318,6 +318,12 @@ h2.step .num { display:grid; place-items:center; width:30px; height:30px; border
 .pens td.chg { font-weight:700; }
 .pens tr.off td { color:var(--muted); }
 .flow .pensbtn { width:100%; margin-top:8px; }
+.flow .redextra { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+.flow .redextra label { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.flow .redextra select { flex:1; max-width:60%; }
+.flow .redextra button { width:100%; }
+.flow .redextra p { margin:0; }
+.kv td.warnval { color:var(--stop); font-weight:600; }
 .confirm { margin-top:12px; gap:10px; align-items:flex-start; font-weight:600; color:var(--ink); }
 .confirm input { flex:none; margin-top:2px; }
 ul.todo { margin:0; padding-left:20px; } ul.todo li { margin:4px 0; }

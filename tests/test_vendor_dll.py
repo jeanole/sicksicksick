@@ -112,6 +112,28 @@ def test_pen_calls_take_the_arguments_the_agent_passes(pe, fname):
     assert pe.arg_bytes_read(fname) == expected
 
 
+@pytest.mark.parametrize("fname", ["lmc1_GetPenParam2", "lmc1_GetTextEntParam2", "lmc1_MarkLine", "lmc1_MarkPoint",
+                                   "lmc1_MarkCrossLines", "lmc1_RedLightMarkByEnt", "lmc1_IsVarText",
+                                   "lmc1_GetFontRecord", "lmc1_RedLightMarkContour", "lmc1_MarkEntity",
+                                   "lmc1_SetPenDisableState", "lmc1_GetPenColor"])
+def test_extra_calls_take_the_arguments_the_agent_passes(pe, fname):
+    """The extras not in the manual, or printed with references, as the laser's own DLL reads them
+    (docs/sdk-notes.md "Station extras"). Only functions with a full EBP frame: for the others the
+    byte scan would run on into the next function."""
+    size = {"double": 8}
+    expected = sum(size.get(a, 4) for a in ezcad.C_SIGS[fname][1])
+    assert pe.arg_bytes_read(fname) == expected
+
+
+def test_every_extra_call_is_exported(pe):
+    assert set(ezcad.EXTRA_CALLS) <= pe.exports()
+
+
+def test_field_size_is_read_only_from_this_build():
+    # The offsets in FIELD_SIZE_* were read from exactly this file (vendor/ezcad/README.md).
+    assert ezcad.FIELD_SIZE_DLL_SHA256 == SHA256
+
+
 def test_has_stop(pe):
     assert "lmc1_StopMark" in pe.exports()
 

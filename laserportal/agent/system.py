@@ -65,6 +65,14 @@ class LoggingDriver(Driver):
     def layout_supported(self):
         return getattr(self._inner, "layout_supported", False)
 
+    @property
+    def red_light_modes(self):
+        return tuple(getattr(self._inner, "red_light_modes", ("frame",)))
+
+    @property
+    def entity_supported(self):
+        return getattr(self._inner, "entity_supported", False)
+
     def layout_center(self): return self._wrap("layout_center")
 
     def set_offset(self, dx, dy, angle_deg=0.0, cx=0.0, cy=0.0):
@@ -81,6 +89,8 @@ class LoggingDriver(Driver):
         summary = "%d bytes" % len(out[0]) if name == "preview_image" and out else repr(out)
         if name == "text_objects":
             summary = "%d objects" % len(out)
+        elif name == "fonts":
+            summary = "%d fonts" % len(out)
         self._log.info("%s(%s) -> %s [%.0f ms]", name, shown, summary, (time.perf_counter() - t0) * 1000)
         return out
 
@@ -91,8 +101,16 @@ class LoggingDriver(Driver):
     def text_objects(self): return self._wrap("text_objects")
     def set_text(self, name, value): return self._wrap("set_text", name, value)
     def preview_image(self, width=600, height=400): return self._wrap("preview_image", width, height)
-    def red_light_once(self): return self._wrap("red_light_once")
+    def red_light_once(self, mode="frame", entity=None): return self._wrap("red_light_once", mode, entity)
     def mark(self): return self._wrap("mark")
+    def mark_entity(self, name): return self._wrap("mark_entity", name)
+    def board_info(self): return self._wrap("board_info")
+    def fonts(self): return self._wrap("fonts")
+    def set_pen_disabled(self, no, disabled): return self._wrap("set_pen_disabled", no, disabled)
+    def mark_line(self, x1, y1, x2, y2, pen): return self._wrap("mark_line", x1, y1, x2, y2, pen)
+    def mark_point(self, x, y, ms, pen): return self._wrap("mark_point", x, y, ms, pen)
+    def mark_crosses(self, points, half): return self._wrap("mark_crosses", points, half)
+    def mark_check_lines(self): return self._wrap("mark_check_lines")
     def stop_mark(self): return self._wrap("stop_mark")
     def read_inputs(self): return self._wrap("read_inputs")
     def read_outputs(self): return self._wrap("read_outputs")

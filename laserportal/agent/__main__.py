@@ -48,6 +48,7 @@ def build(cfg: AgentConfig) -> Controller:
         call_timeout=controller_timeout,
         mark_timeout=None if cfg.isolate_driver else cfg.mark_timeout,
         pen_adjust=bool(cfg.pen_adjust),
+        require_laser_ready=bool(cfg.require_laser_ready),
     )
 
 

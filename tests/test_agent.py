@@ -167,7 +167,10 @@ def test_api_requires_key_and_lists_templates(ctl):
     h = {"X-API-Key": KEY}
     assert client.post("/connect", headers=h).json()["state"] == S.IDLE
     t = client.get("/templates/dated.ezd", headers=h).json()
-    assert t["objects"][0] == {"name": "DATE", "variable": True, "text": ""}
+    obj = t["objects"][0]
+    assert {k: obj[k] for k in ("name", "variable", "text", "barcode")} == {
+        "name": "DATE", "variable": True, "text": "", "barcode": False}
+    assert obj["font"]["font"] == "Arial" and obj["font"]["height"] == 3.0
     r = client.post("/job", headers=h, json={"job_id": "J1", "template": "plate.ezd",
                                              "values": {"SERIAL": "X1"}, "fields": FIELDS})
     assert r.status_code == 200, r.text

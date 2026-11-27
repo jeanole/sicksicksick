@@ -104,14 +104,32 @@ class AgentClient:
         r = self._req("GET", "/job/preview")
         return r.content, r.headers.get("content-type", "application/octet-stream")
 
-    def preview_start(self) -> Dict:
-        return self._json("POST", "/preview/start")
+    def preview_start(self, mode: Optional[str] = None, entity: Optional[str] = None) -> Dict:
+        """Red light on; while on, switch its mode ("frame", "contour") or object ("" = all)."""
+        if mode is None and entity is None:
+            return self._json("POST", "/preview/start")
+        return self._json("POST", "/preview/start", json={"mode": mode, "entity": entity})
 
     def preview_stop(self) -> Dict:
         return self._json("POST", "/preview/stop")
 
-    def mark(self, attempt_id: str) -> Dict:
-        return self._json("POST", "/mark", json={"attempt_id": attempt_id})
+    def mark(self, attempt_id: str, entity: Optional[str] = None) -> Dict:
+        body = {"attempt_id": attempt_id}
+        if entity:
+            body["entity"] = entity
+        return self._json("POST", "/mark", json=body)
+
+    def set_pens_off(self, pens: List[int]) -> Dict:
+        return self._json("POST", "/job/pens-off", json={"pens": list(pens)})
+
+    def refresh_board(self) -> Dict:
+        return self._json("POST", "/board/refresh")
+
+    def fonts(self) -> Dict:
+        return self._json("GET", "/fonts")
+
+    def test_burn(self, kind: str, params: Dict) -> Dict:
+        return self._json("POST", "/test-burn", json={"kind": kind, "params": params}, timeout=150)
 
     def stop(self) -> Dict:
         return self._json("POST", "/stop")

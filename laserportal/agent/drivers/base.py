@@ -30,6 +30,22 @@ class TextObject:
     # None when the driver cannot tell. Spec section 7: such objects block activation.
     variable: Optional[bool] = None
     text: Optional[str] = None
+    # A text object in a barcode font (Data Matrix, QR, Code 128, ...). None = the DLL cannot tell.
+    barcode: Optional[bool] = None
+    # Font settings of the object, TEXT_FONT_FIELDS -> value (sizes in mm, angle in degrees as the
+    # SDK gives it). None = the DLL cannot tell.
+    font: Optional[Dict] = None
+
+
+# What lmc1_GetTextEntParam2 reports for a text object, in its order.
+TEXT_FONT_FIELDS = ("font", "height", "width", "angle", "char_space", "line_space", "space_width", "equal_width")
+
+# Red light: "frame" traces the box around the layout (lmc1_RedLightMark), "contour" the shapes
+# themselves (lmc1_RedLightMarkContour); with an object name only that object is shown.
+RED_LIGHT_MODES = ("frame", "contour")
+
+# Font kinds of lmc1_GetFontRecord (2018 manual p. 16, FONTATB_*).
+FONT_KINDS = {0x1: "jcz", 0x2: "truetype", 0x4: "dotmatrix", 0x8: "barcode", 0x10: "shx"}
 
 
 @dataclass
@@ -61,6 +77,15 @@ class Pen:
     params: Dict[str, float]             # PEN_FIELDS name -> value
     name: Optional[str] = None           # None = the DLL cannot tell
     disabled: Optional[bool] = None      # True: objects with this pen are not marked; None = unknown
+    color: Optional[str] = None          # "#rrggbb" as SIC Laser PC shows the pen; None = unknown
+    # Settings only lmc1_GetPenParam2 reports (PEN_EXTRA_FIELDS); shown, never written. None = unknown.
+    extra: Optional[Dict] = None
+
+
+# Read with lmc1_GetPenParam2 on top of PEN_FIELDS: wobble (a small circle along the path, for
+# wider or deeper lines) and the SPI laser's waveform.
+PEN_EXTRA_FIELDS = (("wobble", "BOOL"), ("wobble_diameter", "double"), ("wobble_distance", "double"),
+                    ("spi_wave", "int"))
 
 
 @dataclass
@@ -83,6 +108,10 @@ class Driver(abc.ABC):
     name = "base"
     #: Whether set_offset() can move the whole layout (needed to mark several plates in one run).
     layout_supported = False
+    #: Red-light modes red_light_once() takes (RED_LIGHT_MODES); "frame" always works.
+    red_light_modes: Tuple[str, ...] = ("frame",)
+    #: Whether red_light_once() can show a single named object, and mark_entity() mark one.
+    entity_supported = False
 
     def set_offset(self, dx: float, dy: float, angle_deg: float = 0.0, cx: float = 0.0, cy: float = 0.0) -> None:
         """Rotate the whole loaded layout by angle_deg about (cx, cy), then shift it by (dx, dy) mm,
@@ -166,12 +195,54 @@ class Driver(abc.ABC):
         return None
 
     @abc.abstractmethod
-    def red_light_once(self) -> None:
-        """One pass of the red-light outline. The agent loops it while in Preview."""
+    def red_light_once(self, mode: str = "frame", entity: Optional[str] = None) -> None:
+        """One pass of the red-light outline. The agent loops it while in Preview.
+
+        mode: one of red_light_modes. entity: show only this named object (needs entity_supported);
+        with mode "contour" its shape, otherwise the box around it."""
 
     @abc.abstractmethod
     def mark(self) -> None:
         """Mark the loaded job; blocks until the mark ends or is stopped."""
+
+    def mark_entity(self, name: str) -> None:
+        """Mark only the named object of the loaded job; blocks like mark()."""
+        raise DriverError("mark_entity", -3, "this driver cannot mark a single object")
+
+    # -- the board and the DLL (shown on the Station screen); all optional --------------
+
+    def board_info(self) -> Dict:
+        """What the DLL says about the board and laser: keys "laser_ready" (bool), "board_type"
+        (int), "card_sn" (int), "demo" (bool: the DLL runs without its licence), "field_mm" (float:
+        lens field size from the board's configuration). A key is left out if the DLL cannot tell."""
+        return {}
+
+    def fonts(self) -> List[Dict]:
+        """Fonts the DLL knows: [{"name", "kinds": [FONT_KINDS values]}]."""
+        raise DriverError("fonts", -3, "this driver cannot list fonts")
+
+    def set_pen_disabled(self, no: int, disabled: bool) -> None:
+        """Switch pen NO off (its objects are not marked) or on again, in what is loaded (memory only)."""
+        raise DriverError("set_pen_disabled", -3, "this driver cannot switch pens off")
+
+    # -- test burns for setting up the laser; block like mark() and stop with stop_mark() ---
+
+    def mark_line(self, x1: float, y1: float, x2: float, y2: float, pen: int) -> None:
+        """Mark one straight line (field mm) with the settings of pen PEN of what is loaded."""
+        raise DriverError("mark_line", -3, "this driver cannot mark test lines")
+
+    def mark_point(self, x: float, y: float, ms: float, pen: int) -> None:
+        """Fire on one point (field mm) for MS milliseconds, with pen PEN."""
+        raise DriverError("mark_point", -3, "this driver cannot mark test points")
+
+    def mark_crosses(self, points: List[Tuple[float, float]], half: float) -> None:
+        """A cross of arm length HALF mm at each point (field mm), to measure the field's scale.
+        Uses the DLL's own "Default" settings from its parameter library, not a pen."""
+        raise DriverError("mark_crosses", -3, "this driver cannot mark test crosses")
+
+    def mark_check_lines(self) -> None:
+        """The DLL's own check pattern over the whole field (lmc1_MarkStdCheckLines)."""
+        raise DriverError("mark_check_lines", -3, "this driver cannot mark the check pattern")
 
     @abc.abstractmethod
     def stop_mark(self) -> None:

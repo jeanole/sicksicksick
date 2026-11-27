@@ -31,7 +31,7 @@ from ..common import states as S
 from ..common.preview import layout_svg, values_svg
 from ..common.validation import FieldSpec, validate_fields
 from .driver_host import DIED, HUNG
-from .drivers.base import TEST_TEXTS, Driver, DriverError
+from .drivers.base import RED_LIGHT_MODES, TEST_TEXTS, Driver, DriverError
 
 log = logging.getLogger("laserportal.agent")
 
@@ -39,6 +39,14 @@ NO_ALIGN = {"dx": 0.0, "dy": 0.0, "angle": 0.0, "cx": 0.0, "cy": 0.0}
 ALIGN_LIMIT_MM = 50.0   # sanity limits for the alignment nudges
 ALIGN_LIMIT_DEG = 45.0
 PLACE_LIMIT_MM = 1000.0  # a plate's place in a run: far beyond any lens field, but finite
+
+# Test burns (Station screen, admins): what may be fired without a template.
+BURN_KINDS = ("line", "point", "crosses", "check_lines")
+BURN_FIELD_FALLBACK_MM = 200.0  # half of it is the reach of a test burn when the board's field is unknown
+BURN_POINT_MAX_MS = 1000.0
+BURN_CROSS_MAX = 5              # crosses per row and column
+BURN_TIMEOUT = 120.0            # longest test burn (the check pattern covers the whole field)
+BOARD_POLL_SECONDS = 10.0       # how often the laser-ready flag is read while Idle or Loaded
 
 # A DLL call that takes longer than this is treated as a hang (risk table, section 11).
 DEFAULT_CALL_TIMEOUT = 30.0
@@ -115,6 +123,10 @@ class Attempt:
     align: Dict[str, float] = field(default_factory=dict)
     # Pen settings changed for this run: {"1": {"power": [template value, value used]}}.
     pens: Dict[str, Dict[str, list]] = field(default_factory=dict)
+    # Pens switched off for this run (their objects were not marked).
+    pens_off: List[int] = field(default_factory=list)
+    # Only this named object was marked (lmc1_MarkEntity); None = the whole layout.
+    entity: Optional[str] = None
     done: threading.Event = field(default_factory=threading.Event, repr=False)
 
     @property
@@ -131,6 +143,8 @@ class Attempt:
         d["slots"] = [dict(x) for x in self.slots]
         d["align"] = dict(self.align)
         d["pens"] = {k: dict(v) for k, v in self.pens.items()}
+        d["pens_off"] = list(self.pens_off)
+        d["entity"] = self.entity
         d["duration_ms"] = self.duration_ms
         d["finished"] = self.done.is_set()
         return d
@@ -151,6 +165,13 @@ class LoadedJob:
     # and the file's own settings of every pen touched (all PEN_FIELDS), to put back or re-apply.
     pens: Dict[str, Dict[str, list]] = field(default_factory=dict)
     pen_base: Dict[int, Dict] = field(default_factory=dict)
+    # Pens switched off for this run (set_pens_off), in memory like the changes above.
+    pens_off: List[int] = field(default_factory=list)
+    # Named objects of the file (red light or mark of one object), and the pens its objects use
+    # (None = the driver cannot tell).
+    objects: List[str] = field(default_factory=list)
+    used_pens: Optional[List[int]] = None
+    pen_objects: Dict[int, List[str]] = field(default_factory=dict)  # pen -> named objects using it
 
     def pen_params(self, no: int) -> Dict:
         """All settings to write for pen NO: the file's, with this run's changes."""
@@ -199,6 +220,7 @@ class Controller:
         keep_attempts: int = 200,
         mark_timeout: Optional[float] = None,
         pen_adjust: bool = False,
+        require_laser_ready: bool = False,
     ):
         self.driver = driver
         self.template_dir = os.path.abspath(template_dir)
@@ -218,6 +240,16 @@ class Controller:
         # Pen settings may be changed for a run (lmc1_SetPenParam, in memory). Off until the smoke
         # test's pen step has passed on this laser (laser.pen_adjust in the settings).
         self.pen_adjust = pen_adjust
+        # No mark while the DLL says the laser source is not ready (laser.require_laser_ready; off until
+        # the smoke test's extras step showed the flag right).
+        self.require_laser_ready = require_laser_ready
+        # What the DLL says about board and laser (driver.board_info), read on connect and every
+        # BOARD_POLL_SECONDS while Idle or Loaded; None while not connected.
+        self.board: Optional[Dict] = None
+        # Red light: mode (RED_LIGHT_MODES) and the one object shown, or None for the whole layout.
+        # Kept from job to job (the operator's choice); the object is cleared when a job is loaded.
+        self._preview_mode = "frame"
+        self._preview_entity: Optional[str] = None
 
         self.worker = Worker()
         self._lock = threading.RLock()
@@ -332,9 +364,19 @@ class Controller:
         return path
 
     def _poll_inputs(self) -> None:
+        last_board = time.monotonic()
         while not self._poll_stop.wait(self._poll_seconds):
             if self.state not in (S.IDLE, S.LOADED):
                 continue
+            if time.monotonic() - last_board >= BOARD_POLL_SECONDS:
+                last_board = time.monotonic()
+                try:
+                    info = self.worker.run(self.driver.board_info, timeout=self.call_timeout)
+                    if info != self.board and self.state in (S.IDLE, S.LOADED):
+                        self.board = info
+                        self._emit({"type": "state", **self.status()})
+                except Exception:  # noqa: BLE001 - polling is best effort
+                    pass
             try:
                 value = self.worker.run(self.driver.read_inputs, timeout=self.call_timeout)
             except Exception:  # noqa: BLE001 - polling is best effort
@@ -367,9 +409,18 @@ class Controller:
                 "job_id": job.job_id, "template": job.template, "values": job.values,
                 "slots": [{"key": sl["key"], "values": sl["values"], "dx": sl["dx"], "dy": sl["dy"]}
                           for sl in job.slots],
-                "align": dict(job.align), "pens": {k: dict(v) for k, v in job.pens.items()}},
+                "align": dict(job.align), "pens": {k: dict(v) for k, v in job.pens.items()},
+                "pens_off": list(job.pens_off), "objects": list(job.objects),
+                "used_pens": None if job.used_pens is None else list(job.used_pens),
+                "pen_objects": {str(k): list(v) for k, v in job.pen_objects.items()}},
             "pen_adjust": self.pen_adjust,
             "layout_supported": getattr(self.driver, "layout_supported", False),
+            "red_light_modes": list(getattr(self.driver, "red_light_modes", ("frame",))),
+            "entity_supported": bool(getattr(self.driver, "entity_supported", False)),
+            "preview": {"mode": self._preview_mode, "entity": self._preview_entity},
+            "board": None if self.board is None else dict(self.board),
+            "require_laser_ready": self.require_laser_ready,
+            "burn_kinds": list(BURN_KINDS),
             "current_attempt": cur.attempt_id if cur is not None and not cur.done.is_set() else None,
             "unacked_attempt": unacked.attempt_id if unacked else None,
             "inputs": self.inputs,
@@ -401,7 +452,40 @@ class Controller:
             self.outputs = self.worker.run(self.driver.read_outputs, timeout=self.call_timeout)
         except Exception:  # noqa: BLE001 - optional (older DLLs)
             self.outputs = None
+        # Through _dll: if reading it ends the driver process, that is a fault like any other.
+        self.board = self._dll(self.driver.board_info)
+        if self.board:
+            log.info("board: %s", self.board)
+        self._emit({"type": "state", **self.status()})
         return self.status()
+
+    def refresh_board(self) -> Dict:
+        """Read board and laser status now (Idle or Loaded)."""
+        with self._op():
+            with self._lock:
+                self._require(S.IDLE, S.LOADED)
+            self.board = self._dll(self.driver.board_info)
+        self._emit({"type": "state", **self.status()})
+        return self.status()
+
+    @_serialised
+    def fonts(self) -> List[Dict]:
+        """Fonts SIC Laser PC's DLL knows (Idle or Loaded)."""
+        with self._lock:
+            self._require(S.IDLE, S.LOADED)
+
+        def work():
+            try:
+                return self.driver.fonts()
+            except DriverError as e:
+                if e.code in (-2, -3):  # this DLL or driver cannot: no fault, the board is fine
+                    return e
+                raise
+
+        out = self._dll(work)
+        if isinstance(out, DriverError):
+            raise AgentError(501, str(out))
+        return out
 
     @_serialised
     def disconnect(self) -> Dict:
@@ -421,6 +505,7 @@ class Controller:
         with self._lock:
             self.job = None
             self.inputs = None
+            self.board = None
         self._set_state(S.OFFLINE)
         return self.status()
 
@@ -436,6 +521,7 @@ class Controller:
         with self._lock:
             self.job = None
             self.inputs = None
+            self.board = None
         self._set_state(S.OFFLINE)
         return self.status()
 
@@ -519,6 +605,8 @@ class Controller:
             for no in job.pen_base:  # loading the file again brought its own pen settings back
                 if job.pens.get(str(no)):
                     self.driver.set_pen(no, job.pen_params(no))
+            for no in job.pens_off:
+                self.driver.set_pen_disabled(no, True)
         return restore
 
     def _read_loaded(self) -> Dict:
@@ -725,6 +813,18 @@ class Controller:
             if job.transformed and not getattr(self.driver, "layout_supported", False):
                 return "no-layout"
             names = [o.name for o in self.driver.text_objects()]
+            try:  # every named object (red light or mark of one), and the pens in use (pens off for a run)
+                ents = self.driver.entities()
+                job.objects = [e.name for e in ents if e.name]
+                pens = [e.pen for e in ents if e.pen is not None]
+                job.used_pens = sorted(set(pens)) if pens else None
+                for e in ents:
+                    if e.pen is not None and e.name:
+                        job.pen_objects.setdefault(e.pen, []).append(e.name)
+            except DriverError as e:
+                if e.code not in (-2, -3):
+                    raise
+                job.objects, job.used_pens = list(names), None
             bad_ = errors_of([validate_fields(sl["values"], specs, known_objects=names) for sl in slots])
             if bad_:
                 return {"errors": bad_}
@@ -762,6 +862,7 @@ class Controller:
             job.preview, job.preview_mime = out if out else (values_svg(slots[0]["values"]), "image/svg+xml")
         with self._lock:
             self.job = job
+            self._preview_entity = None  # an object of the job before
         self._set_state(S.LOADED)
         return self.status()
 
@@ -823,13 +924,15 @@ class Controller:
                 for no in touched:  # every check before the first write
                     if no not in base:
                         p = self.driver.pen(no)
-                        if p.disabled:
+                        if p.disabled and no not in job.pens_off:
                             return 409, "pen %d is switched off in the template: it cannot be adjusted" % no
                         base[no] = dict(p.params)
                 changes = {}
                 for no in touched:
                     ch = {f: [base[no][f], v] for f, v in want.get(no, {}).items() if v != base[no][f]}
                     self.driver.set_pen(no, dict(base[no], **{f: v[1] for f, v in ch.items()}))
+                    if no in job.pens_off:  # writing a pen switches it on again (the DLL does)
+                        self.driver.set_pen_disabled(no, True)
                     if ch:
                         changes[str(no)] = ch
             except DriverError as e:
@@ -847,6 +950,60 @@ class Controller:
         return self.status()
 
     @_serialised
+    def set_pens_off(self, pens: List[int]) -> Dict:
+        """Switch these pens off for the loaded job's run, so their objects are not marked (e.g. a
+        logo already on the part); every other pen as in the file. In memory only, like set_pens.
+
+        Only pens the file's objects use and that are on in the file; never all of them.
+        """
+        if not self.pen_adjust:
+            raise AgentError(409, "pen changes are switched off on this laser (setting laser.pen_adjust, "
+                                  "after the smoke test's pen step)")
+        try:
+            want = sorted({int(p) for p in pens or []})
+        except (TypeError, ValueError):
+            raise AgentError(422, "pens must be a list of pen numbers")
+        if any(not 0 <= p <= 255 for p in want):
+            raise AgentError(422, "pen must be 0..255")
+        with self._lock:
+            self._require(S.LOADED)
+            job = self.job
+            if job is None:
+                raise AgentError(409, "no job loaded")
+        if want and job.used_pens is None:
+            raise AgentError(501, "this laser DLL cannot tell which pens the objects use")
+        unused = [p for p in want if p not in (job.used_pens or [])]
+        if unused:
+            raise AgentError(422, "pen %s is not used by this template" % ", ".join(map(str, unused)))
+        if want and set(want) >= set(job.used_pens or []):
+            raise AgentError(422, "that switches every pen off: nothing would be marked")
+
+        def work():
+            try:
+                for no in want:  # every check before the first write
+                    if no not in job.pens_off and self.driver.pen(no).disabled:
+                        return 409, "pen %d is already switched off in the template" % no
+                for no in want:
+                    if no not in job.pens_off:
+                        self.driver.set_pen_disabled(no, True)
+                for no in job.pens_off:
+                    if no not in want:
+                        self.driver.set_pen_disabled(no, False)
+            except DriverError as e:
+                if e.code in (-2, -3):  # this DLL or driver cannot: no fault, the board is fine
+                    return 501, str(e)
+                raise
+            job.pens_off = want
+            return None
+
+        refused = self._dll(work)
+        if refused:
+            raise AgentError(*refused)
+        log.info("pens off for job %s: %s", job.job_id, want or "none")
+        self._emit({"type": "state", **self.status()})
+        return self.status()
+
+    @_serialised
     def unload_job(self) -> Dict:
         with self._lock:
             self._require(S.LOADED, S.IDLE)
@@ -856,12 +1013,37 @@ class Controller:
 
     # -- red light ----------------------------------------------------------------
 
+    def _check_red_light(self, mode: str, entity: Optional[str]) -> None:
+        if mode not in RED_LIGHT_MODES:
+            raise AgentError(422, "red-light mode must be %s" % " or ".join(RED_LIGHT_MODES))
+        if mode not in getattr(self.driver, "red_light_modes", ("frame",)):
+            raise AgentError(501, "this laser DLL has no red-light mode %r" % mode)
+        if entity:
+            if not getattr(self.driver, "entity_supported", False):
+                raise AgentError(501, "this laser DLL cannot show a single object (no lmc1_RedLightMarkByEnt)")
+            job = self.job
+            if job is None or entity not in job.objects:
+                raise AgentError(422, "the loaded template has no object named %r" % entity)
+
     @_serialised
-    def preview_start(self) -> Dict:
+    def preview_start(self, mode: Optional[str] = None, entity: Optional[str] = None) -> Dict:
+        """Red light on, or (already on) switch what it shows. mode None keeps the current mode;
+        entity "" shows the whole layout, None keeps what is shown."""
+        mode = mode or self._preview_mode
+        entity = self._preview_entity if entity is None else (entity or None)
         with self._lock:
-            self._require(S.LOADED)
-            self._preview_stop.clear()
-            self._set_state(S.PREVIEW)  # before the loop starts, so a fault is not overwritten
+            self._require(S.LOADED, S.PREVIEW)
+            self._check_red_light(mode, entity)
+            self._preview_mode, self._preview_entity = mode, entity  # the loop reads them every pass
+            if self.state == S.PREVIEW:
+                switched = True
+            else:
+                switched = False
+                self._preview_stop.clear()
+                self._set_state(S.PREVIEW)  # before the loop starts, so a fault is not overwritten
+        if switched:
+            self._emit({"type": "state", **self.status()})
+            return self.status()
 
         job = self.job
 
@@ -882,7 +1064,7 @@ class Controller:
                         elif moved:  # alignment set back to zero during the preview
                             self.driver.set_offset(0, 0)
                             moved = False
-                        self.driver.red_light_once()
+                        self.driver.red_light_once(self._preview_mode, self._preview_entity)
                     try:
                         self.inputs = self.driver.read_inputs()
                     except DriverError:
@@ -937,8 +1119,18 @@ class Controller:
 
     # -- marking ------------------------------------------------------------------
 
+    def _check_laser_ready(self) -> None:
+        if not self.require_laser_ready:
+            return
+        self.board = self._dll(self.driver.board_info)
+        if (self.board or {}).get("laser_ready") is False:
+            raise AgentError(409, "the laser source is not ready (lmc1_IsLaserReady)")
+
     @_serialised
-    def mark(self, attempt_id: str) -> Dict:
+    def mark(self, attempt_id: str, entity: Optional[str] = None) -> Dict:
+        """Mark the loaded job; with ENTITY only that named object (lmc1_MarkEntity), and the job then
+        stays loaded, since the rest of the layout is not marked yet."""
+        entity = entity or None
         with self._lock:
             self._require(S.LOADED)
             if attempt_id in self.attempts:
@@ -946,14 +1138,28 @@ class Controller:
             job = self.job
             if job is None:
                 raise AgentError(409, "no job loaded")
+            if entity:
+                if not getattr(self.driver, "entity_supported", False):
+                    raise AgentError(501, "this laser DLL cannot mark a single object (no lmc1_MarkEntity)")
+                if len(job.slots) > 1:
+                    raise AgentError(409, "a single object can only be marked when one plate is loaded")
+                if entity not in job.objects:
+                    raise AgentError(422, "the loaded template has no object named %r" % entity)
+            # The job stays loaded after a single object: the result before must be logged first.
+            unacked = self._has_unacked()
+            if unacked is not None:
+                raise AgentError(409, "result of attempt %s is not yet logged by the back-end" % unacked.attempt_id)
         if self.door_input_bit is not None:
             self.inputs = self._dll(self.driver.read_inputs)
             if self.door_open():
                 # Convenience check on top of the hardware interlock (section 8).
                 raise AgentError(409, "door is open")
+        self._check_laser_ready()
         attempt = Attempt(attempt_id, job.job_id, job.template, dict(job.values), time.time())
         attempt.align = dict(job.align)
         attempt.pens = {k: dict(v) for k, v in job.pens.items()}
+        attempt.pens_off = list(job.pens_off)
+        attempt.entity = entity
         attempt.slots = [{"slot": i, "key": sl["key"], "values": dict(sl["values"]), "dx": sl["dx"], "dy": sl["dy"],
                           "result": None, "error_code": None, "error_message": None,
                           "started_at": None, "finished_at": None} for i, sl in enumerate(job.slots)]
@@ -983,7 +1189,10 @@ class Controller:
                                 self.driver.set_text(name, value)
                         if job.transformed:
                             self._place(job, sl)
-                        self.driver.mark()
+                        if entity:
+                            self.driver.mark_entity(entity)
+                        else:
+                            self.driver.mark()
                         rec["result"] = S.RESULT_STOPPED if self._stop_requested else S.RESULT_MARKED
                     except DriverError as e:
                         fault = (e.call, e.code, str(e))
@@ -1013,6 +1222,8 @@ class Controller:
                 try:
                     if fault is not None:
                         self._fault(*fault)
+                    elif entity:  # the rest of the layout is not marked: the job stays loaded
+                        self._set_state(S.LOADED if self.job is job else S.IDLE)
                     else:
                         with self._lock:
                             self.job = None
@@ -1084,6 +1295,115 @@ class Controller:
         elif state == S.PREVIEW:
             self.preview_stop()
         return self.status()
+
+    # -- test burns (setting up the laser) ---------------------------------------------
+
+    def _burn_call(self, kind: str, p: Dict) -> Callable:
+        """The driver call for a test burn of KIND with parameters P, after checking them."""
+        def num(key, default=None):
+            v = p.get(key, default)
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                raise AgentError(422, "%s must be a number" % key)
+            if not math.isfinite(v):
+                raise AgentError(422, "%s must be a finite number" % key)
+            return v
+
+        field = float((self.board or {}).get("field_mm") or BURN_FIELD_FALLBACK_MM)
+        half = field / 2.0
+
+        def inside(*coords):
+            if any(abs(c) > half + 1e-9 for c in coords):
+                raise AgentError(422, "outside the lens field (+-%.1f mm)" % half)
+
+        def pen():
+            no = num("pen", 0)
+            if no != int(no) or not 0 <= no <= 255:
+                raise AgentError(422, "pen must be 0..255")
+            return int(no)
+
+        if kind == "line":
+            x1, y1, x2, y2 = num("x1"), num("y1"), num("x2"), num("y2")
+            inside(x1, y1, x2, y2)
+            if (x1, y1) == (x2, y2):
+                raise AgentError(422, "the line has no length")
+            no = pen()
+            return lambda: self.driver.mark_line(x1, y1, x2, y2, no)
+        if kind == "point":
+            x, y, ms = num("x", 0), num("y", 0), num("ms", 20)
+            inside(x, y)
+            if not 0 < ms <= BURN_POINT_MAX_MS:
+                raise AgentError(422, "point time must be more than 0 and at most %.0f ms" % BURN_POINT_MAX_MS)
+            no = pen()
+            return lambda: self.driver.mark_point(x, y, ms, no)
+        if kind == "crosses":
+            n, pitch, arm = num("n", 3), num("pitch", 20), num("half", 2)
+            cx, cy = num("cx", 0), num("cy", 0)
+            if n != int(n) or not 1 <= n <= BURN_CROSS_MAX:
+                raise AgentError(422, "crosses per row must be 1..%d" % BURN_CROSS_MAX)
+            if not 0.2 <= arm <= 20:
+                raise AgentError(422, "arm length must be 0.2..20 mm")
+            if pitch <= 0 and n > 1:
+                raise AgentError(422, "the distance between crosses must be more than 0")
+            offs = [(i - (int(n) - 1) / 2.0) * pitch for i in range(int(n))]
+            pts = [(cx + dx, cy + dy) for dy in offs for dx in offs]
+            inside(*[c + s for pt in pts for c in pt for s in (-arm, arm)])
+            return lambda: self.driver.mark_crosses(pts, arm)
+        if kind == "check_lines":
+            return self.driver.mark_check_lines
+        raise AgentError(422, "test burn must be %s" % ", ".join(BURN_KINDS))
+
+    @_serialised
+    def test_burn(self, kind: str, params: Optional[Dict] = None) -> Dict:
+        """Fire a test pattern that needs no template: a line or point with a pen of what is loaded,
+        crosses to measure the field, or the DLL's check pattern. Idle or Loaded (the job stays);
+        Stop ends it like a mark. Not logged as a mark: no part is marked."""
+        with self._lock:
+            self._require(S.IDLE, S.LOADED)
+            before = self.state
+        fn = self._burn_call(kind, dict(params or {}))
+        if self.door_input_bit is not None:
+            self.inputs = self._dll(self.driver.read_inputs)
+            if self.door_open():
+                raise AgentError(409, "door is open")
+        self._check_laser_ready()
+        with self._lock:
+            if self.state != before:
+                raise AgentError(409, "state changed to %s" % self.state)
+            self._current_attempt = None
+            self._stop_requested = False
+            self.state = S.MARKING
+        log.info("state %s -> %s (test burn %s %s)", before, S.MARKING, kind, params or "")
+        self._emit({"type": "state", **self.status()})
+
+        def work():
+            try:
+                fn()
+            except DriverError as e:
+                if e.code in (-2, -3):  # this DLL or driver cannot: no fault, the board is fine
+                    return e
+                raise
+            return None
+
+        try:
+            out = self.worker.run(work, timeout=max(self.call_timeout, BURN_TIMEOUT))
+        except DriverError as e:
+            self._fault(e.call, e.code, str(e))
+            raise AgentError(502, "laser driver error", self.last_error)
+        except concurrent.futures.TimeoutError:
+            self._fault("test_burn", -1, "test burn did not end within %.0f s" % max(self.call_timeout, BURN_TIMEOUT))
+            raise AgentError(504, "laser driver not responding", self.last_error)
+        except Exception as e:  # noqa: BLE001
+            self._fault("test_burn", -1, repr(e))
+            raise AgentError(502, "laser driver error", self.last_error)
+        stopped = self._stop_requested
+        with self._lock:
+            back = S.LOADED if before == S.LOADED and self.job is not None else S.IDLE
+        self._set_state(back)
+        if isinstance(out, DriverError):
+            raise AgentError(501, str(out))
+        return {"kind": kind, "result": S.RESULT_STOPPED if stopped else "done", **self.status()}
 
     def _trim_attempts(self) -> None:
         if len(self.attempts) <= self.keep_attempts:
