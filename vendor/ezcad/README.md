@@ -13,8 +13,10 @@ the SIC Laser PC folder (`laser.ezcad_dir`), next to the files it needs (below).
 | Version info | "MarkEzd Dynamic Link Library", FileVersion 1, 0, 0, 1 (the same in every EzCad2 build) |
 | Exports | 235 functions |
 
-Whether this is the exact copy installed on the XLbox (built 2018) is not known: compare the
-SHA-256 with the file in the SIC Laser PC folder (`certutil -hashfile MarkEzd.dll SHA256`).
+This is the original DLL used with this laser (confirmed by the owner, 27 Nov 2026). It is older
+than the 2018 SDK manual, so where the two differ the DLL is right (see the pen parameters in
+`docs/sdk-notes.md`). To check that a copy on a PC is the same file:
+`certutil -hashfile MarkEzd.dll SHA256`.
 
 ## Checked against what the agent calls (`C_SIGS` in `laserportal/agent/drivers/ezcad.py`)
 

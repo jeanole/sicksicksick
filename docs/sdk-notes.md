@@ -62,3 +62,32 @@ Facts taken from the manual:
 - **No motorised axes** on this XLbox (answered 14 Nov 2026): the axis functions (p. 39–40) are
   not used.
 - Error codes 0–19 (both manuals, p. 1–2) match `ERROR_NAMES` in `laserportal/agent/drivers/ezcad.py`.
+
+## Pen parameters (not used yet)
+
+The `MarkEzd.dll` in `vendor/ezcad/` is the one that drives this laser, so where it and a manual
+disagree, the DLL is right. It was built in 2016, which is older than the 2018 manual. The
+findings below come from disassembling it (capstone, 27 Nov 2026), not from running it on the board.
+
+- **The pens are stored in the .ezd file.** On `lmc1_LoadEzdFile` the 2018 manual (p. 7) says the
+  user does not need to set process parameters, because they are loaded from the template
+  file. Each object only refers to a pen number (0–255). `lmc1_SaveEntLibToFile` writes the pens
+  back into the file. So power, speed and frequency belong to a template version.
+  SIC Laser PC's own library of named settings, `PARAM\MarkParam.lib`, is a separate file in a format we don't know.
+- **`lmc1_GetPenParam`**: pen number, then 20 pointers (84 bytes of arguments, cdecl), in the
+  order the manual gives, **except that the Q-pulse width is a `double*`**. The manual says `int&`,
+  but the DLL writes 8 bytes there, so an `int` would be overwritten past its end.
+- **`lmc1_SetPenParam` takes values, not references** (both manuals show `int&`/`double&`, wrongly):
+  21 arguments, 116 bytes. Types in order: `int nPenNo, int nMarkLoop, double dMarkSpeed,
+  double dPowerRatio, double dCurrent, int nFreq, double dQPulseWidth, int nStartTC,
+  int nLaserOffTC, int nEndTC, int nPolyTC, double dJumpSpeed, int nJumpPosTC, int nJumpDistTC,
+  double dEndComp, double dAccDist, double dPointTime, BOOL bPulsePointMode, int nPulseNum,
+  double dFlySpeed`. It writes the same fields `lmc1_GetPenParam` reads, so a read followed by a
+  write of the same values should change nothing. The smoke test must confirm this on the board before anything writes pens.
+- **Side effect of `lmc1_SetPenParam`:** it also clears two pen flags, "pen disabled" and "use
+  default parameters". `lmc1_GetPenParam4` reports these as `bDisableMark` and `bUseDefParam`. Writing a
+  pen therefore switches a disabled pen back on.
+- **`lmc1_GetPenParam4`** also gives the pen's name (`TCHAR[256]`), its colour and those two flags. When
+  `bUseDefParam` is set, it runs extra code that wasn't traced. It may take default values from
+  somewhere else, so check this flag before trusting the numbers.
+- Errors: 15 `PENNO` for a pen number outside 0–255, 19 `STATUE` while the DLL is busy, 11 when it is not initialised.
