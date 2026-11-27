@@ -21,6 +21,7 @@ import math
 import os
 import queue
 import re
+import shutil
 import threading
 import time
 from dataclasses import asdict, dataclass, field
@@ -550,6 +551,8 @@ class Controller:
 
         name_texts: give unnamed text objects names (T1, T2, ...) and save the file, so they can be
         filled. "renamed" lists the names given; "naming" says why none could be given, if so.
+        Before the DLL first saves over a file, the file as it was is kept next to it as
+        <file>.orig ("original"): the DLL's save may not keep everything SIC Laser PC wrote.
         """
         path = self._template_path(template)
         restore = self._keep_loaded_job()
@@ -557,11 +560,12 @@ class Controller:
         def work():
             try:
                 self.driver.load_ezd(path)
-                renamed, naming = [], None
+                renamed, naming, original = [], None, None
                 if name_texts:
                     try:
                         renamed = self.driver.name_unnamed_texts("T")
                         if renamed:
+                            original = self._keep_original(path)
                             self.driver.save_ezd(path)
                     except DriverError as e:
                         # Naming and saving are file work: an error here says nothing about the board.
@@ -569,7 +573,7 @@ class Controller:
                         naming, renamed = str(e), []
                         self.driver.load_ezd(path)  # what the file holds, not half-named objects
                 out = self._read_loaded()
-                out.update(renamed=renamed, naming=naming)
+                out.update(renamed=renamed, naming=naming, original=original)
                 return out
             finally:
                 if restore:
@@ -577,6 +581,15 @@ class Controller:
 
         out = self._dll(work)
         return {"template": template, **out}
+
+    @staticmethod
+    def _keep_original(path: str) -> str:
+        """Copy PATH to PATH.orig unless there is one already (the first original is the one kept).
+        Not an .ezd name, so it is never listed or loaded as a template."""
+        orig = path + ".orig"
+        if not os.path.exists(orig):
+            shutil.copy2(path, orig)
+        return os.path.basename(orig)
 
     @_serialised
     def import_file(self, base: str, source: str, out: str, name: str, x: float = 0.0, y: float = 0.0,

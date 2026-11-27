@@ -84,7 +84,9 @@ Ist der Laser verbunden, liest das Portal die Textobjekte sofort, sonst beim nä
 - **Textobjekte ohne Namen** bekommen dabei Namen (**T1**, **T2**, … – schon benutzte Namen werden
   übersprungen), damit sie gefüllt werden können. Die .ezd dieser Version wird mit den Namen
   gespeichert; eine Meldung und Schritt 1 nennen die vergebenen Namen. Andere Objekte ohne Namen
-  (Logos, Linien) bleiben unverändert. Gilt auch für **Felder neu lesen**.
+  (Logos, Linien) bleiben unverändert. Gilt auch für **Felder neu lesen**. Die Datei wie
+  hochgeladen bleibt daneben als `….ezd.orig` liegen. Wurde mit einer Version schon markiert,
+  ändert **Felder neu lesen** ihre Datei nicht mehr: dann die .ezd als neue Version hochladen.
 - **Hinweise zur Lage** (Schritt 3) erscheinen, wenn ein Objekt außerhalb des Linsenfelds liegt,
   das Layout größer als die Platte ist oder bei mehreren Platten je Durchgang die letzte Platte
   aus dem Feld fällt. Es sind nur Hinweise: aktivieren geht trotzdem. Die **Vorschau** zeigt die
@@ -190,6 +192,8 @@ the laser connected the portal reads the text objects at once, otherwise on the 
 - **Text objects without a name** are given names (**T1**, **T2**, … – names in use are skipped)
   so they can be filled. This version's .ezd is saved with the names; a message and step 1 list
   them. Other unnamed objects (logos, lines) stay as they are. **Read fields again** does the same.
+  The file as uploaded stays next to it as `….ezd.orig`. Once parts have been marked with a version,
+  **Read fields again** no longer changes its file: upload the .ezd again as a new version instead.
 - **Layout notes** (step 3) appear when an object lies outside the lens field, the layout is larger
   than the plate, or with several plates per run the last plate leaves the field. They are notes
   only: activating still works. The **preview** draws the objects to scale in the lens field, the
