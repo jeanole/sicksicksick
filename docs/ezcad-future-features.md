@@ -3,7 +3,7 @@
 The laser's `MarkEzd.dll` (`vendor/ezcad/`, built 2016) exports 235 functions. The agent uses the
 ones in `docs/sdk-notes.md`. The groups below were looked at on 27 Nov 2026 and put aside for now.
 They are not wired up. Names come from the DLL's export table. Where a manual page is given, the
-2018 manual (`sdk/EzCad2-SDK-Manual-2018.pdf`) documents the function; the rest would need
+2018 manual (*Explain for SDK*, see `docs/sdk-notes.md`; not included here) documents the function; the rest would need
 disassembling first, as the pens did (`docs/sdk-notes.md`).
 
 ## Possible features

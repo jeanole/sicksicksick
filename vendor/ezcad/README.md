@@ -1,5 +1,9 @@
 # MarkEzd.dll (EzCad2 SDK, BJJCZ) – reference copy
 
+**Not included in this repository:** the DLL belongs to Beijing JCZ and is not ours to share. To
+run `tests/test_vendor_dll.py`, copy the `MarkEzd.dll` from your SIC Laser PC folder here; the
+test checks it is the file described below (SHA-256) and skips when it is missing.
+
 Vendor binary, kept here for reference and for `tests/test_vendor_dll.py`. It is **not** part of the
 release and must not be copied to the laser PC on its own: the program uses the `MarkEzd.dll` in
 the SIC Laser PC folder (`laser.ezcad_dir`), next to the files it needs (below).

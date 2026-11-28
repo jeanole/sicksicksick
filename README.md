@@ -260,3 +260,14 @@ table names. Use a read-only database user.
   extras step checks them. EzCad functions kept for later: `docs/ezcad-future-features.md`.
 - Stop for SDK versions without `lmc1_StopMark` (owner-window messages; which message is unknown).
 - A layout preview from the DLL; the preview shows the values only.
+
+## Licence
+
+[PolyForm Noncommercial License 1.0.0](LICENSE.md): free to use, change and share for any
+noncommercial purpose (personal use, hobby, research, education, charities, public bodies).
+**Commercial use needs a separate licence**: ask via a GitHub issue or the contact on
+[github.com/jeanole](https://github.com/jeanole).
+
+Not covered: the EzCad2 SDK (`MarkEzd.dll` and its manuals) belongs to Beijing JCZ and is not
+included; the program uses the copy that comes with the laser's own software. The bundled font
+Barlow Semi Condensed is under the SIL Open Font License (`laserportal/backend/static/fonts/OFL.txt`).

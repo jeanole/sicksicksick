@@ -5,6 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "laserportal"
 dynamic = ["version"]
+license = {file = "LICENSE.md"}
 description = "Laser marking portal for the SIC Marking XLbox: agent (EzCad SDK) and web portal"
 readme = "README.md"
 # 3.8 is the floor so the agent can still run on a Windows 7 laser PC (spec section 9).

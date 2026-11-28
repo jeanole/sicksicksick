@@ -59,6 +59,7 @@ def main() -> None:
     for f in ("operator-guide.md", "milestone1-record.md", "sdk-notes.md"):
         shutil.copy(os.path.join("docs", f), docs)
     shutil.copy(os.path.join("packaging", "LIESMICH.txt"), out)
+    shutil.copy("LICENSE.md", out)  # PolyForm Noncommercial: must travel with every copy
     print("built: %s" % os.path.abspath(out))
     if "--zip" in sys.argv:
         import hashlib
