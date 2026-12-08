@@ -1,0 +1,499 @@
+"""What the camera sees, in millimetres of the laser field.
+
+Pure functions on images (numpy arrays, BGR as OpenCV gives them); no camera, no laser. The portal's
+camera station (camera_station.py) feeds them frames and acts on the answers.
+
+Coordinates: image pixels (x right, y down) and field millimetres as EzCad has them (x right, y up,
+origin in the middle of the lens field). A calibration is the 3x3 matrix that takes pixels to
+millimetres on the plane it was measured on (the part's surface at that time).
+
+The idea the alignment rests on: the red light and the part are seen in the same picture. How far
+the red outline is from where it should sit on the part is measured directly, so an imperfect
+calibration only makes the correction converge in two steps instead of one.
+
+Needs OpenCV and numpy (pip install "laserportal[camera]").
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import cv2
+import numpy as np
+
+
+class VisionError(Exception):
+    """The picture does not show what was looked for. `code` is a short stable name for the screen."""
+
+    def __init__(self, code: str, message: str):
+        self.code = code
+        super().__init__(message)
+
+
+# ------------------------------------------------------------------------------ pixels <-> mm
+
+def to_mm(h: np.ndarray, pts) -> np.ndarray:
+    """Pixel points [[x, y], ...] in field mm."""
+    p = np.asarray(pts, dtype=np.float64).reshape(-1, 1, 2)
+    return cv2.perspectiveTransform(p, np.asarray(h, dtype=np.float64)).reshape(-1, 2)
+
+
+def to_px(h: np.ndarray, pts) -> np.ndarray:
+    """Field mm points in pixels."""
+    return to_mm(np.linalg.inv(np.asarray(h, dtype=np.float64)), pts)
+
+
+def fit_calibration(px: Sequence[Sequence[float]], mm: Sequence[Sequence[float]]) -> Dict:
+    """The pixel -> mm matrix from point pairs (at least 4, not all on one line).
+
+    Returns {"h": 3x3 list, "rms_mm", "max_mm", "errors_mm": per point}: how well the pairs fit, in mm.
+    """
+    a, b = np.asarray(px, dtype=np.float64), np.asarray(mm, dtype=np.float64)
+    if a.shape != b.shape or a.ndim != 2 or a.shape[1] != 2 or len(a) < 4:
+        raise VisionError("few_points", "a calibration needs at least 4 point pairs")
+    # All on one line: no plane to fit.
+    if np.linalg.matrix_rank(b - b.mean(axis=0), tol=1e-6) < 2 or np.linalg.matrix_rank(a - a.mean(axis=0), tol=1e-6) < 2:
+        raise VisionError("degenerate", "the calibration points lie on one line")
+    h, _ = cv2.findHomography(a, b, 0)
+    if h is None or not np.all(np.isfinite(h)):
+        raise VisionError("degenerate", "no calibration fits these points")
+    err = np.linalg.norm(to_mm(h, a) - b, axis=1)
+    return {"h": h.tolist(), "rms_mm": float(math.sqrt(float(np.mean(err ** 2)))), "max_mm": float(err.max()),
+            "errors_mm": [float(e) for e in err]}
+
+
+def mm_per_px(h: np.ndarray, at_mm: Tuple[float, float] = (0.0, 0.0)) -> float:
+    """How many mm one pixel covers around a field point (the camera's resolution there)."""
+    p = to_px(h, [at_mm])[0]
+    q = to_mm(h, [p, p + (1.0, 0.0), p + (0.0, 1.0)])
+    return float((np.linalg.norm(q[1] - q[0]) + np.linalg.norm(q[2] - q[0])) / 2)
+
+
+# ------------------------------------------------------------------------------ red light
+
+RED_MIN_LEVEL = 50        # a pixel counts as red light when its red channel rose by at least this (0..255)
+RED_REL_LEVEL = 0.35      # ... and by this share of the strongest rise in the picture
+RED_HEADROOM_MIN = 64     # a bright surface has little room left to get redder: the rise counts against that room
+LIGHT_CHANGED_SHARE = 0.2  # more of the picture than this brighter: the room light changed, not the red light
+
+
+def red_rise(on_frames: Sequence[np.ndarray], off_frame: np.ndarray) -> np.ndarray:
+    """How much redder each pixel is with the red light on, 0..255.
+
+    The galvo traces the outline faster or slower than the camera's exposure, so one frame may
+    hold only part of it: the brightest value over several frames is taken. A saturated spot looks
+    white, so the red channel alone is compared (it rises for red and for white). On a bright part
+    (bare steel) the red channel is nearly full already and can rise only a little: the rise is
+    counted as a share of the room that was left.
+    """
+    off = cv2.GaussianBlur(off_frame[:, :, 2], (3, 3), 0).astype(np.float32)
+    room = np.maximum(255.0 - off, RED_HEADROOM_MIN)
+    best = None
+    for f in on_frames:
+        if f.shape != off_frame.shape:
+            raise VisionError("size", "the frames differ in size")
+        d = cv2.GaussianBlur(f[:, :, 2], (3, 3), 0).astype(np.float32) - off
+        best = d if best is None else np.maximum(best, d)
+    if best is None:
+        raise VisionError("no_frames", "no camera frames")
+    return np.clip(best * 255.0 / room, 0, 255).astype(np.uint8)
+
+
+def red_mask(rise: np.ndarray) -> np.ndarray:
+    peak = int(rise.max())
+    if peak < RED_MIN_LEVEL:
+        raise VisionError("no_red", "the camera does not see the red light")
+    mask = (rise >= max(RED_MIN_LEVEL, RED_REL_LEVEL * peak)).astype(np.uint8)
+    if mask.mean() > LIGHT_CHANGED_SHARE:
+        raise VisionError("light_changed", "the whole picture got brighter: the room light changed, or the door moved")
+    # Drop single hot pixels; keep thin lines.
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    keep = np.zeros_like(mask)
+    for i in range(1, n):
+        if stats[i, cv2.CC_STAT_AREA] >= 4:
+            keep[labels == i] = 1
+    if not keep.any():
+        raise VisionError("no_red", "the camera does not see the red light")
+    return keep
+
+
+def _rect(points: np.ndarray) -> Dict:
+    """The smallest rectangle around points: centre, side lengths (long, short), direction of the
+    long side in degrees (-90, 90], corners."""
+    (cx, cy), (w, h), ang = cv2.minAreaRect(points.astype(np.float32))
+    box = cv2.boxPoints(((cx, cy), (w, h), ang))
+    e1, e2 = box[1] - box[0], box[2] - box[1]
+    long_edge = e1 if np.linalg.norm(e1) >= np.linalg.norm(e2) else e2
+    return {"cx": float(cx), "cy": float(cy), "long": float(max(w, h)), "short": float(min(w, h)),
+            "angle": norm180(math.degrees(math.atan2(float(long_edge[1]), float(long_edge[0])))),
+            "corners": [[float(x), float(y)] for x, y in box]}
+
+
+def norm180(deg: float) -> float:
+    """A line's direction, as an angle in (-90, 90]."""
+    d = (deg + 90.0) % 180.0 - 90.0
+    return 90.0 if d == -90.0 else d
+
+
+def nearest_turn(angle: float, to: float, period: float) -> float:
+    """ANGLE plus a multiple of PERIOD degrees, the one nearest TO (a rectangle looks the same every
+    180 degrees, a square every 90)."""
+    return angle + period * round((to - angle) / period)
+
+
+def find_outline(on_frames: Sequence[np.ndarray], off_frame: np.ndarray, h: Optional[np.ndarray] = None) -> Dict:
+    """The red-light outline: the rectangle around everything that lit up.
+
+    Without a calibration (H None) in pixels, y down: {"cx", "cy", "long", "short", "angle",
+    "corners", "pixels"}. With one, in field mm (y up).
+    """
+    mask = red_mask(red_rise(on_frames, off_frame))
+    ys, xs = np.nonzero(mask)
+    pts = np.column_stack([xs, ys]).astype(np.float64)
+    if h is not None:
+        pts = to_mm(h, pts)
+    out = _rect(pts)
+    out["pixels"] = int(len(xs))
+    return out
+
+
+# ------------------------------------------------------------------------------ the part
+
+PLATE_PX_PER_MM = 5.0     # the picture is laid flat at this scale before looking for the plate
+PLATE_SIZE_TOL = 0.12     # a rectangle counts as the plate when both sides are within this share
+PLATE_FILL_MIN = 0.80     # ... and it fills at least this much of its rectangle (not an L or a ring)
+
+
+def flatten(frame: np.ndarray, h: np.ndarray, field: Tuple[float, float], margin: float = 0.15,
+            scale: float = PLATE_PX_PER_MM) -> Tuple[np.ndarray, np.ndarray]:
+    """The picture as seen from straight above, SCALE pixels per mm, the field plus a margin.
+    Returns it and the 3x3 matrix from its pixels to field mm."""
+    fw, fh = field[0] * (1 + 2 * margin), field[1] * (1 + 2 * margin)
+    # mm (y up, origin centre) -> flat pixels (y down, origin top left)
+    s = np.array([[scale, 0, fw / 2 * scale], [0, -scale, fh / 2 * scale], [0, 0, 1]], dtype=np.float64)
+    size = (int(round(fw * scale)), int(round(fh * scale)))
+    flat = cv2.warpPerspective(frame, s @ np.asarray(h, dtype=np.float64), size, flags=cv2.INTER_LINEAR,
+                               borderMode=cv2.BORDER_REPLICATE)
+    return flat, np.linalg.inv(s)
+
+
+def find_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], field: Tuple[float, float]) -> List[Dict]:
+    """Rectangles of the plate's size lying in the field, best fit first.
+
+    plate: (width along the layout's x, height along its y) in mm. Each: {"cx", "cy" (mm), "angle":
+    direction of the plate's own x axis in degrees (a rectangle cannot tell 0 from 180, a square not
+    0 from 90: within (-90, 90] resp. (-45, 45]), "w", "h" as measured, "corners" (mm), "error":
+    0 = exactly the plate's size}.
+    """
+    pw, ph = float(plate[0]), float(plate[1])
+    if pw <= 0 or ph <= 0:
+        raise VisionError("no_plate_size", "the template has no plate size")
+    flat, back = flatten(frame, h, field)
+    gray = cv2.GaussianBlur(cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+    want_long, want_short = max(pw, ph) * PLATE_PX_PER_MM, min(pw, ph) * PLATE_PX_PER_MM
+    found = []
+    _t, bright = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    for mask in (bright, 255 - bright):  # a plate lighter or darker than what it lies on
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        for c in contours:
+            area = cv2.contourArea(c)
+            if area < 0.5 * want_long * want_short:
+                continue
+            r = _rect(c.reshape(-1, 2))
+            if r["short"] <= 0:
+                continue
+            e_long, e_short = abs(r["long"] / want_long - 1), abs(r["short"] / want_short - 1)
+            if max(e_long, e_short) > PLATE_SIZE_TOL or area / (r["long"] * r["short"]) < PLATE_FILL_MIN:
+                continue
+            corners = to_mm(back, r["corners"])
+            centre = to_mm(back, [[r["cx"], r["cy"]]])[0]
+            # Flat pixels have y down, mm y up: the direction turns over.
+            long_dir = norm180(-r["angle"])
+            square = abs(pw - ph) <= PLATE_SIZE_TOL * max(pw, ph) / 2
+            if square:
+                angle = nearest_turn(long_dir, 0.0, 90.0)
+            else:
+                angle = long_dir if pw >= ph else norm180(long_dir - 90.0)
+            found.append({"cx": float(centre[0]), "cy": float(centre[1]), "angle": float(angle),
+                          "w": (r["long"] if pw >= ph else r["short"]) / PLATE_PX_PER_MM,
+                          "h": (r["short"] if pw >= ph else r["long"]) / PLATE_PX_PER_MM,
+                          "square": square, "corners": [[float(x), float(y)] for x, y in corners],
+                          "error": float(max(e_long, e_short))})
+    # The same plate found in both masks (or twice as outer and inner contour): keep the better.
+    found.sort(key=lambda p: p["error"])
+    out: List[Dict] = []
+    for p in found:
+        if all(math.hypot(p["cx"] - q["cx"], p["cy"] - q["cy"]) > min(pw, ph) / 2 for q in out):
+            out.append(p)
+    return out
+
+
+def pick_plate(plates: List[Dict], near: Tuple[float, float]) -> Dict:
+    """The plate the red light is meant for: the one nearest to where the outline is now."""
+    if not plates:
+        raise VisionError("no_plate", "no part of the plate's size is seen in the field")
+    return min(plates, key=lambda p: math.hypot(p["cx"] - near[0], p["cy"] - near[1]))
+
+
+# ------------------------------------------------------------------------------ outline against plate
+
+def rotate(x: float, y: float, deg: float) -> Tuple[float, float]:
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return x * c - y * s, x * s + y * c
+
+
+def outline_angle(outline: Dict, commanded: float) -> float:
+    """Direction of the outline's own x axis: its rectangle's direction, turned by the multiple of 90
+    degrees that is nearest to the angle the laser was told (the frame of a layout may be wider or
+    taller, so its long side alone does not say which side is x)."""
+    return nearest_turn(outline["angle"], commanded, 90.0)
+
+
+def placement(outline: Dict, plate: Dict, commanded_angle: float) -> Dict:
+    """Where the outline sits on the plate, in the plate's own axes: {"ox", "oy" (mm from the plate's
+    centre), "angle" (outline against plate, degrees)}. The plate's direction is read as the one
+    nearest the outline's (a plate put in upside down cannot be told from its rectangle)."""
+    oa = outline_angle(outline, commanded_angle)
+    pa = nearest_turn(plate["angle"], oa, 90.0 if plate.get("square") else 180.0)
+    ox, oy = rotate(outline["cx"] - plate["cx"], outline["cy"] - plate["cy"], -pa)
+    return {"ox": ox, "oy": oy, "angle": oa - pa, "plate_angle": pa, "outline_angle": oa}
+
+
+def correction_to(outline: Dict, want: Tuple[float, float], want_angle: float, commanded_angle: float) -> Dict:
+    """How to move the layout so that the outline's centre comes to WANT (mm) with its own x axis at
+    WANT_ANGLE: {"dx", "dy", "angle"} to ADD to the alignment, and "off" (how far it is from there)."""
+    oa = outline_angle(outline, commanded_angle)
+    dx, dy = want[0] - outline["cx"], want[1] - outline["cy"]
+    da = (want_angle - oa + 180.0) % 360.0 - 180.0
+    return {"dx": dx, "dy": dy, "angle": da, "off": {"mm": math.hypot(dx, dy), "deg": abs(da)}, "outline_angle": oa}
+
+
+def correction(outline: Dict, plate: Dict, commanded_angle: float, target: Optional[Dict] = None) -> Dict:
+    """How to move the layout so that the outline sits on the plate as TARGET says ({"ox", "oy",
+    "angle"} from placement() of a part aligned by hand; None = centred and parallel).
+
+    Returns {"dx", "dy" (mm), "angle" (degrees)} to ADD to the alignment, and "off": how far the
+    outline is from its place now (mm and degrees), for the operator.
+    """
+    target = target or {"ox": 0.0, "oy": 0.0, "angle": 0.0}
+    now = placement(outline, plate, commanded_angle)
+    wx, wy = rotate(target["ox"], target["oy"], now["plate_angle"])
+    dx, dy = plate["cx"] + wx - outline["cx"], plate["cy"] + wy - outline["cy"]
+    da = target["angle"] - now["angle"]
+    return {"dx": dx, "dy": dy, "angle": da, "off": {"mm": math.hypot(dx, dy), "deg": abs(da)},
+            "plate_angle": now["plate_angle"], "outline_angle": now["outline_angle"]}
+
+
+# ------------------------------------------------------------------------------ a part of any shape
+
+# A part that is no rectangle of a known size (pipe, vessel, round piece) is found by its outline:
+# the picture is compared with one of the empty field (with the jig in it), what differs is the part.
+# Its outline is laid over the outline taught once with a part aligned by hand; the turn and shift
+# that make them fit say where this part lies against the taught one.
+
+PART_DIFF_LEVEL = 28      # a pixel belongs to the part when it differs from the empty field by this (0..255)
+PART_MIN_MM2 = 25.0       # smaller than this is dirt, not a part
+PART_MAX_POINTS = 300     # outline points kept (about one per mm for a 100 mm part)
+ROUND_BELOW = 1.2         # long axis / short axis below this: the outline has no direction of its own
+
+
+def part_outline(frame: np.ndarray, empty: np.ndarray, h: np.ndarray, field: Tuple[float, float]) -> Dict:
+    """The part in FRAME, as what differs from the picture EMPTY of the field without it.
+
+    Returns {"points": outline in field mm (N x 2 array, at most PART_MAX_POINTS), "cx", "cy": centre
+    of its area, "axis": direction of its long axis in degrees (-90, 90], "long": long/short axis
+    ratio (1 = round), "area_mm2", "clipped": part of it leaves the picture}.
+    """
+    if frame.shape != empty.shape:
+        raise VisionError("size", "the picture of the empty field has another size: take it again")
+    flat, back = flatten(frame, h, field)
+    flat0, _ = flatten(empty, h, field)
+    g = cv2.GaussianBlur(cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32)
+    g0 = cv2.GaussianBlur(cv2.cvtColor(flat0, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32)
+    # The same scene a little brighter or darker (exposure, door): level it before comparing.
+    g0 *= float(np.clip(np.median(g) / max(float(np.median(g0)), 1.0), 0.6, 1.6))
+    mask = (np.abs(g - g0) >= PART_DIFF_LEVEL).astype(np.uint8)
+    if mask.mean() > 0.6:
+        raise VisionError("light_changed", "nearly the whole picture differs from the empty field: the light changed, "
+                                           "or the camera was moved (a camera on the laser head: is the head at "
+                                           "focus height? Check the focus first). Else take the empty field again")
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        raise VisionError("no_part", "no part is seen in the field")
+    c = max(contours, key=cv2.contourArea)
+    area = cv2.contourArea(c) / PLATE_PX_PER_MM ** 2
+    if area < PART_MIN_MM2:
+        raise VisionError("no_part", "no part is seen in the field")
+    pts = c.reshape(-1, 2).astype(np.float64)
+    hh, ww = mask.shape
+    at_edge = (pts[:, 0] <= 1) | (pts[:, 1] <= 1) | (pts[:, 0] >= ww - 2) | (pts[:, 1] >= hh - 2)
+    m = cv2.moments(c)
+    centre = to_mm(back, [[m["m10"] / m["m00"], m["m01"] / m["m00"]]])[0]
+    # Second moments in flat pixels (y down); the axis is turned over for mm (y up).
+    mu20, mu02, mu11 = m["mu20"] / m["m00"], m["mu02"] / m["m00"], m["mu11"] / m["m00"]
+    common = math.sqrt(4 * mu11 ** 2 + (mu20 - mu02) ** 2)
+    l1, l2 = (mu20 + mu02 + common) / 2, max((mu20 + mu02 - common) / 2, 1e-9)
+    axis = norm180(-math.degrees(0.5 * math.atan2(2 * mu11, mu20 - mu02)))
+    keep = pts[~at_edge]  # where the picture cuts the part off there is no outline to lay over
+    if len(keep) < 20:
+        raise VisionError("no_part", "the part fills the picture: its outline is not seen")
+    step = max(1, int(math.ceil(len(keep) / PART_MAX_POINTS)))
+    return {"points": to_mm(back, keep[::step]), "cx": float(centre[0]), "cy": float(centre[1]), "axis": float(axis),
+            "long": float(math.sqrt(l1 / l2)), "area_mm2": float(area), "clipped": bool(at_edge.any())}
+
+
+def _rigid(p: np.ndarray, q: np.ndarray) -> Tuple[float, np.ndarray]:
+    """The turn (degrees) and shift that take points P onto their partners Q as well as possible."""
+    pc, qc = p.mean(axis=0), q.mean(axis=0)
+    a, b = p - pc, q - qc
+    theta = math.atan2(float((a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum()), float((a * b).sum()))
+    c, s = math.cos(theta), math.sin(theta)
+    return math.degrees(theta), qc - np.array([c * pc[0] - s * pc[1], s * pc[0] + c * pc[1]])
+
+
+def _turned(pts: np.ndarray, deg: float, shift) -> np.ndarray:
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return pts @ np.array([[c, s], [-s, c]]) + np.asarray(shift)
+
+
+def _fit_outlines(ref: np.ndarray, cur: np.ndarray, deg: float, shift: np.ndarray, rounds: int = 30) -> Tuple[float, np.ndarray, float]:
+    """Refine a first guess: each taught point looks for its nearest point on the outline seen, the
+    worst sixth is left out (a clamp, a cut-off end), the rest say how to turn and shift."""
+    err = float("inf")
+    for _ in range(rounds):
+        moved = _turned(ref, deg, shift)
+        d = np.linalg.norm(moved[:, None, :] - cur[None, :, :], axis=2)
+        near = d.argmin(axis=1)
+        dist = d[np.arange(len(ref)), near]
+        use = dist <= np.quantile(dist, 0.85)
+        new_err = float(np.sqrt(np.mean(dist[use] ** 2)))
+        ddeg, dshift = _rigid(moved[use], cur[near[use]])
+        deg, shift = deg + ddeg, _turned(shift[None, :], ddeg, dshift)[0]
+        if abs(err - new_err) < 1e-4:
+            err = new_err
+            break
+        err = new_err
+    return deg, shift, err
+
+
+def lay_over(ref: Dict, cur: Dict) -> Dict:
+    """Where the part seen (CUR) lies against the taught one (REF), both from part_outline():
+    {"angle" (degrees), "tx", "ty" (mm)}: a taught point p is now at turn(p, angle) + (tx, ty).
+    "rms_mm": how well the outlines fit; "turn_unsure": turned the other way round it would fit as
+    well (a symmetric part: the turn nearest the taught position was taken).
+    """
+    rp, cp = np.asarray(ref["points"], dtype=np.float64), np.asarray(cur["points"], dtype=np.float64)
+    rc, cc = np.array([ref["cx"], ref["cy"]]), np.array([cur["cx"], cur["cy"]])
+    if ref["long"] >= ROUND_BELOW and cur["long"] >= ROUND_BELOW:
+        first = cur["axis"] - ref["axis"]
+        starts = [first, first + 180.0]
+    else:
+        starts = [0.0, 90.0, 180.0, 270.0]
+    fits = []
+    for deg in starts:
+        shift = cc - _turned(rc[None, :], deg, (0.0, 0.0))[0]   # centre on centre
+        d, t, e = _fit_outlines(rp, cp, deg, shift)
+        d = (d + 180.0) % 360.0 - 180.0
+        fits.append((e, abs(d), d, t))
+    best = min(f[0] for f in fits)
+    # Symmetric shapes fit several ways: take the turn nearest to how the part was taught.
+    same = [f for f in fits if f[0] <= best * 1.5 + 0.1]
+    e, _a, d, t = min(same, key=lambda f: f[1])
+    return {"angle": float(d), "tx": float(t[0]), "ty": float(t[1]), "rms_mm": float(e),
+            "turn_unsure": len({round(f[2] / 5.0) for f in same}) > 1}
+
+
+# ------------------------------------------------------------------------------ focus: two red dots
+
+# The machine's focus aid: two red pointers that meet on the surface when it is at the focus
+# distance. Higher or lower, the dots move apart. They are always on, so they are found in one
+# picture by what they look like: very bright, red, often with a white (overexposed) middle.
+
+DOT_RED_MIN = 170         # red channel of a dot's rim
+DOT_REDNESS_MIN = 45      # ... and this much redder than green and blue
+DOT_MAX_SHARE = 0.02      # larger than this share of the picture: a red part, not a pointer
+
+
+def find_red_dots(frame: np.ndarray, most: int = 2) -> List[Dict]:
+    """The red pointer dots in one picture, largest first: [{"x", "y" (pixels, finer than one),
+    "pixels"}]. Two dots that touch are one."""
+    b, g, r = (frame[:, :, i].astype(np.int16) for i in range(3))
+    red = ((r >= DOT_RED_MIN) & (r - np.maximum(g, b) >= DOT_REDNESS_MIN)).astype(np.uint8)
+    red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    contours, _ = cv2.findContours(red, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    dots = []
+    for c in contours:
+        m = cv2.moments(c)   # of the filled outline: the white middle counts as part of the dot
+        if m["m00"] < 4 or m["m00"] > DOT_MAX_SHARE * frame.shape[0] * frame.shape[1]:
+            continue
+        dots.append({"x": float(m["m10"] / m["m00"]), "y": float(m["m01"] / m["m00"]), "pixels": int(m["m00"])})
+    dots.sort(key=lambda d: -d["pixels"])
+    return dots[:most]
+
+
+def fit_focus(at_focus: Sequence[Dict], at_gauge: Sequence[Dict], gauge_mm: float) -> Dict:
+    """The focus calibration from two pictures: the dots at focus (meeting: one dot, or two close
+    together) and with the surface GAUGE_MM higher (a gauge block on the part: two dots apart).
+
+    Returns {"p0": where they meet, "ka", "kb": how far each dot moves per mm the surface is higher
+    (pixels), "split_px_per_mm": how fast they move apart}.
+    """
+    if not at_focus:
+        raise VisionError("no_dots", "no red dot is seen")
+    if len(at_gauge) < 2:
+        raise VisionError("dots_touch", "with the gauge on, the two dots still touch: use a thicker gauge")
+    if not gauge_mm or abs(gauge_mm) < 0.5:
+        raise VisionError("gauge", "the gauge must be at least 0.5 mm thick")
+    p0 = np.mean([[d["x"], d["y"]] for d in at_focus], axis=0)
+    a, b = (np.array([d["x"], d["y"]]) for d in at_gauge[:2])
+    ka, kb = (a - p0) / gauge_mm, (b - p0) / gauge_mm
+    split = float(np.linalg.norm(ka - kb))
+    if split < 0.3:
+        raise VisionError("dots_touch", "the dots hardly move apart with this gauge: use a thicker one")
+    return {"p0": [float(p0[0]), float(p0[1])], "ka": [float(ka[0]), float(ka[1])], "kb": [float(kb[0]), float(kb[1])],
+            "split_px_per_mm": split}
+
+
+def focus_height(dots: Sequence[Dict], cal: Dict) -> Dict:
+    """How far the surface is from focus, from the dots seen and fit_focus()'s calibration.
+
+    Returns {"mm": above focus (+ = surface too high, the head must go up) or None when the dots do
+    not fit the calibration at all, "sure": the direction is known (False: only the amount),
+    "apart_mm": the amount from the dots' distance alone (None when they touch), "fit_px": how far
+    the dots are from where the calibration puts them for that height}.
+    """
+    if not dots:
+        raise VisionError("no_dots", "no red dot is seen: are the focus pointers on, and inside the picture?")
+    p0, ka, kb = (np.array(cal[k], dtype=np.float64) for k in ("p0", "ka", "kb"))
+    pts = [np.array([d["x"], d["y"]]) - p0 for d in dots[:2]]
+    split = float(np.linalg.norm(ka - kb))
+    if len(pts) == 2:
+        apart = float(np.linalg.norm(pts[0] - pts[1])) / split
+        fits = []
+        for u, v in ((pts[0], pts[1]), (pts[1], pts[0])):   # which dot is which pointer is not known
+            hmm = float(u @ ka + v @ kb) / float(ka @ ka + kb @ kb)
+            res = math.sqrt(float(np.sum((u - hmm * ka) ** 2) + np.sum((v - hmm * kb) ** 2)) / 2)
+            fits.append((res, hmm))
+        fits.sort()
+        (res, hmm), (res2, _h2) = fits
+        limit = max(4.0, 0.25 * apart * split)
+        if res > limit:
+            # The dots are not where the calibration expects them (the camera sits on the housing and
+            # the part has another height, or it was knocked): their distance still gives the amount.
+            return {"mm": apart, "sure": False, "apart_mm": apart, "fit_px": res, "dots": 2}
+        return {"mm": hmm, "sure": res2 > 2 * res + 2.0, "apart_mm": apart, "fit_px": res, "dots": 2}
+    # One dot: they meet, or nearly. Where the pair's middle sits still tells the height when the
+    # camera looks at an angle (the middle then wanders with height).
+    mid = (ka + kb) / 2
+    n = float(mid @ mid)
+    if n < 0.25:   # under half a pixel per mm: no telling from the middle
+        return {"mm": 0.0, "sure": False, "apart_mm": None, "fit_px": float(np.linalg.norm(pts[0])), "dots": 1}
+    hmm = float(pts[0] @ mid) / n
+    res = float(np.linalg.norm(pts[0] - hmm * mid))
+    if res > 6.0:
+        return {"mm": None, "sure": False, "apart_mm": None, "fit_px": res, "dots": 1}
+    return {"mm": hmm, "sure": True, "apart_mm": None, "fit_px": res, "dots": 1}

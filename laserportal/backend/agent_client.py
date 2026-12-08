@@ -68,6 +68,15 @@ class AgentClient:
     def close_door(self) -> Dict:
         return self._json("POST", "/door/close")
 
+    def watch_inputs(self, seconds: float = 120.0) -> Dict:
+        return self._json("POST", "/inputs/watch", params={"seconds": float(seconds)})
+
+    def set_io_signals(self, signals: Dict) -> Dict:
+        return self._json("PUT", "/io-signals", json={"signals": signals})
+
+    def outputs_off(self) -> Dict:
+        return self._json("POST", "/outputs/off")
+
     def pulse_output(self, bit: int, ms: int = 500) -> Dict:
         return self._json("POST", "/outputs/%d/pulse" % int(bit), params={"ms": int(ms)})
 
@@ -82,6 +91,9 @@ class AgentClient:
         return self._json("POST", "/templates/%s/import" % base_file, timeout=90,
                           json={"source": source_file, "out": out_file, "name": name, "x": x, "y": y,
                                 "align": align, "ratio": ratio, "pen": pen, "hatch": hatch})
+
+    def edit_template(self, base_file: str, out_file: str, ops: List[Dict]) -> Dict:
+        return self._json("POST", "/templates/%s/edit" % base_file, timeout=90, json={"out": out_file, "ops": ops})
 
     def make_test_template(self, template_file: str) -> Dict:
         return self._json("POST", "/templates/%s/test" % template_file)

@@ -6,10 +6,12 @@ killed: the operating system then frees the USB board, the agent goes to Error, 
 Reset + Connect start a fresh child without restarting the agent. A DLL crash (access
 violation) kills only the child and is reported the same way.
 
-Two pipes connect the processes:
+Three pipes connect the processes:
 - the command pipe carries every call, in order, from the agent's single worker thread;
 - the stop pipe carries only stop_mark, served by a second thread in the child, so Stop
-  reaches the DLL while lmc1_Mark blocks (spec section 5).
+  reaches the DLL while lmc1_Mark blocks (spec section 5);
+- the inputs pipe carries only read_inputs_live (stop button and door while a mark runs), served
+  by a third thread: if the DLL holds that read back until the mark ends, Stop still gets through.
 
 Not verified on hardware: whether the board stops firing at once when the process holding
 it is killed mid-mark. The emergency stop remains the primary means (section 8).
@@ -57,7 +59,7 @@ def _reply(driver, fn):
     return ("ok", out, _caps(driver))
 
 
-def child_main(cmd_conn, stop_conn, driver_name: str, kwargs: Dict) -> None:
+def child_main(cmd_conn, stop_conn, driver_name: str, kwargs: Dict, live_conn=None) -> None:
     """Entry point of the child process."""
     from .drivers import make_driver
 
@@ -84,6 +86,19 @@ def child_main(cmd_conn, stop_conn, driver_name: str, kwargs: Dict) -> None:
                 stop_conn.send(reply)
 
     threading.Thread(target=stop_loop, name="stop", daemon=True).start()
+
+    def live_loop():
+        while True:
+            try:
+                seq = live_conn.recv()
+                reply = _reply(driver, driver.read_inputs_live)
+                # A crash is told as an error here; the next call on the command pipe ends the process.
+                live_conn.send((seq, reply if reply[0] != "crash" else ("err", "read_inputs_live", -1, reply[1])))
+            except (EOFError, OSError):
+                return
+
+    if live_conn is not None:
+        threading.Thread(target=live_loop, name="inputs", daemon=True).start()
 
     while True:
         try:
@@ -122,6 +137,10 @@ class ProcessDriver(Driver):
         self._stop = None
         self._stop_lock = threading.Lock()
         self._life_lock = threading.Lock()
+        self._live = None
+        self._live_lock = threading.Lock()
+        self._live_seq = 0
+        self.live_timeout = 1.0
 
     # -- process management --------------------------------------------------------
 
@@ -135,12 +154,15 @@ class ProcessDriver(Driver):
     def _start(self) -> None:
         cmd_parent, cmd_child = self._ctx.Pipe()
         stop_parent, stop_child = self._ctx.Pipe()
+        live_parent, live_child = self._ctx.Pipe()
         proc = self._ctx.Process(target=child_main, name="laser-driver",
-                                 args=(cmd_child, stop_child, self.driver_name, self.driver_kwargs), daemon=True)
+                                 args=(cmd_child, stop_child, self.driver_name, self.driver_kwargs, live_child),
+                                 daemon=True)
         proc.start()
         cmd_child.close()
         stop_child.close()
-        self._proc, self._cmd, self._stop = proc, cmd_parent, stop_parent
+        live_child.close()
+        self._proc, self._cmd, self._stop, self._live = proc, cmd_parent, stop_parent, live_parent
         self.starts += 1
 
     def kill(self) -> None:
@@ -148,13 +170,13 @@ class ProcessDriver(Driver):
         with self._life_lock:
             proc = self._proc
             self._proc = None
-            for conn in (self._cmd, self._stop):
+            for conn in (self._cmd, self._stop, self._live):
                 try:
                     if conn is not None:
                         conn.close()
                 except OSError:
                     pass
-            self._cmd = self._stop = None
+            self._cmd = self._stop = self._live = None
         if proc is not None and proc.is_alive():
             proc.kill()
             proc.join(5)
@@ -235,6 +257,33 @@ class ProcessDriver(Driver):
                  hatch: bool) -> None:
         self._call("add_file", path, name, float(x), float(y), int(align), float(ratio), int(pen), bool(hatch))
 
+    def move_entity(self, name: str, dx: float, dy: float) -> None:
+        self._call("move_entity", name, float(dx), float(dy))
+
+    def rotate_entity(self, name: str, cx: float, cy: float, angle_deg: float) -> None:
+        self._call("rotate_entity", name, float(cx), float(cy), float(angle_deg))
+
+    def scale_entity(self, name: str, cx: float, cy: float, sx: float, sy: float) -> None:
+        self._call("scale_entity", name, float(cx), float(cy), float(sx), float(sy))
+
+    def entity_box(self, name: str):
+        return self._call("entity_box", name)
+
+    def delete_entity(self, name: str) -> None:
+        self._call("delete_entity", name)
+
+    def rename_entity(self, name: str, new: str) -> None:
+        self._call("rename_entity", name, new)
+
+    def name_entity(self, index: int, new: str) -> None:
+        self._call("name_entity", int(index), new)
+
+    def set_entity_pen(self, name: str, pen: int) -> None:
+        self._call("set_entity_pen", name, int(pen))
+
+    def add_text(self, name: str, text: str, x: float, y: float, align: int = 8, pen: int = 0) -> None:
+        self._call("add_text", name, text, float(x), float(y), int(align), int(pen))
+
     def pen(self, no: int) -> Pen:
         return self._call("pen", int(no))
 
@@ -312,6 +361,31 @@ class ProcessDriver(Driver):
 
     def read_inputs(self) -> int:
         return self._call("read_inputs")
+
+    def read_inputs_live(self) -> int:
+        """Over the inputs pipe, from a second thread while a mark runs. No answer in time is no
+        reason to end the process (the mark is fine): the caller just stops watching."""
+        with self._live_lock:
+            conn = self._live
+            if conn is None or not self.alive():
+                raise DriverError("read_inputs_live", NOT_RUNNING, "driver process not running")
+            try:
+                self._live_seq += 1
+                seq = self._live_seq
+                conn.send(seq)
+                deadline = time.monotonic() + self.live_timeout
+                while True:
+                    if not conn.poll(max(0.0, deadline - time.monotonic())):
+                        raise DriverError("read_inputs_live", -3, "no answer within %.0f s while marking"
+                                          % self.live_timeout)
+                    got, reply = conn.recv()
+                    if got == seq:  # an answer that came too late for an earlier call is dropped
+                        break
+            except (EOFError, OSError, BrokenPipeError, ValueError):
+                raise DriverError("read_inputs_live", DIED, "driver process ended")
+        if reply[0] == "err":
+            raise DriverError(reply[1], reply[2], reply[3])
+        return reply[1]
 
     def read_outputs(self) -> int:
         return self._call("read_outputs")

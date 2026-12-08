@@ -27,11 +27,13 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Dict, List, Optional
 
+from ..common import ezd_edit
+from ..common import io_signals as io
 from ..common import pens as pen_rules
 from ..common import states as S
 from ..common.preview import layout_svg, values_svg
 from ..common.validation import FieldSpec, validate_fields
-from .driver_host import DIED, HUNG
+from .driver_host import DIED, HUNG, NOT_RUNNING
 from .drivers.base import RED_LIGHT_MODES, TEST_TEXTS, Driver, DriverError
 
 log = logging.getLogger("laserportal.agent")
@@ -48,6 +50,13 @@ BURN_POINT_MAX_MS = 1000.0
 BURN_CROSS_MAX = 5              # crosses per row and column
 BURN_TIMEOUT = 120.0            # longest test burn (the check pattern covers the whole field)
 BOARD_POLL_SECONDS = 10.0       # how often the laser-ready flag is read while Idle or Loaded
+FAST_POLL_SECONDS = 0.05        # input poll while buttons are being assigned at the station
+BUTTON_POLL_SECONDS = 0.05      # input poll with a start or stop button assigned: a 0.1 s tap is read twice
+START_DOOR_SECONDS = 3.0        # a Mark this soon after a START press waits for the button box to close the door
+DOOR_LEAVE_SECONDS = 1.5        # ... and this long for the door to leave its open end switch
+WATCH_MAX_SECONDS = 600.0       # longest fast-poll window one request may ask for
+# Error code of a mark the DLL ended normally but that was cut off: door open or laser source off.
+INTERRUPTED = -20
 
 # A DLL call that takes longer than this is treated as a hang (risk table, section 11).
 DEFAULT_CALL_TIMEOUT = 30.0
@@ -222,6 +231,13 @@ class Controller:
         mark_timeout: Optional[float] = None,
         pen_adjust: bool = False,
         require_laser_ready: bool = False,
+        io_signals: Optional[Dict] = None,
+        inputs_while_marking: bool = False,
+        start_ack_after_fault: bool = True,
+        cycle_output_bit: Optional[int] = None,
+        cycle_output_level: int = 1,
+        mark_input_condition: Optional[str] = None,
+        mark_input_wait: float = 5.0,
     ):
         self.driver = driver
         self.template_dir = os.path.abspath(template_dir)
@@ -262,7 +278,43 @@ class Controller:
         self.state = S.OFFLINE
         self.job: Optional[LoadedJob] = None
         self.last_error: Optional[Dict] = None
-        self.inputs: Optional[int] = None
+        self._inputs: Optional[int] = None
+        # Named inputs (laser.io_signals, common/io_signals.py). Assigned at the station; replace the
+        # older single settings door_input_bit / start_input_bit where they name the same thing.
+        self.io_signals: Dict[str, Dict] = io.normalize(io_signals)
+        self._door_between_since: Optional[float] = None  # both door end switches released since
+        self._fast_until = 0.0  # monotonic time until which inputs are polled fast (assigning)
+        self._pressed_reads: Dict[str, int] = {}  # consecutive reads with start / stop pressed
+        # Buttons seen released since connecting: only then does a press count, so a button held
+        # (or a wrong level assigned) when the agent connects fires nothing.
+        self._released_seen: set = set()
+        self._button_seq = 0
+        # Read the inputs from a second thread while a mark or test burn runs (driver.read_inputs_live):
+        # the Stop button then stops the laser and a door seen open ends the mark as failed. Off until
+        # tried on the machine (laser.inputs_while_marking).
+        self.inputs_while_marking = inputs_while_marking
+        self._live_door_open = False  # the door was seen open while the current mark ran
+        # The button box flashes its mode lamp on a fault and START then acknowledges it (manual
+        # p. 15). After a fault the agent saw, the next START press is therefore taken as that
+        # acknowledgement and marks nothing (laser.start_ack_after_fault).
+        self.start_ack_after_fault = start_ack_after_fault
+        self._ack_pending: Optional[str] = None   # why the next START press is an acknowledgement
+        self._ack_since: Optional[float] = None
+        self._fault_signs: set = set()            # fault warnings (door stuck, safety) showing now
+        self._last_start_press: Optional[float] = None  # monotonic time of the last START press
+        # Output that tells the button box "cycle in progress" (manual p. 42, J14 pins 18/19): on
+        # while a mark runs, off at its end, so that the box can re-open the door in auto mode.
+        # None = not wired (laser.cycle_output_bit).
+        self.cycle_output_bit = cycle_output_bit
+        self.cycle_output_level = cycle_output_level
+        self._door_not_reopened = False  # auto door still closed long after a mark
+        # The inputs the template waits for before it marks (laser.mark_input_condition): SIC Laser PC's
+        # .ezd files hold an "IO Input" object, and lmc1_Mark runs it too, so with the inputs not
+        # matching it the DLL waits inside lmc1_Mark and does not return (seen on site, 8 Dec 2026).
+        # (mask, value) or None; a mark waits up to mark_input_wait seconds for it, then is refused.
+        self.mark_input_condition = io.parse_condition(mark_input_condition)
+        self.mark_input_wait = mark_input_wait
+        self._cycle_unsupported_logged = False
         self.attempts: Dict[str, Attempt] = {}
         self._current_attempt: Optional[Attempt] = None
         self._stop_requested = False
@@ -271,8 +323,8 @@ class Controller:
         self._subscribers: List["queue.Queue"] = []
 
         self._poll_stop = threading.Event()
-        # A start button needs fast polling so a short press is not missed.
-        self._poll_seconds = min(input_poll_seconds, 0.2) if start_input_bit is not None else input_poll_seconds
+        self._base_poll_seconds = input_poll_seconds
+        self._log_input_setup()
         if self._poll_seconds > 0:
             threading.Thread(target=self._poll_inputs, name="input-poll", daemon=True).start()
 
@@ -348,15 +400,388 @@ class Controller:
                 log.warning("stop of the red light after a fault failed: %s", e)
         self._set_state(S.ERROR)
 
-    def start_pressed(self) -> Optional[bool]:
-        if self.start_input_bit is None or self.inputs is None:
+    # -- inputs: named signals, door, start and stop buttons -------------------------
+
+    @property
+    def _poll_seconds(self) -> float:
+        """Seconds between input polls: fast while assigning, quicker with a start/stop button (a
+        short press must not fall between two polls), else the configured interval (0 = no polling)."""
+        base = self._base_poll_seconds
+        if base <= 0:
+            return 0.0
+        if time.monotonic() < self._fast_until:
+            return min(base, FAST_POLL_SECONDS)
+        if self._sig("start") is not None or self._sig("stop") is not None or self.start_input_bit is not None:
+            return min(base, BUTTON_POLL_SECONDS)
+        return base
+
+    @property
+    def inputs(self) -> Optional[int]:
+        return self._inputs
+
+    @inputs.setter
+    def inputs(self, value: Optional[int]) -> None:
+        """Every read of the input port lands here: keeps the door timing and reacts to the Stop
+        button (a press ends the red light; during a mark the port is not read, see stop_button)."""
+        old, self._inputs = self._inputs, value
+        self._track_door(value)
+        if value is None:  # disconnected: the next reading starts afresh
+            self._pressed_reads.clear()
+            self._released_seen.clear()
+            self._fault_signs.clear()
+            return
+        state = self.state
+        self._track_fault_signs()
+        if self._door_not_reopened and self.door_state() != "closed":
+            self._door_not_reopened = False
+            log.info("door left its closed position: the warning 'not re-opened after the mark' is over")
+        pressed = []
+        # Start and Stop count after two equal reads in a row (debounce: one glitch must not fire
+        # a mark or end the red light). 0 = released, 1 = seen once, 2+ = pressed.
+        for role in ("start", "stop"):
+            act = io.active(self._sig(role), value)
+            n = self._pressed_reads.get(role, 0)
+            self._pressed_reads[role] = min(n + 1, 3) if act else 0
+            if not act:
+                self._released_seen.add(role)
+            elif n == 1:
+                if role in self._released_seen:
+                    pressed.append(role)
+                else:
+                    log.info("%s button: active since connecting, not counted as a press (held, or the "
+                             "wrong level assigned?)", role)
+        # The older single start input (laser.start_input_bit): a press is its change to active.
+        if self._sig("start") is None and self.start_input_bit is not None and old is not None:
+            bit, level = self.start_input_bit, self.start_active_level
+            if ((old >> bit) & 1) != level and ((value >> bit) & 1) == level:
+                pressed.append("start")
+        if value != old:
+            self._log_input_change(old, value, state)
+        if value != old or pressed:
+            self._emit({"type": "state", **self.status()})
+        if "stop" in pressed:
+            self._button("stop", state)
+            self._stop_button(state)
+        if "start" in pressed:
+            self._last_start_press = time.monotonic()
+            if "stop" in pressed:
+                log.info("start button: ignored, the stop button was pressed in the same reading")
+            elif self._ack_pending is not None:
+                # The box takes this press as the acknowledgement of its fault: it must not mark.
+                reason, since = self._ack_pending, self._ack_since
+                self._ack_pending = self._ack_since = None
+                log.info("start button: taken as the acknowledgement of a fault on the button box, NOT as a start "
+                         "(fault seen %.1f s ago: %s; state %s). The next press starts a mark. "
+                         "(laser.start_ack_after_fault false = every press is a start.)",
+                         time.monotonic() - since if since is not None else -1.0, reason, state)
+                self._button("start", state, ack=reason)
+            elif state in (S.IDLE, S.LOADED, S.PREVIEW):
+                self._button("start", state)
+            else:  # while the laser fires a press starts nothing and is not passed on
+                log.info("start button: ignored in state %s (only acted on in Idle, Loaded or Preview)", state)
+
+    # -- what the agent makes of the inputs, in the log --------------------------------
+
+    def _log_input_setup(self) -> None:
+        """Which input is which, once at the start and after every new assignment: every later log
+        line is to be read against it."""
+        parts = ["%s = input %s, active when %d" % (role, "not on the board" if s.get("bit") is None else s["bit"],
+                                                    s["level"]) for role, s in self.io_signals.items()]
+        if self.door_input_bit is not None:
+            parts.append("door (single input) = input %d, open when %d" % (self.door_input_bit, self.door_open_level))
+        if self.start_input_bit is not None:
+            parts.append("start (single input) = input %d, pressed when %d%s"
+                         % (self.start_input_bit, self.start_active_level,
+                            " - not used, a start signal is assigned" if self._sig("start") is not None else ""))
+        poll = self._poll_seconds
+        log.info("inputs: %s; sampled every %s while Idle or Loaded and after each red-light pass; while "
+                 "marking: %s; laser source checked after a mark: %s", "; ".join(parts) or "none assigned",
+                 "%.0f ms" % (poll * 1000) if poll > 0 else "never (polling off)",
+                 "every %.0f ms from a second thread" % (BUTTON_POLL_SECONDS * 1000) if self.inputs_while_marking
+                 else "not read (laser.inputs_while_marking off)",
+                 "yes" if self.require_laser_ready else "no (laser.require_laser_ready off)")
+        log.info("button box: START after a fault is %s; cycle-in-progress output: %s",
+                 "taken as the acknowledgement and marks nothing (laser.start_ack_after_fault)"
+                 if self.start_ack_after_fault else "a start like any other (laser.start_ack_after_fault off)",
+                 "none (laser.cycle_output_bit not set): the agent tells the box nothing about a running mark"
+                 if self.cycle_output_bit is None else "output %d, %d while a mark runs"
+                 % (self.cycle_output_bit, self.cycle_output_level))
+        log.info("start condition before a mark (laser.mark_input_condition): %s",
+                 "none: lmc1_Mark is called whatever the inputs (a template that waits for inputs then hangs)"
+                 if self.mark_input_condition is None else "%s (input 15 ... input 0), waited for up to %.1f s, "
+                 "else the mark is refused" % (self._condition_text(), self.mark_input_wait))
+
+    def _describe_inputs(self) -> str:
+        """The last reading as the agent understands it: 'door closed, start released, ...'."""
+        if self._inputs is None:
+            return "not read yet"
+        words = {"button": ("pressed", "released"), "switch": ("on", "off"), "end_switch": ("reached", "not reached")}
+        parts = ["door %s" % (self.door_state() or "not seen")]
+        for s in self.signals():
+            if s["active"] is not None:
+                parts.append("%s %s" % (s["role"], words[s["kind"]][0 if s["active"] else 1]))
+        if self._sig("start") is None and self.start_input_bit is not None:
+            parts.append("start (single input) %s" % ("pressed" if self.start_pressed() else "released"))
+        return ", ".join(parts)
+
+    def _log_input_change(self, old: Optional[int], value: int, state: str) -> None:
+        roles = {s["bit"]: role for role, s in self.io_signals.items() if s.get("bit") is not None}
+        for bit, what in ((self.door_input_bit, "door"), (self.start_input_bit, "start")):
+            if bit is not None:
+                roles.setdefault(bit, what + ", single input")
+        if old is None:
+            changed = "first reading"
+        else:
+            changed = ", ".join("input %d %d->%d%s" % (b, (old >> b) & 1, (value >> b) & 1,
+                                                       " (%s)" % roles[b] if b in roles else " (not assigned)")
+                                for b in range(16) if ((old ^ value) >> b) & 1)
+        log.info("inputs %s -> %s (input 15 left, input 0 right): %s; read as: %s (state %s, read by %s)",
+                 "none" if old is None else format(old, "016b"), format(value, "016b"), changed,
+                 self._describe_inputs(), state, threading.current_thread().name)
+
+    def _has_start_button(self) -> bool:
+        return self._sig("start") is not None or self.start_input_bit is not None
+
+    def _need_ack(self, reason: str) -> None:
+        """A fault the button box also shows (flashing mode lamp): the next START press acknowledges
+        it on the box, so the agent must not take that press as a start."""
+        if not self.start_ack_after_fault:
+            log.info("fault (%s): the next START press still counts as a start (laser.start_ack_after_fault off)",
+                     reason)
+            return
+        if not self._has_start_button():
+            return
+        if self._ack_pending is None:
+            self._ack_since = time.monotonic()
+            log.info("fault (%s): the next START press is taken as its acknowledgement on the button box and "
+                     "marks nothing; the press after that starts a mark", reason)
+        else:
+            log.info("fault (%s): a START press was already awaited as acknowledgement (%s)", reason,
+                     self._ack_pending)
+        self._ack_pending = reason
+
+    def _track_fault_signs(self) -> None:
+        """Door stuck, door end switches both active, safety circuit open: when one of them appears,
+        the button box is in a fault of its own and wants START as acknowledgement."""
+        now = set()
+        door = self.door_state()
+        if door in ("stuck", "fault"):
+            now.add("door " + ("stuck between open and closed" if door == "stuck" else "end switches both active"))
+        safety = self._sig("safety")
+        if safety is not None and safety.get("normal_active") is not None:
+            act = io.active(safety, self._inputs)
+            if act is not None and act != safety["normal_active"]:
+                now.add("emergency stop pressed or safety circuit open")
+        new, gone = now - self._fault_signs, self._fault_signs - now
+        self._fault_signs = now
+        for sign in sorted(gone):
+            log.info("fault sign over: %s", sign)
+        for sign in sorted(new):
+            self._need_ack(sign)
+
+    def _button(self, button: str, state: str, ack: Optional[str] = None) -> None:
+        with self._lock:
+            self._button_seq += 1
+            seq = self._button_seq
+            job = self.job
+            listeners = len(self._subscribers)
+        log.info("%s button press #%d (state %s, job %s, door %s); told to %d listener(s)%s",
+                 button, seq, state, job.job_id if job is not None else "none", self.door_state() or "not seen",
+                 listeners,
+                 "" if button != "start" else ": acknowledgement of a fault, the station screen marks nothing"
+                 if ack else ": the station screen marks the job it has open, or says why not")
+        # The portal marks the loaded job on "start": the mark needs the signed-in operator and,
+        # for a re-mark, a reason, which only the station screen has.
+        ev = {"type": "button", "button": button, "seq": seq, "state": state, "at": time.time()}
+        if ack:
+            ev["ack"] = ack
+        self._emit(ev)
+
+    def _watch_inputs(self, done: threading.Event) -> None:
+        """While a mark or test burn runs (until DONE): read the inputs from this second thread, so
+        the Stop button works and a door opened meanwhile is noticed. Only with
+        laser.inputs_while_marking: reading the board while lmc1_Mark runs must be tried on the machine."""
+        reads, slowest, t_start = 0, 0.0, time.monotonic()
+        log.info("watching the inputs while the laser runs (every %.0f ms): %s",
+                 BUTTON_POLL_SECONDS * 1000, self._describe_inputs())
+        try:
+            while not done.wait(BUTTON_POLL_SECONDS):
+                t0 = time.monotonic()
+                try:
+                    value = self.driver.read_inputs_live()
+                except Exception as e:  # noqa: BLE001 - never a fault: the mark itself is fine
+                    log.warning("inputs cannot be read while marking (%s, after %.0f ms): stop button and "
+                                "door are not watched for the rest of this mark", e, (time.monotonic() - t0) * 1000)
+                    return
+                reads += 1
+                slowest = max(slowest, time.monotonic() - t0)
+                if done.is_set():
+                    return
+                self.inputs = value
+                if self.door_open() is True and not self._live_door_open:
+                    self._live_door_open = True
+                    log.warning("door seen %s while marking (inputs %s): stopping the laser; the mark will "
+                                "not count", self.door_state(), format(value, "016b"))
+                    try:
+                        self.driver.stop_mark()
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("stop after the door opened failed: %s", e)
+        finally:
+            # Few readings for the time, or a slow one: the DLL holds the read back during a mark.
+            log.info("input watch ended: %d readings in %.1f s, slowest %.0f ms", reads,
+                     time.monotonic() - t_start, slowest * 1000)
+
+    def _interrupted(self) -> Optional[str]:
+        """Why the mark that just returned cannot count as marked, or None. On the worker thread.
+        The DLL ends a mark normally even when the safety circuit cut the laser (door, emergency
+        stop: XL-Box manual, Use 2.1.2 and 2.1.3), so the door and the laser source are read again."""
+        why = None
+        ready = "not checked"
+        if self._live_door_open:
+            why = "the door was opened while marking: the laser was cut off"
+        if why is None and (self.door_seen() or self._sig("door_open") is not None):
+            self.inputs = self.driver.read_inputs()
+            if self.door_open():
+                why = "%s at the end of the mark: the laser was cut off" % self._door_refusal()
+        if why is None and self.require_laser_ready:
+            self.board = self.driver.board_info()
+            ready = (self.board or {}).get("laser_ready")
+            if ready is False:
+                why = ("the laser source was not ready at the end of the mark (emergency stop, "
+                       "key switch): the laser was cut off")
+        log.info("check after the mark: inputs %s (%s), door seen open during the mark: %s, laser ready: %s -> %s",
+                 "none" if self._inputs is None else format(self._inputs, "016b"), self._describe_inputs(),
+                 "yes" if self._live_door_open else "no" if self.inputs_while_marking else "not watched",
+                 ready, "counts as marked" if why is None else "does NOT count: " + why)
+        return why
+
+    def _sig(self, role: str) -> Optional[Dict]:
+        """The assigned signal ROLE, or None (not assigned, or not on the board)."""
+        sig = self.io_signals.get(role)
+        return sig if sig is not None and sig.get("bit") is not None else None
+
+    def _track_door(self, inputs: Optional[int]) -> None:
+        closed, opened = io.active(self._sig("door_closed"), inputs), io.active(self._sig("door_open"), inputs)
+        between = closed is False and opened is False  # both end switches assigned and released
+        if not between:
+            self._door_between_since = None
+        elif self._door_between_since is None:
+            self._door_between_since = time.monotonic()
+
+    def door_state(self) -> Optional[str]:
+        """closed, open, moving (between the end switches), stuck (between them for longer than
+        io.DOOR_STUCK_SECONDS), fault (both end switches active), or None when it cannot be seen.
+
+        "closed" only from a switch actuated by the closed door (door_closed end switch, or the older
+        single door input); never from "not open"."""
+        inputs = self._inputs
+        dc, do = self._sig("door_closed"), self._sig("door_open")
+        if inputs is None:
             return None
-        return ((self.inputs >> self.start_input_bit) & 1) == self.start_active_level
+        if dc is not None:
+            closed, opened = io.active(dc, inputs), io.active(do, inputs)
+            if closed and opened:
+                return "fault"
+            if closed:
+                return "closed"
+            if opened or do is None:
+                return "open"
+            since = self._door_between_since
+            limit = io.door_stuck_seconds(dc)
+            return "stuck" if since is not None and time.monotonic() - since > limit else "moving"
+        if do is not None:
+            return "open" if io.active(do, inputs) else None  # not open, but not seen closed either
+        if self.door_input_bit is not None:
+            return "open" if ((inputs >> self.door_input_bit) & 1) == self.door_open_level else "closed"
+        return None
+
+    def door_seen(self) -> bool:
+        """Whether a signal is set up that can show the door closed."""
+        return self._sig("door_closed") is not None or self.door_input_bit is not None
 
     def door_open(self) -> Optional[bool]:
-        if self.door_input_bit is None or self.inputs is None:
+        """False when the door is seen closed, True when it is seen not closed, None when unknown."""
+        st = self.door_state()
+        if st is None:
             return None
-        return ((self.inputs >> self.door_input_bit) & 1) == self.door_open_level
+        return st != "closed"
+
+    def start_pressed(self) -> Optional[bool]:
+        sig = self._sig("start")
+        if sig is not None:
+            if self._inputs is None:
+                return None
+            return self._pressed_reads.get("start", 0) >= 2
+        if self.start_input_bit is None or self._inputs is None:
+            return None
+        return ((self._inputs >> self.start_input_bit) & 1) == self.start_active_level
+
+    def _stop_button(self, state: str) -> None:
+        """The Stop button on the machine was pressed: end the red light or the mark like STOP in the
+        portal. Runs on its own thread: this is called from the poll, the mark watch or from inside
+        the red-light loop itself. (During a mark the port is only read with inputs_while_marking.)"""
+        if state not in (S.PREVIEW, S.MARKING):
+            log.info("stop button: nothing to stop in state %s", state)
+            return
+        log.info("stop button: stopping the %s", "mark" if state == S.MARKING else "red light")
+
+        def run():
+            try:
+                self.stop()
+            except Exception as e:  # noqa: BLE001 - best effort; the button works in hardware too
+                log.warning("stop button: %s", e)
+
+        threading.Thread(target=run, name="stop-button", daemon=True).start()
+
+    def signals(self) -> List[Dict]:
+        """The assigned signals with their state now, for the station screen."""
+        out = []
+        for role, sig in self.io_signals.items():
+            act = io.active(sig, self._inputs)
+            warn = None
+            if act is not None and sig.get("normal_active") is not None and act != sig["normal_active"]:
+                warn = "not_normal"
+            out.append({"role": role, "name": sig.get("name"), "bit": sig.get("bit"), "level": sig["level"],
+                        "kind": sig["kind"], "normal_active": sig.get("normal_active"),
+                        "travel_s": sig.get("travel_s"), "active": act, "warn": warn})
+        return out
+
+    def warnings(self) -> List[str]:
+        """What the machine's signals say needs attention now (codes the screen translates)."""
+        out = []
+        door = self.door_state()
+        if door in ("stuck", "fault"):
+            out.append("door_" + door)
+        for s in self.signals():
+            if s["warn"] == "not_normal":
+                out.append("%s_not_normal" % s["role"])
+        if self._door_not_reopened:
+            out.append("door_not_reopened")
+        return out
+
+    def watch_inputs(self, seconds: float = 120.0) -> Dict:
+        """Poll the inputs fast for SECONDS (0 ends it), while buttons are being assigned."""
+        seconds = max(0.0, min(float(seconds), WATCH_MAX_SECONDS))
+        self._fast_until = time.monotonic() + seconds if seconds else 0.0
+        return {"fast_seconds": seconds, "poll_seconds": self._poll_seconds}
+
+    def set_io_signals(self, signals: Optional[Dict]) -> Dict:
+        """Take a new assignment at once (it is also saved in the settings by the portal)."""
+        try:
+            new = io.normalize(signals)
+        except ValueError as e:
+            raise AgentError(422, str(e))
+        with self._lock:
+            self.io_signals = new
+            self._track_door(self._inputs)
+            # A newly assigned button counts once it was seen released: now, if the last reading
+            # shows it so, else at the first reading that does.
+            self._pressed_reads.clear()
+            self._released_seen = {r for r in ("start", "stop") if io.active(self._sig(r), self._inputs) is False}
+        log.info("io signals: %s", {k: v.get("bit") for k, v in new.items()})
+        self._log_input_setup()
+        self._emit({"type": "state", **self.status()})
+        return self.status()
 
     def _template_path(self, template: str) -> str:
         path = os.path.abspath(os.path.join(self.template_dir, template))
@@ -364,11 +789,195 @@ class Controller:
             raise AgentError(404, "template %r not found in the template folder" % template)
         return path
 
+    def _close_door_and_wait(self) -> None:
+        """Mark with the door open and a door output set up: close it, then wait until the door is
+        seen closed (at most the door's stuck time). The caller checks the door again afterwards."""
+        self._pulse_now(self.door_close_output_bit, int(self.door_close_pulse_ms), "close door before marking")
+        limit = time.monotonic() + io.door_stuck_seconds(self._sig("door_closed"))
+        while time.monotonic() < limit:
+            self.inputs = self._dll(self.driver.read_inputs)
+            if self.door_open() is False:
+                log.info("door closed before marking")
+                return
+            time.sleep(FAST_POLL_SECONDS)
+        log.warning("door not closed within %.1f s after the close output", io.door_stuck_seconds(self._sig("door_closed")))
+
+    def _wait_for_box_door(self, attempt_id: str) -> None:
+        """In auto mode the button box closes the door itself on START, and the same press reaches
+        the agent at once: the door is then still open or on its way. Wait for it instead of
+        refusing: while it is moving (until closed, or stuck), and, right after a START press, a
+        short while for it to leave the open position. The caller checks the door again."""
+        auto = io.active(self._sig("auto_door"), self._inputs)  # None: no such switch assigned
+        pressed = self._last_start_press
+        recent = pressed is not None and time.monotonic() - pressed <= START_DOOR_SECONDS
+        st = self.door_state()
+        if st == "open" and (not recent or auto is False):
+            log.info("mark %s: door open and not waited for (%s)", attempt_id,
+                     "door switch in manual mode: START does not close it" if auto is False and recent
+                     else "no START press in the last %.0f s that could have made the button box close it"
+                     % START_DOOR_SECONDS)
+            return
+        if st not in ("open", "moving"):
+            return
+        started = time.monotonic()
+        # A single door input shows no "moving": then the whole travel is waited for here.
+        two_switches = self._sig("door_closed") is not None and self._sig("door_open") is not None
+        stuck = io.door_stuck_seconds(self._sig("door_closed"))
+        leave_by = started + (DOOR_LEAVE_SECONDS if two_switches else stuck)
+        log.info("mark %s: door %s%s; waiting for the button box to close it (auto door switch: %s)", attempt_id,
+                 st, ", START pressed %.1f s ago" % (started - pressed) if recent else "",
+                 "not assigned" if auto is None else "auto" if auto else "manual")
+        while True:
+            self.inputs = self._dll(self.driver.read_inputs)
+            st = self.door_state()
+            if st == "closed":
+                log.info("mark %s: door closed after %.1f s", attempt_id, time.monotonic() - started)
+                return
+            if st == "open" and time.monotonic() > leave_by:
+                log.warning("mark %s: door still open %.1f s after waiting began: the button box did not close it "
+                            "(manual mode, a fault it wants acknowledged, or no START reached it?)",
+                            attempt_id, time.monotonic() - started)
+                return
+            if st not in ("open", "moving"):  # stuck or fault
+                log.warning("mark %s: door %s after %.1f s", attempt_id, st, time.monotonic() - started)
+                return
+            if time.monotonic() - started > stuck + DOOR_LEAVE_SECONDS + 1.0:
+                log.warning("mark %s: door not closed after %.1f s", attempt_id, time.monotonic() - started)
+                return
+            time.sleep(FAST_POLL_SECONDS)
+
+    def _condition_refusal(self, inputs: Optional[int]) -> Optional[str]:
+        """Why INPUTS do not allow a mark under laser.mark_input_condition, or None."""
+        miss = io.condition_misses(self.mark_input_condition, inputs)
+        if not miss["off"] and not miss["on"]:
+            return None
+        roles = {sig["bit"]: role for role, sig in self.io_signals.items() if sig.get("bit") is not None}
+
+        def bits(lst):
+            return ", ".join("%d (%s)" % (b, roles[b]) if b in roles else str(b) for b in lst)
+
+        parts = (["must be off: %s" % bits(miss["off"])] if miss["off"] else []) + \
+                (["must be on: %s" % bits(miss["on"])] if miss["on"] else [])
+        return "inputs not ready to mark (laser.mark_input_condition): %s" % "; ".join(parts)
+
+    def _wait_for_input_condition(self, attempt_id: str) -> None:
+        """Before a mark: wait up to mark_input_wait seconds for the inputs to match the template's
+        start condition (the start pulse to end, the door to finish closing), else refuse. Without
+        this, lmc1_Mark would wait inside the .ezd's IO Input object and not return."""
+        if self.mark_input_condition is None:
+            return
+        started = time.monotonic()
+        while True:
+            self.inputs = self._dll(self.driver.read_inputs)
+            why = self._condition_refusal(self._inputs)
+            waited = time.monotonic() - started
+            if why is None:
+                if waited >= FAST_POLL_SECONDS:
+                    log.info("mark %s: inputs match the start condition after %.1f s: %s", attempt_id, waited,
+                             format(self._inputs, "016b"))
+                return
+            if waited >= self.mark_input_wait:
+                break
+            time.sleep(FAST_POLL_SECONDS)
+        log.info("mark %s refused after waiting %.1f s: %s (inputs %s, condition %s: %s)", attempt_id, waited, why,
+                 "none" if self._inputs is None else format(self._inputs, "016b"), self._condition_text(),
+                 self._describe_inputs())
+        raise AgentError(409, why)
+
+    def _condition_text(self) -> str:
+        """laser.mark_input_condition as 16 characters, input 15 first (as the inputs are logged)."""
+        if self.mark_input_condition is None:
+            return "none"
+        mask, value = self.mark_input_condition
+        return "".join("x" if not mask >> b & 1 else str(value >> b & 1) for b in range(15, -1, -1))
+
+    def _cycle_output(self, on: bool, what: str) -> None:
+        """Runs on the DLL thread, before the first plate and after the last. Logs the outputs as
+        the board has them (to see what the DLL itself switches around a mark) and sets the
+        cycle-in-progress output when one is set up. Never fails the mark."""
+        bit = self.cycle_output_bit
+        try:
+            before = self.driver.read_outputs()
+        except DriverError as e:
+            if not self._cycle_unsupported_logged or bit is not None:
+                log.info("outputs %s: cannot be read (%s)%s", what, e,
+                         "; cycle output %d NOT switched" % bit if bit is not None else "")
+                self._cycle_unsupported_logged = True
+            return
+        if bit is None:
+            log.info("outputs %s: %s (no cycle output set up, nothing switched)", what, format(before, "016b"))
+            self.outputs = before
+            return
+        mask = 1 << int(bit)
+        high = bool(self.cycle_output_level) == on
+        want = before | mask if high else before & ~mask
+        try:
+            self.driver.write_outputs(want)
+            after = self.driver.read_outputs()
+        except DriverError as e:
+            log.warning("cycle in progress %s: output %d could not be switched %s (%s); outputs were %s",
+                        what, bit, "on" if high else "off", e, format(before, "016b"))
+            return
+        self.outputs = after
+        log.info("cycle in progress = %s %s: output %d -> %d; outputs %s -> %s%s", "yes" if on else "no", what, bit,
+                 1 if high else 0, format(before, "016b"), format(after, "016b"),
+                 "" if after == want else " (the board did NOT take it: wanted %s)" % format(want, "016b"))
+
+    def _watch_door_reopen(self, attempt_id: str) -> None:
+        """After a mark in auto mode the button box re-opens the door (manual p. 15). If it stays
+        closed, the box most likely did not see the cycle end: say so, in the log and on the screen."""
+        if not self.door_seen() or io.active(self._sig("auto_door"), self._inputs) is not True:
+            return
+        limit = io.door_stuck_seconds(self._sig("door_closed"))
+
+        def run():
+            end = time.monotonic() + limit
+            while time.monotonic() < end:
+                if self._poll_stop.wait(0.2):
+                    return
+                if self.state in (S.MARKING, S.OFFLINE, S.ERROR) or self.door_state() != "closed":
+                    if self.door_state() not in ("closed", None):
+                        log.info("after mark %s the door left closed: the button box re-opened it", attempt_id)
+                    return
+            if self.door_state() == "closed" and io.active(self._sig("auto_door"), self._inputs) is True:
+                self._door_not_reopened = True
+                log.warning("after mark %s the door is still closed after %.1f s although the door switch is on "
+                            "auto: the button box did not re-open it. %s", attempt_id, limit,
+                            "It may not have seen the cycle end: check the wiring and level of cycle output %d."
+                            % self.cycle_output_bit if self.cycle_output_bit is not None else
+                            "It may wait for the 'cycle in progress' signal (J14 pins 18/19), which the agent "
+                            "does not give: laser.cycle_output_bit is not set.")
+                self._emit({"type": "state", **self.status()})
+
+        threading.Thread(target=run, name="door-reopen", daemon=True).start()
+
+    def _door_refusal(self) -> str:
+        st = self.door_state()
+        return {"stuck": "door is stuck between open and closed", "fault": "door end switches both active",
+                "moving": "door is moving"}.get(st, "door is open")
+
+    def _poll_failed(self, e: Exception) -> None:
+        """A poll call failed. Polling is best effort, except when the driver process is gone: then
+        the agent must say so (Error, so Reconnect is offered) instead of asking a dead process
+        every second while it still shows Idle."""
+        if isinstance(e, DriverError) and e.code in (NOT_RUNNING, DIED, HUNG):
+            with self._lock:
+                still = self.state in (S.IDLE, S.LOADED)
+            if still:
+                self._fault(e.call, e.code, str(e))
+                self._emit({"type": "state", **self.status()})
+
     def _poll_inputs(self) -> None:
         last_board = time.monotonic()
-        while not self._poll_stop.wait(self._poll_seconds):
+        last_door = None
+        while not self._poll_stop.wait(self._poll_seconds or 1.0):
             if self.state not in (S.IDLE, S.LOADED):
                 continue
+            door = self.door_state()
+            if door != last_door:  # moving -> stuck happens with no input change: tell the screens
+                if last_door is not None:
+                    self._emit({"type": "state", **self.status()})
+                last_door = door
             if time.monotonic() - last_board >= BOARD_POLL_SECONDS:
                 last_board = time.monotonic()
                 try:
@@ -376,16 +985,18 @@ class Controller:
                     if info != self.board and self.state in (S.IDLE, S.LOADED):
                         self.board = info
                         self._emit({"type": "state", **self.status()})
-                except Exception:  # noqa: BLE001 - polling is best effort
-                    pass
+                except Exception as e:  # noqa: BLE001 - polling is best effort
+                    self._poll_failed(e)
+                    continue
             try:
                 value = self.worker.run(self.driver.read_inputs, timeout=self.call_timeout)
-            except Exception:  # noqa: BLE001 - polling is best effort
+            except Exception as e:  # noqa: BLE001 - polling is best effort
+                self._poll_failed(e)
                 continue
             try:
-                if value != self.inputs:
-                    self.inputs = value
-                    self._emit({"type": "state", **self.status()})
+                # Every reading, changed or not: Start and Stop count after two equal reads. The
+                # setter tells the screens when something changed.
+                self.inputs = value
             except Exception:  # noqa: BLE001 - the door and start button must keep updating
                 log.exception("input poll")
 
@@ -426,7 +1037,16 @@ class Controller:
             "unacked_attempt": unacked.attempt_id if unacked else None,
             "inputs": self.inputs,
             "door_open": self.door_open(),
+            "door_state": self.door_state(),
+            "door_seen": self.door_seen(),
             "door_input_bit": self.door_input_bit,
+            "signals": self.signals(),
+            "signal_warnings": self.warnings(),
+            "inputs_while_marking": self.inputs_while_marking,
+            "start_ack_pending": self._ack_pending,
+            "cycle_output_bit": self.cycle_output_bit,
+            "mark_input_condition": None if self.mark_input_condition is None else self._condition_text(),
+            "inputs_fast": time.monotonic() < self._fast_until,
             "door_close_supported": self.door_close_output_bit is not None,
             "outputs": self.outputs,
             "start_pressed": self.start_pressed(),
@@ -570,6 +1190,43 @@ class Controller:
             raise AgentError(501, str(out))
         log.info("%s: output %d on%s", what, bit, " for %d ms" % ms if ms > 0 else " (left on)")
         self.outputs = out
+        self._emit({"type": "state", **self.status()})
+        return self.status()
+
+    @_serialised
+    def outputs_off(self) -> Dict:
+        """Switch every output of the board off at once (lmc1_WritePort(0)), e.g. when a relay keeps
+        clicking. Stops a running red light first and does not start it again."""
+        with self._lock:
+            self._require(S.IDLE, S.LOADED, S.PREVIEW)
+            in_preview = self.state == S.PREVIEW
+        if in_preview:
+            self.preview_stop()
+            if self.state not in (S.IDLE, S.LOADED):
+                raise AgentError(409, "state changed to %s" % self.state)
+
+        def work():
+            try:
+                before = self.driver.read_outputs()
+            except DriverError as e:
+                if e.code not in (-2, -3):
+                    raise
+                before = None  # older DLL: cannot read them, switch them off all the same
+            try:
+                self.driver.write_outputs(0)
+                after = self.driver.read_outputs()
+            except DriverError as e:
+                if e.code in (-2, -3):  # not supported: no fault, the board is fine
+                    return e
+                raise
+            return before, after
+
+        out = self._dll(work)
+        if isinstance(out, DriverError):
+            raise AgentError(501, str(out))
+        before, after = out
+        log.info("all outputs off: %s -> %s", "?" if before is None else format(before, "016b"), format(after, "016b"))
+        self.outputs = after
         self._emit({"type": "state", **self.status()})
         return self.status()
 
@@ -738,6 +1395,133 @@ class Controller:
                     os.remove(out_path)
             except OSError as e:  # e.g. the DLL still holds it after a hang
                 log.warning("could not remove %s after a failed import: %s", out, e)
+
+        try:
+            res = self._dll(work)
+        except AgentError:
+            drop_out_file()
+            raise
+        if isinstance(res, AgentError):
+            drop_out_file()
+            raise res
+        return {"template": out, **res}
+
+    def _snapshot(self) -> Dict:
+        """Objects, texts, fonts and pens of what is loaded, for comparing two files (worker thread)."""
+        try:
+            ents = [asdict(e) for e in self.driver.entities()]
+        except DriverError as e:
+            if e.code not in (-2, -3):
+                raise
+            ents = None
+        objs = self.driver.text_objects()
+        pens = {}
+        for p in self._read_pens(ents) or []:
+            pens[p["no"]] = dict(p["params"], name=p.get("name"), disabled=p.get("disabled"), color=p.get("color"))
+        return {"entities": ents, "texts": {o.name: o.text for o in objs},
+                "fonts": {o.name: o.font for o in objs if o.font}, "pens": pens}
+
+    def _apply_edit(self, o: Dict) -> None:
+        """One normalised editor op on what is loaded (worker thread)."""
+        d, k = self.driver, o["op"]
+        if k == "name":
+            d.name_entity(o["index"], o["to"])
+        elif k == "rename":
+            d.rename_entity(o["name"], o["to"])
+        elif k == "text":
+            d.set_text(o["name"], o["text"])
+        elif k == "move":
+            d.move_entity(o["name"], o["dx"], o["dy"])
+        elif k == "pen":
+            d.set_entity_pen(o["name"], o["pen"])
+        elif k == "delete":
+            d.delete_entity(o["name"])
+        elif k in ("rotate", "scale"):
+            box = d.entity_box(o["name"])
+            if box is None:
+                raise AgentError(422, "%s: the size of %s cannot be read, so its centre is not known" % (k, o["name"]))
+            cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+            if k == "rotate":
+                d.rotate_entity(o["name"], cx, cy, o["angle"])
+            else:
+                d.scale_entity(o["name"], cx, cy, o["sx"], o["sy"])
+        elif k == "add_text":
+            d.add_text(o["name"], o["text"], o["x"], o["y"], 8, o["pen"])
+            if o.get("height"):
+                box = d.entity_box(o["name"])
+                if box and box[3] - box[1] > 1e-6:
+                    f = o["height"] / (box[3] - box[1])
+                    d.scale_entity(o["name"], (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, f, f)
+
+    @_serialised
+    def edit_template(self, base: str, out: str, ops: List[Dict]) -> Dict:
+        """New .ezd OUT = template BASE with the editor's changes OPS (common/ezd_edit.py).
+
+        The saved file is loaded again and compared with BASE: every object, text, font and pen that
+        was not changed must be as it was. If not, OUT is removed and the differences are the error's
+        detail. Idle, or Loaded (the job is put back). Both files are in the template folder.
+        """
+        base_path = self._template_path(base)
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{1,80}\.ezd", out):
+            raise AgentError(422, "file name: letters, digits, - and _ only, ending in .ezd")
+        out_path = os.path.join(self.template_dir, out)
+        if os.path.exists(out_path):
+            raise AgentError(409, "%s already exists in the template folder" % out)
+        try:
+            ops = ezd_edit.normalise(ops)
+        except ezd_edit.EditError as e:
+            raise AgentError(422, str(e))
+        for o in ops:
+            why = self.driver.check_text(o["text"]) if "text" in o else None
+            if why:
+                raise AgentError(422, "%s %s: %s" % (o["op"], o.get("name", ""), why))
+        restore = self._keep_loaded_job()
+
+        def work():
+            try:
+                self.driver.load_ezd(base_path)
+                before = self._snapshot()
+                if before["entities"] is None:
+                    return AgentError(501, "this DLL cannot read the objects' sizes and pens, so an edited "
+                                           "file could not be checked: edit it in SIC Laser PC")
+                try:
+                    expected = ezd_edit.expect(before["entities"], before["texts"], ops)
+                except ezd_edit.EditError as e:
+                    return AgentError(422, str(e))
+                # entities() lends unnamed objects a name for a moment: start again from the file.
+                self.driver.load_ezd(base_path)
+                try:
+                    for o in ops:
+                        self._apply_edit(o)
+                    self.driver.save_ezd(out_path)
+                except DriverError as e:
+                    if e.code in (-2, -3):  # not supported by this DLL/driver: no fault, the board is fine
+                        return AgentError(501, str(e))
+                    if e.code in (15, 17, 18):  # bad pen, cannot save, object not found: not the board
+                        return AgentError(422, str(e))
+                    raise
+                self.driver.load_ezd(out_path)
+                after = self._snapshot()
+                diffs = ezd_edit.differences(expected, after["entities"] or [], before["texts"], after["texts"],
+                                             before["fonts"], after["fonts"], before["pens"], after["pens"])
+                if diffs:
+                    log.warning("edited %s -> %s not kept as asked: %s", base, out, "; ".join(diffs))
+                    return AgentError(422, "the DLL saved the edited file with other changes too: it is not used",
+                                      {"differences": diffs})
+                self.driver.load_ezd(out_path)  # after entities(): no names lent
+                res = self._read_loaded()
+                res["ops"] = ops
+                return res
+            finally:
+                if restore:
+                    restore()
+
+        def drop_out_file():
+            try:
+                if os.path.exists(out_path):
+                    os.remove(out_path)
+            except OSError as e:
+                log.warning("could not remove %s after a failed edit: %s", out, e)
 
         try:
             res = self._dll(work)
@@ -1078,10 +1862,12 @@ class Controller:
                             self.driver.set_offset(0, 0)
                             moved = False
                         self.driver.red_light_once(self._preview_mode, self._preview_entity)
-                    try:
-                        self.inputs = self.driver.read_inputs()
-                    except DriverError:
-                        pass
+                        # After every pass: the door shown stays true, and the start and stop buttons
+                        # work while the red light is on.
+                        try:
+                            self.inputs = self.driver.read_inputs()
+                        except DriverError:
+                            pass
             finally:
                 if moved:
                     try:
@@ -1162,12 +1948,22 @@ class Controller:
             unacked = self._has_unacked()
             if unacked is not None:
                 raise AgentError(409, "result of attempt %s is not yet logged by the back-end" % unacked.attempt_id)
-        if self.door_input_bit is not None:
+        if self.door_seen() or self._sig("door_open") is not None:
             self.inputs = self._dll(self.driver.read_inputs)
+            if self.door_open() and self.door_seen() and self.door_close_output_bit is not None:
+                self._close_door_and_wait()  # as SIC Laser PC does on Start: close, then mark
+            elif self.door_open():
+                self._wait_for_box_door(attempt_id)
             if self.door_open():
                 # Convenience check on top of the hardware interlock (section 8).
-                raise AgentError(409, "door is open")
+                log.info("mark %s refused: %s (inputs %s: %s)", attempt_id, self._door_refusal(),
+                         format(self._inputs, "016b"), self._describe_inputs())
+                raise AgentError(409, self._door_refusal())
+        self._wait_for_input_condition(attempt_id)
         self._check_laser_ready()
+        log.info("mark %s of job %s (%d plate(s)%s) starts: inputs %s (%s)", attempt_id, job.job_id, len(job.slots),
+                 ", only object %s" % entity if entity else "",
+                 "none" if self._inputs is None else format(self._inputs, "016b"), self._describe_inputs())
         attempt = Attempt(attempt_id, job.job_id, job.template, dict(job.values), time.time())
         attempt.align = dict(job.align)
         attempt.pens = {k: dict(v) for k, v in job.pens.items()}
@@ -1182,6 +1978,12 @@ class Controller:
             self.attempts[attempt_id] = attempt
             self._current_attempt = attempt
             self._stop_requested = False
+            self._live_door_open = False
+            self._door_not_reopened = False
+            if self._ack_pending is not None:
+                log.info("mark %s: a START press was still awaited as acknowledgement (%s); dropped, a mark "
+                         "was started", attempt_id, self._ack_pending)
+                self._ack_pending = self._ack_since = None
             self._trim_attempts()
             # Claimed under the same lock as the check: a second Mark can never also pass it.
             self.state = S.MARKING
@@ -1190,13 +1992,26 @@ class Controller:
 
         def work():
             fault = None
+            cut = None  # why a mark the DLL ended normally does not count (_interrupted)
             try:
+                self._cycle_output(True, "before mark %s" % attempt_id)
                 for rec, sl in zip(attempt.slots, job.slots):
-                    if self._stop_requested or fault is not None:
+                    if self._stop_requested or fault is not None or cut is not None:
                         rec["result"] = "not_fired"  # Stop or a fault ended the run before this plate
                         continue
                     rec["started_at"] = time.time()
                     try:
+                        if self.mark_input_condition is not None and rec is not attempt.slots[0]:
+                            # The .ezd waits for its condition again before every plate: a door opened
+                            # between plates would leave lmc1_Mark waiting until the mark timeout.
+                            self.inputs = self.driver.read_inputs()
+                            why = self._condition_refusal(self._inputs)
+                            if why is not None:
+                                cut = "before plate %s: %s" % (sl["key"], why)
+                                log.warning("mark %s: %s", attempt_id, cut)
+                                rec["result"] = "not_fired"
+                                rec["finished_at"] = time.time()
+                                continue
                         if job.multi:
                             for name, value in job.texts_of(sl).items():
                                 self.driver.set_text(name, value)
@@ -1206,7 +2021,16 @@ class Controller:
                             self.driver.mark_entity(entity)
                         else:
                             self.driver.mark()
-                        rec["result"] = S.RESULT_STOPPED if self._stop_requested else S.RESULT_MARKED
+                        if self._stop_requested:
+                            rec["result"] = S.RESULT_STOPPED
+                        else:
+                            cut = self._interrupted()
+                            if cut is None:
+                                rec["result"] = S.RESULT_MARKED
+                            else:
+                                log.warning("mark of %s does not count: %s", sl["key"], cut)
+                                rec["result"] = S.RESULT_FAILED
+                                rec["error_code"], rec["error_message"] = INTERRUPTED, cut
                     except DriverError as e:
                         fault = (e.call, e.code, str(e))
                     except Exception as e:  # noqa: BLE001
@@ -1221,17 +2045,35 @@ class Controller:
                     except DriverError as e:
                         fault = (e.call, e.code, str(e))
             finally:
+                self._cycle_output(False, "after mark %s" % attempt_id)
                 if not self._close(attempt):
                     return  # the watchdog has ended it already (the DLL returned much too late)
                 results = [r["result"] for r in attempt.slots]
                 if fault is not None:
                     attempt.result = S.RESULT_FAILED
                     attempt.error_call, attempt.error_code, attempt.error_message = fault
+                elif cut is not None:  # no fault of the board: the agent stays ready
+                    attempt.result = S.RESULT_FAILED
+                    attempt.error_call, attempt.error_code, attempt.error_message = "mark", INTERRUPTED, cut
                 elif all(r == S.RESULT_MARKED for r in results):
                     attempt.result = S.RESULT_MARKED
                 else:
                     attempt.result = S.RESULT_STOPPED
                 attempt.finished_at = time.time()
+                log.info("mark %s ended: %s; plates: %s%s", attempt.attempt_id, attempt.result,
+                         ", ".join("%s %s" % (r["key"], r["result"]) for r in attempt.slots),
+                         "; %s" % attempt.error_message if attempt.error_message else "")
+                if fault is not None:
+                    self._need_ack("mark %s failed: %s" % (attempt.attempt_id, fault[2]))
+                elif cut is not None:
+                    self._need_ack("mark %s cut off: %s" % (attempt.attempt_id, cut))
+                elif attempt.result == S.RESULT_MARKED:
+                    self._watch_door_reopen(attempt.attempt_id)
+                elif io.active(self._sig("auto_door"), self._inputs) is False:
+                    log.info("mark %s stopped with the door switch on manual: no fault of the button box "
+                             "expected, the next START press is a start", attempt.attempt_id)
+                else:  # manual p. 15: Stop during the automatic cycle is a fault the box wants acknowledged
+                    self._need_ack("mark %s stopped during the cycle" % attempt.attempt_id)
                 try:
                     if fault is not None:
                         self._fault(*fault)
@@ -1247,6 +2089,8 @@ class Controller:
                     self._emit({"type": "attempt", **attempt.to_dict()})
 
         self.worker.submit(work)
+        if self.inputs_while_marking:
+            threading.Thread(target=self._watch_inputs, args=(attempt.done,), name="mark-inputs", daemon=True).start()
         if self.mark_timeout:
             threading.Thread(target=self._mark_watchdog, args=(attempt, self.mark_timeout * len(job.slots) + 5),
                              name="mark-watchdog", daemon=True).start()
@@ -1277,6 +2121,9 @@ class Controller:
         attempt.result = S.RESULT_FAILED
         attempt.error_call, attempt.error_code, attempt.error_message = "mark", -1, msg
         attempt.finished_at = time.time()
+        if self.cycle_output_bit is not None:
+            log.warning("cycle output %d is left as it is: the DLL does not answer", self.cycle_output_bit)
+        self._need_ack(msg)
         try:
             self._fault("mark", -1, msg)
         finally:
@@ -1376,19 +2223,27 @@ class Controller:
             self._require(S.IDLE, S.LOADED)
             before = self.state
         fn = self._burn_call(kind, dict(params or {}))
-        if self.door_input_bit is not None:
-            self.inputs = self._dll(self.driver.read_inputs)
-            if self.door_open():
-                raise AgentError(409, "door is open")
+        # A test burn has no template and no operator steps: it fires only with the door seen
+        # closed. Without a door input the agent cannot see it, so it refuses.
+        if not self.door_seen():
+            raise AgentError(409, "no door input set (assign the door at the station): a test burn needs "
+                                  "the door seen closed")
+        self.inputs = self._dll(self.driver.read_inputs)
+        if self.door_open() is not False:
+            raise AgentError(409, self._door_refusal())
         self._check_laser_ready()
         with self._lock:
             if self.state != before:
                 raise AgentError(409, "state changed to %s" % self.state)
             self._current_attempt = None
             self._stop_requested = False
+            self._live_door_open = False
             self.state = S.MARKING
         log.info("state %s -> %s (test burn %s %s)", before, S.MARKING, kind, params or "")
         self._emit({"type": "state", **self.status()})
+        burn_done = threading.Event()
+        if self.inputs_while_marking:
+            threading.Thread(target=self._watch_inputs, args=(burn_done,), name="burn-inputs", daemon=True).start()
 
         def work():
             try:
@@ -1400,7 +2255,10 @@ class Controller:
             return None
 
         try:
-            out = self.worker.run(work, timeout=max(self.call_timeout, BURN_TIMEOUT))
+            try:
+                out = self.worker.run(work, timeout=max(self.call_timeout, BURN_TIMEOUT))
+            finally:
+                burn_done.set()
         except DriverError as e:
             self._fault(e.call, e.code, str(e))
             raise AgentError(502, "laser driver error", self.last_error)

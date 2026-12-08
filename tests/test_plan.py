@@ -182,7 +182,20 @@ def test_plan_items_name_missing_values(env):
     assert items(c.get("/api/plan").json(), "mat_plate")[0]["missing"] == []
 
 
-def test_order_status_review_hold_ready_progress_done(env):
+def test_without_order_status_every_open_order_is_in_the_queue(env):
+    c = login(env["c"])
+    make_template(c)
+    body = {"order_no": "S1", "part_type": "TAG", "template_name": "tag_plate", "positions": [
+        {"position": "10", "values": {"tag": "A", "dn": "50", "pn": "16"}}]}
+    assert c.post("/api/source/orders", json=body).status_code == 200
+    assert refs(c.get("/api/plan").json()) == ["S1/10"]  # no "In Prüfung" first
+    assert c.put("/api/orders/S1/plan", json={"status": "hold"}).status_code == 200  # an old status
+    assert refs(c.get("/api/plan").json()) == ["S1/10"]  # does not keep it out any more
+
+
+def test_order_status_review_hold_ready_progress_done(env, monkeypatch):
+    from laserportal.backend import service
+    monkeypatch.setattr(service, "ORDER_STATUS_ON", True)  # taken out for now; kept working
     c = login(env["c"])
     make_template(c)
     body = {"order_no": "S1", "part_type": "TAG", "template_name": "tag_plate", "positions": [

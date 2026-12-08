@@ -1,0 +1,322 @@
+"""The camera in the laser compartment: one capture thread, shared by the live view in every
+browser and by the measurements.
+
+The camera is opened when somebody looks (a live view, a snapshot, a measurement) and closed a few
+seconds after the last one stopped, so its light is off and the PC idle when nobody watches.
+
+Sources: "usb" (a UVC camera through OpenCV; DirectShow on Windows), "mock" (a drawn compartment,
+camera_scene.py, for the demo and the tests), "off". OpenCV is optional: without it the portal runs
+as before and the camera reports why it is not available.
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+import threading
+import time
+from typing import Callable, Dict, List, Optional, Tuple
+
+log = logging.getLogger("laserportal.camera")
+
+SOURCES = ("off", "usb", "mock")
+IDLE_CLOSE_S = 6.0        # the camera is closed this long after the last viewer or measurement
+RETRY_S = 2.0             # between attempts to open a camera that is not there
+BOUNDARY = "frame"
+
+
+class CameraError(Exception):
+    pass
+
+
+def opencv_problem() -> Optional[str]:
+    """Why pictures cannot be handled on this PC, or None."""
+    try:
+        import cv2  # noqa: F401
+        import numpy  # noqa: F401
+    except Exception as e:  # noqa: BLE001 - ImportError, or a DLL that does not load on this Windows
+        return "OpenCV is not installed or does not load (%s)" % e
+    return None
+
+
+class UsbSource:
+    def __init__(self, device: int, width: int, height: int, fps: int, exposure: Optional[float] = None):
+        self.device, self.width, self.height, self.fps = int(device), int(width), int(height), int(fps)
+        self.exposure = exposure
+        self.cap = None
+
+    def open(self) -> None:
+        import cv2
+
+        # DirectShow: opens at once and takes the size asked for; Media Foundation (the default on
+        # Windows) needs seconds per camera and is missing on Windows 7.
+        self.cap = cv2.VideoCapture(self.device, cv2.CAP_DSHOW) if sys.platform == "win32" else cv2.VideoCapture(self.device)
+        if not self.cap.isOpened():
+            self.close()
+            raise CameraError("camera %d cannot be opened (not plugged in, or another program has it)" % self.device)
+        # MJPG first: over USB 2 the uncompressed format gives only a few pictures per second at this size.
+        self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        if self.width and self.height:
+            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        if self.fps:
+            self.cap.set(cv2.CAP_PROP_FPS, self.fps)
+        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # the newest picture, not one from a second ago
+        # A lens that refocuses changes the picture's scale: the calibration would no longer hold.
+        # Cameras without autofocus ignore this.
+        self.cap.set(cv2.CAP_PROP_AUTOFOCUS, 0)
+        if self.exposure is not None:
+            # Fixed exposure: the red light does not make the rest of the picture darker. The value is
+            # the driver's (DirectShow: a power of two in seconds, -6 = 1/64 s).
+            self.cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25 if sys.platform != "win32" else 0)
+            self.cap.set(cv2.CAP_PROP_EXPOSURE, float(self.exposure))
+
+    def read(self):
+        ok, frame = self.cap.read()
+        if not ok or frame is None:
+            raise CameraError("camera %d gives no picture (unplugged?)" % self.device)
+        return frame
+
+    def close(self) -> None:
+        if self.cap is not None:
+            try:
+                self.cap.release()
+            finally:
+                self.cap = None
+
+
+class MockSource:
+    def __init__(self, scene, fps: int):
+        self.scene, self.fps = scene, max(1, int(fps))
+        self._next = 0.0
+
+    def open(self) -> None:
+        self._next = time.monotonic()
+
+    def read(self):
+        wait = self._next - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        self._next = max(self._next, time.monotonic() - 1.0) + 1.0 / self.fps
+        return self.scene.render()
+
+    def close(self) -> None:
+        pass
+
+
+class Camera:
+    def __init__(self, source: str = "off", device: int = 0, width: int = 1280, height: int = 720, fps: int = 15,
+                 rotate: int = 0, mirror: bool = False, jpeg_quality: int = 80, exposure: Optional[float] = None,
+                 scene=None,
+                 make_source: Optional[Callable[[], object]] = None):
+        if source not in SOURCES:
+            raise ValueError("camera.source must be one of %s" % ", ".join(SOURCES))
+        if int(rotate) not in (0, 90, 180, 270):
+            raise ValueError("camera.rotate must be 0, 90, 180 or 270")
+        self.source, self.device = source, int(device)
+        self.width, self.height, self.fps = int(width), int(height), int(fps)
+        self.rotate, self.mirror, self.jpeg_quality = int(rotate), bool(mirror), int(jpeg_quality)
+        self.exposure = None if exposure is None else float(exposure)
+        self.scene = scene
+        self._make_source = make_source
+        self._cond = threading.Condition()
+        self._thread: Optional[threading.Thread] = None
+        self._wanted_until = 0.0
+        self._seq = 0
+        self._frame = None
+        self._jpeg: Optional[Tuple[int, bytes]] = None
+        self._error: Optional[str] = None
+        self._size: Optional[Tuple[int, int]] = None
+        self._fps_seen = 0.0
+        self._viewers = 0
+        self._closed = False
+
+    # -- state ----------------------------------------------------------------------------
+
+    @property
+    def problem(self) -> Optional[str]:
+        """Why there is no camera at all (not: why it gives no picture right now)."""
+        if self.source == "off":
+            return "no camera set (camera.source)"
+        if self.source == "mock" and self.scene is None and self._make_source is None:
+            return "the drawn camera exists only in the demo"
+        return opencv_problem()
+
+    @property
+    def enabled(self) -> bool:
+        return self.problem is None
+
+    def status(self) -> Dict:
+        with self._cond:
+            return {"source": self.source, "enabled": self.enabled, "problem": self.problem,
+                    "running": self._thread is not None and self._thread.is_alive(), "error": self._error,
+                    "size": list(self._size) if self._size else None, "fps": round(self._fps_seen, 1),
+                    "viewers": self._viewers, "device": self.device}
+
+    # -- capture thread -------------------------------------------------------------------
+
+    def _new_source(self):
+        if self._make_source is not None:
+            return self._make_source()
+        if self.source == "mock":
+            return MockSource(self.scene, self.fps)
+        return UsbSource(self.device, self.width, self.height, self.fps, self.exposure)
+
+    def _orient(self, frame):
+        import cv2
+
+        if self.rotate:
+            frame = cv2.rotate(frame, {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180,
+                                       270: cv2.ROTATE_90_COUNTERCLOCKWISE}[self.rotate])
+        if self.mirror:
+            frame = cv2.flip(frame, 1)
+        return frame
+
+    def _want(self, seconds: Optional[float] = None) -> None:
+        seconds = IDLE_CLOSE_S if seconds is None else seconds
+        if not self.enabled:
+            raise CameraError(self.problem)
+        with self._cond:
+            if self._closed:
+                raise CameraError("the camera is shut down")
+            self._wanted_until = max(self._wanted_until, time.monotonic() + seconds)
+            if self._thread is None or not self._thread.is_alive():
+                self._error = None
+                self._thread = threading.Thread(target=self._loop, name="camera", daemon=True)
+                self._thread.start()
+
+    def _wanted(self) -> bool:
+        with self._cond:
+            return not self._closed and (self._viewers > 0 or time.monotonic() < self._wanted_until)
+
+    def _loop(self) -> None:
+        src = None
+        last = time.monotonic()
+        try:
+            while self._wanted():
+                try:
+                    if src is None:
+                        src = self._new_source()
+                        src.open()
+                        log.info("camera opened (%s)", self.source)
+                    frame = self._orient(src.read())
+                except Exception as e:  # noqa: BLE001 - a camera pulled out must not end the thread for good
+                    if src is not None:
+                        try:
+                            src.close()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        src = None
+                    with self._cond:
+                        if self._error != str(e):
+                            log.warning("camera: %s", e)
+                        self._error = str(e)
+                        self._cond.notify_all()
+                        self._cond.wait(RETRY_S)  # woken at once by close()
+                    continue
+                now = time.monotonic()
+                with self._cond:
+                    self._seq += 1
+                    self._frame = frame
+                    self._size = (frame.shape[1], frame.shape[0])
+                    self._error = None
+                    dt = now - last
+                    if dt > 0:
+                        self._fps_seen = 0.9 * self._fps_seen + 0.1 / dt if self._fps_seen else 1.0 / dt
+                    self._cond.notify_all()
+                last = now
+        finally:
+            if src is not None:
+                try:
+                    src.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                log.info("camera closed")
+            with self._cond:
+                self._frame = None  # an old picture must never pass for what the camera sees now
+                self._jpeg = None
+                self._fps_seen = 0.0
+                self._cond.notify_all()
+
+    # -- pictures -------------------------------------------------------------------------
+
+    def frame(self, newer_than: int = 0, timeout: float = 5.0):
+        """(number, picture) of the first frame after NEWER_THAN. Raises CameraError when none comes."""
+        self._want()
+        end = time.monotonic() + timeout
+        with self._cond:
+            while self._frame is None or self._seq <= newer_than:
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise CameraError(self._error or "the camera gave no picture within %.0f s" % timeout)
+                self._cond.wait(min(left, 0.5))
+                self._want()  # the thread may have just ended for lack of viewers: start it again
+            return self._seq, self._frame
+
+    def fresh(self, n: int = 1, skip: int = 2, timeout: float = 8.0) -> List:
+        """N pictures taken from now on, after SKIP more that may still come from before (a USB camera
+        hands out one or two pictures it took earlier)."""
+        self._want(timeout + IDLE_CLOSE_S)
+        with self._cond:
+            seq = self._seq
+        end = time.monotonic() + timeout
+        out = []
+        for i in range(skip + n):
+            seq, f = self.frame(seq, max(0.1, end - time.monotonic()))
+            if i >= skip:
+                out.append(f)
+        return out
+
+    def jpeg(self, newer_than: int = 0, timeout: float = 5.0) -> Tuple[int, bytes]:
+        import cv2
+
+        seq, f = self.frame(newer_than, timeout)
+        with self._cond:
+            if self._jpeg is not None and self._jpeg[0] == seq:
+                return self._jpeg
+        ok, buf = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
+        if not ok:
+            raise CameraError("the picture could not be packed as JPEG")
+        out = (seq, buf.tobytes())
+        with self._cond:
+            self._jpeg = out
+        return out
+
+    def viewer(self, on: bool) -> None:
+        """A live view opened or closed: the camera stays on while one is open."""
+        with self._cond:
+            self._viewers = max(0, self._viewers + (1 if on else -1))
+            if not on:
+                self._wanted_until = max(self._wanted_until, time.monotonic() + 1.0)
+
+    def close(self) -> None:
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
+            t = self._thread
+        if t is not None:
+            t.join(5)
+
+
+def mjpeg_part(jpeg: bytes) -> bytes:
+    return (b"--" + BOUNDARY.encode() + b"\r\nContent-Type: image/jpeg\r\nContent-Length: "
+            + str(len(jpeg)).encode() + b"\r\n\r\n" + jpeg + b"\r\n")
+
+
+def probe(indices=range(0, 6)) -> List[Dict]:
+    """Which USB cameras this PC has: opens each number briefly. Not while the live view runs on one."""
+    problem = opencv_problem()
+    if problem:
+        raise CameraError(problem)
+    found = []
+    for i in indices:
+        src = UsbSource(i, 0, 0, 0)
+        try:
+            src.open()
+            f = src.read()
+            found.append({"device": i, "size": [int(f.shape[1]), int(f.shape[0])]})
+        except CameraError:
+            pass
+        finally:
+            src.close()
+    return found

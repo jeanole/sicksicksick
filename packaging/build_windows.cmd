@@ -11,7 +11,7 @@ if errorlevel 1 (
   exit /b 1
 )
 if not exist build\venv32\Scripts\python.exe py -3.8-32 -m venv build\venv32 || exit /b 1
-build\venv32\Scripts\python -m pip install -q --disable-pip-version-check ".[backend]" pyinstaller || exit /b 1
+build\venv32\Scripts\python -m pip install -q --disable-pip-version-check ".[backend,camera]" pyinstaller "frida==17.15.5" || exit /b 1
 build\venv32\Scripts\python packaging\build.py --zip || exit /b 1
 echo.
-echo Done. Try it:  dist\SickShitServer\sickshitserver.exe
+echo Done. Try it:  dist\SickShitServer\sickshitserver.exe

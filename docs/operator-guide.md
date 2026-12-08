@@ -9,10 +9,12 @@ SIC Laser PC wird für das tägliche Markieren nicht mehr geöffnet.
 ## Ein Teil markieren
 
 1. **Anmelden** mit eigenem Benutzer.
-2. **Warteschlange:** Auftrag, Teiletyp oder TAG eingeben – oder den Auftrags-Barcode
+2. **Warteschlange:** Auftrag, Teiletyp oder einen Wert eingeben – oder den Auftrags-Barcode
    scannen. Die Zeile antippen.
 3. **Werte prüfen.** Links stehen die Werte, die markiert werden, rechts die Vorschau.
    Rot markierte Werte sind ungültig: dann nicht markieren, sondern den Fehler melden.
+   **Vorschau zoomen:** mit **+ / −**, Mausrad, zwei Fingern oder Doppeltippen; **Antippen** oder **⤢**
+   zeigt sie groß im ganzen Fenster (dort genauso zoomen und ziehen, **Schließen** oder Esc).
 4. Teil einlegen, **Tür schließen**, **Rotlicht an** – Lage prüfen – **Rotlicht aus**.
 5. **Markieren.** Während des Markierens sind die anderen Tasten gesperrt.
 6. Nach „Markiert." öffnet sich die **nächste Position** des Auftrags von selbst.
@@ -29,6 +31,31 @@ Das **Rotlicht** startet dabei von selbst und zeigt die neue Lage auf dem Teil.
 startet damit (eine Vorrichtung muss nur einmal ausgerichtet werden).
 **Markieren** schaltet das Rotlicht ab und markiert an der gezeigten Stelle.
 Die Ausrichtung steht bei jedem Versuch im Verlauf.
+
+**Mit Kamera** (wenn eine im Laserraum eingebaut und eingemessen ist): im Fenster *Ausrichten* zeigt
+links das Livebild das Teil. **Automatisch ausrichten** sucht das Teil und schiebt und dreht das Layout
+darauf; danach bleibt das Rotlicht an, im Bild ist das Teil grün umrandet, der Rahmen rot. Stimmt es,
+**Fertig** und dann **Markieren**; sonst mit den Pfeilen nachstellen. **Nur messen** zeigt nur, wie weit
+der Rahmen daneben liegt. Soll der Rahmen nicht mittig auf dem Teil sitzen: ein Teil von Hand
+ausrichten, dann **Lage als Soll merken** (gilt für die Vorlage). Die Kamera ändert nur die Lage, nicht
+die Höhe. Geht bisher nur mit einem Teil je Lauf.
+
+**Teile, die keine Platte sind** (Rohre, Kondensatgefäße, runde Teile) lernt die Kamera einmal je
+Vorlage, im Fenster *Ausrichten* unter **Teil einlernen**: 1. Teil herausnehmen (die Vorrichtung bleibt
+drin), **Leeres Feld aufnehmen**. 2. Teil einlegen, den Rahmen mit den Pfeilen genau hinlegen, **Teil
+einlernen**. Danach findet **Automatisch ausrichten** jedes Teil dieser Vorlage an seinem Umriss. Liegt
+etwas anderes im Feld, sagt die Kamera das und verschiebt nichts. Ein Rohr sieht um 180° gedreht gleich
+aus: das Teil ungefähr so einlegen wie beim Einlernen. Reihenfolge an der Maschine: **erst Fokus, dann
+ausrichten** (die Kamera sitzt am Laserkopf, ihr Bild ändert sich, solange die Säule fährt). Steht
+nach dem Ausrichten ein gelber Hinweis **Achtung, nicht im Fokus**: Fokus einstellen, dann noch einmal
+**Automatisch ausrichten**.
+
+**Fokus prüfen** (eigener Knopf auf der Karte *Kamera*, hat mit dem Ausrichten nichts zu tun): die
+Kamera liest die beiden roten Fokuspunkte und zeigt groß an, wohin die Säule muss: **Kopf 2,4 mm ▲
+hoch**, **▼ runter** oder **✔ Im Fokus**. Die Säule mit ihrem Schalter fahren und auf die Zahl
+schauen; das Portal bewegt nichts. Das Rotlicht muss dabei aus sein (der Knopf **Rotlicht aus**
+erscheint im Fenster). Steht dort „Fokus noch nicht eingelernt“: das macht ein Admin einmal mit einem
+Endmaß (*Fokus einlernen* im selben Fenster).
 
 ## Laserparameter für einen Durchgang
 
@@ -77,20 +104,90 @@ aus der Warteschlange; unter „erledigte zeigen“ bleiben sie sichtbar.
 | „Der letzte Versuch hat kein Ergebnis" | Nach Absturz oder Stromausfall: Teil ansehen, dann **Teil ist markiert** oder **Teil ist nicht markiert** antippen. |
 | *Agent: Error* | Meister/Admin rufen. Admin: Station → **Zurücksetzen** → **Verbinden**. |
 | „Tür offen" beim Markieren | Tür schließen, erneut **Markieren**. |
+| „Die Maschine ist nicht bereit zum Markieren … Diese Eingänge müssen aus sein: …" | Die Vorlage wartet auf bestimmte Eingänge (wie in SIC Laser PC das Objekt „IO Input“). Tür schließen, STOP loslassen, kurz warten, erneut **Markieren** – oder START am Bedienkasten. Es wurde nichts markiert, der Auftrag bleibt geladen. Kommt die Meldung bei geschlossener Tür, Einrichter rufen (`laser.mark_input_condition`). |
+| Versuch fehlgeschlagen: „Tür … geöffnet" oder „Laserquelle nicht bereit" | Tür oder Not-Aus haben den Laser während des Markierens abgeschaltet. Teil ansehen, Tür schließen bzw. Not-Aus zurücksetzen, laden und erneut markieren (mit Grund, falls schon etwas markiert ist). |
+| „START gedrückt, aber nicht markiert: …" | Die START-Taste am Bedienkasten markiert den Auftrag, der auf dem Stationsbildschirm offen ist. Die Meldung nennt, was fehlt (kein Auftrag geladen, Auftrag nicht geöffnet, Tür offen, offene Frage). |
+| „… gilt als Quittierung der Störung am Tastenkasten" | Nach einer Störung (Tür hängt, Not-Aus, Markieren abgebrochen oder gestoppt) quittiert der nächste Druck auf START die Störung am Bedienkasten und markiert nichts. START noch einmal drücken, oder **Markieren** am Bildschirm. |
+| „Die Tür ist nach dem Markieren zu geblieben" | Wahlschalter auf Automatik, aber die Tür ging nicht wieder auf. Tür mit der Taste öffnen und den Einrichter rufen (Signal „Zyklus läuft", `laser.cycle_output_bit`). |
 | Wert fehlt in der Datenbank | **Manuelle Eingabe** (Warteschlange): Vorlage wählen, Werte eintippen, **Auftrag anlegen**. Wird im Verlauf als manuell geführt. |
 | Quelldatenbank nicht erreichbar | Weiter mit **Manuelle Eingabe**. |
 | Auftrag soll nicht markiert werden | **Auftrag abbrechen**. |
 | Layout in SIC Laser PC ändern | Admin: Station → **Freigeben**, dann SIC Laser PC öffnen. Danach SIC Laser PC schließen und **Verbinden**. |
 | „Laserquelle nicht bereit" | Schlüsselschalter, Not-Aus und Aufwärmzeit der Laserquelle prüfen; Station → **Neu lesen**. |
-| Feldgröße oder Strichstärke prüfen | Admin an der Maschine: Station → **Testbrand** (Linie, Punkt, Kreuze, Prüfmuster) auf Ausschuss, nachmessen. |
+| Feldgröße oder Strichstärke prüfen | Admin an der Maschine: Station → **Testbrand** (Linie, Punkt, Kreuze, Prüfmuster) auf Ausschuss, nachmessen. Geht nur bei geschlossener Tür und eingestelltem Tür-Eingang. |
+| Tür bleibt offen, Start schließt sie nicht | Nach dem Einschalten ist die Tür im **Handbetrieb** (Modus-Lampe aus). Wahlschalter am Bedienfeld **nach links** drehen: Automatik, blaue Lampe an. Im Handbetrieb: Wahlschalter nach rechts öffnet/schließt die Tür. |
+| **Modus-Lampe blinkt** (es klickt) | Störung der XL-BOX: Not-Aus-Kreis nicht initialisiert (am Bildschirm der Lasereinheit **E-STOP RESET** drücken), Fehler der Laserquelle, Stopp im Automatikzyklus, Tür schließt nicht rechtzeitig, Tür während des Markierens geöffnet. **START drücken quittiert die Störung.** |
+| „Tür hängt" | Die Tür steht zwischen auf und zu. Nicht in den Türweg greifen. Druckluft prüfen (mind. 5 bar), blinkt die Modus-Lampe: START. |
+| Ein Relais klickt dauerhaft | Zuerst die **Modus-Lampe** ansehen (siehe oben). Sonst **NOT-AUS**. Admin an der Maschine: Station → Laser testen → **Alle Ausgänge aus**. Klickt es weiter, auch nach Aus- und Einschalten der XLbox: XLbox aus lassen, SIC Marking anrufen. |
 
 Nur der Browser an der Maschine kann markieren. Im Büro lassen sich Aufträge vorbereiten
 und der **Verlauf** (mit CSV-Export) ansehen.
+
+## Tasten und Schalter zuordnen (Admin, einmal an der Maschine)
+
+Station → Laser testen → **Tasten und Schalter**. Für jede Zeile **Zuordnen** und den Anweisungen
+folgen: das Portal beobachtet die Eingänge der Steuerkarte, während man die Taste drückt oder den
+Schalter umlegt, und erkennt den Eingang selbst.
+
+**Vorher: Port-Einstellungen in SIC Laser PC ansehen (nur ansehen, nichts ändern).** SickShitServer
+beenden, SIC Laser PC starten, **F3** drücken (Parameter; heißt das Menü anders, unter „Parameter“ oder
+„Konfiguration“ suchen) → Reiter **Port**. Das Fenster fotografieren und das Foto zu den Unterlagen der
+Maschine legen, dann **Abbrechen** – nicht **OK**: Werte in diesem Fenster ändern, wie die Maschine
+markiert. Dort steht, welche Eingänge und Ausgänge SIC Laser PC selbst benutzt (NULL = keiner):
+
+- **Door IO** – Eingang der Tür, und ob HIGH oder LOW „offen“ heißt.
+- **Start Mark IO** – Eingang für das Startsignal (mit „Pulse Mode“: ein kurzer Puls genügt).
+- **Marking IO** – Ausgang, der an ist, solange markiert wird.
+- **Marking Finish IO** – Ausgang, der nach dem Markieren einen Puls gibt (Dauer in ms).
+- **Laser Ready IO** – Eingang und Ausgang für „bereit“.
+- **Red Light Pointer IO** – Ausgang für das Rotlicht.
+
+Diese Nummern beim Zuordnen und bei **Ausgang finden** zuerst ausprobieren. Sie zählen ab 0 wie im
+Portal; die Beschriftung der Klemmen an der XL-BOX (IN1…, OUT2…) kann davon abweichen.
+
+**An dieser Maschine abgelesen (8. Dez. 2026):** Start Mark IO = **Eingang 9** (Pulsmodus), Stopp =
+**Eingang 4**, Marking IO = **Ausgang 0** (HIGH), alles andere NULL. Also: Start-Taste = Eingang 9
+(das Startsignal, das die XL-BOX nach dem Schließen der Tür schickt), Stopp-Taste = Eingang 4, und in
+den Einstellungen `laser.cycle_output_bit` = 0, `cycle_output_level` = 1.
+
+**Vorlagen mit „IO Input“-Objekt.** Die Vorlage `30x Griffschild 180°.ezd` enthält ein Objekt „IO
+Input“ (Wait IO input), das das Markieren anhält, bis die Eingänge passen. In SIC Laser PC das Objekt
+anklicken und die Häkchen ablesen: schwarzes Häkchen = muss an sein, leer = muss aus sein, graues
+Häkchen = egal. In die Einstellung `laser.mark_input_condition` als 16 Zeichen eintragen, Eingang 15
+zuerst: `1`, `0` oder `x`. Für diese Vorlage: `00xx xx00 xxx0 0000`. Dann wartet das Portal vor dem
+Markieren bis zu 5 s darauf und lehnt sonst ab, statt hängen zu bleiben.
+
+- **Tür:** Tür ganz öffnen, **Bereit**, Tür mit der Taste **Tür** schließen, **Fertig**. Beide
+  Endschalter („offen“ und „zu“) und die Fahrzeit werden in einem Zug erkannt.
+- **Start**, **Stopp**, **Fokus:** Taste einmal drücken, kurz halten, loslassen.
+- **Tür-Modus:** von Hand (Lampe aus) auf Automatik (Wahlschalter links, blaue Lampe) stellen, dann angeben,
+  welcher Modus zum Arbeiten nötig ist.
+
+**XL-BOX (Bedienfeld alte Bauform):** Die Tasten und der Wahlschalter gehen an die Steuerung der XL-BOX
+(Stecker J16), nicht an die Laser-Steuerkarte. Die XL-BOX führt den Zyklus selbst: Start → Tür zu → erst
+dann Startsignal an den Laser → nach dem Markieren Tür auf. Was davon an der Laser-Steuerkarte ankommt,
+hängt von der Verdrahtung ab: jedes Signal ausprobieren. Weitere Signale (z. B. die Info-Kontakte der
+Tür-Endschalter) lassen sich vom Elektriker auf die freien Eingänge IN1–IN10 am Stecker J15 legen.
+- **NOT-AUS:** drücken, **Fertig**, wieder entriegeln.
+- Ändert sich kein Eingang, geht das Signal nicht an die Steuerkarte (die Maschine regelt es selbst).
+  Das wird so vermerkt.
+
+Danach: Start am Bedienfeld markiert den im Portal geladenen Auftrag, Stopp beendet das Rotlicht,
+oben steht „Tür zu / offen / fährt / hängt“, und ein Auto-Tür-Schalter in der falschen Stellung wird
+gemeldet. Gilt sofort, ohne Neustart. **Nur Anzeige und Sperre im Portal – NOT-AUS und Türsicherung der
+Maschine bleiben fest verdrahtet.**
 
 ## Vorlagen (Admin)
 
 **Hochladen:** Vorlagen → **Neue Vorlage hochladen**: Name, .ezd aus SIC Laser PC, **Hochladen**.
 Ist der Laser verbunden, liest das Portal die Textobjekte sofort, sonst beim nächsten **Verbinden**.
+
+**Einrichten:** in der Vorlage **1 Datei**, **2 Felder zuordnen** (je Textobjekt, das sich ändert, die Spalte, aus
+der der Wert kommt – ein Textobjekt **ohne Quellspalte** ist **fester Text**: es wird gelasert, wie es in
+der .ezd steht, und im Auftrag wird dafür nichts abgefragt), **3 Teiletypen**, dann **Speichern**. Eine neue Version wird dabei **aktiv**, sobald
+nichts mehr fehlt; was noch fehlt, steht oben. Die vorige aktive Version wird dann ersetzt.
+**Erweitert** (aufklappen) enthält, was selten nötig ist: Max. Länge, Pflicht und Art je Feld,
+Platten je Durchgang, Stifte, DXF und Export. Die Zahl daneben zählt die Hinweise darin.
 
 - **Textobjekte ohne Namen** bekommen dabei Namen (**T1**, **T2**, … – schon benutzte Namen werden
   übersprungen), damit sie gefüllt werden können. Die .ezd dieser Version wird mit den Namen
@@ -98,7 +195,7 @@ Ist der Laser verbunden, liest das Portal die Textobjekte sofort, sonst beim nä
   (Logos, Linien) bleiben unverändert. Gilt auch für **Felder neu lesen**. Die Datei wie
   hochgeladen bleibt daneben als `….ezd.orig` liegen. Wurde mit einer Version schon markiert,
   ändert **Felder neu lesen** ihre Datei nicht mehr: dann die .ezd als neue Version hochladen.
-- **Hinweise zur Lage** (Schritt 3) erscheinen, wenn ein Objekt außerhalb des Linsenfelds liegt,
+- **Hinweise zur Lage** (Erweitert → Platten je Durchgang) erscheinen, wenn ein Objekt außerhalb des Linsenfelds liegt,
   das Layout größer als die Platte ist oder bei mehreren Platten je Durchgang die letzte Platte
   aus dem Feld fällt. Es sind nur Hinweise: aktivieren geht trotzdem. Die **Vorschau** zeigt die
   Objekte maßstäblich im Linsenfeld, gestrichelt die Platte(n).
@@ -112,7 +209,7 @@ Ist der Laser verbunden, liest das Portal die Textobjekte sofort, sonst beim nä
   änderbar. Neue Versionen übernehmen die Bereiche. Wirkt nur, wenn `laser.pen_adjust` in
   `sickshitserver.json` eingeschaltet ist (erst nach dem Stift-Schritt des Smoke-Tests).
 
-**DXF übernehmen:** Vorlagen → **Aus DXF …** (oder in einer Vorlage **DXF hinzufügen**).
+**DXF übernehmen:** Vorlagen → **Mehr** → **Aus DXF …** (oder in einer Vorlage Erweitert → **DXF hinzufügen**).
 
 1. **Basisvorlage** wählen: eine vorhandene Version mit eingestellten Stiften und Textfeldern.
 2. **.dxf-Datei** wählen. Das Portal liest sie sofort (ohne Laser) und zeigt Größe, Einheit,
@@ -125,7 +222,31 @@ Ist der Laser verbunden, liest das Portal die Textobjekte sofort, sonst beim nä
 5. **Neue Vorlagenversion erzeugen** (Laser verbunden und bereit; ein geladener Auftrag bleibt
    geladen). Ohne Namen bei **Als Vorlage** wird es die nächste Version der Basisvorlage, mit
    deren Feldzuordnung, Plattengröße und Ausrichtung. Die DXF bleibt neben der .ezd liegen.
-6. Die neue Version ist **nicht aktiv**: Vorschau prüfen, Rotlicht/Probemarkierung, dann aktivieren.
+6. Die neue Version ist **nicht aktiv**: Vorschau prüfen, Rotlicht/Probemarkierung, dann in der Version **Speichern**.
+
+**Vorlage bearbeiten (ohne SIC Laser PC):** in der Vorlage bei **1 Datei** → **Bearbeiten …**
+
+Für kleine Korrekturen. Neues Zeichnen (Kurven, Codes, Schraffur) bleibt in SIC Laser PC.
+
+1. Die Tabelle zeigt jedes Objekt der Version. Ändern kann man:
+   - **Name**, auch für Objekte ohne Namen (erst dann sind die anderen Felder offen),
+   - **Text** – z. B. „Griffschild“ → „Typenschild“; ein Platzhalter wie `{seriennr}` wird zur Zuordnung,
+   - **Mitte X / Y** in mm (verschieben),
+   - **Breite / Höhe** in mm (skalieren um die Mitte; **Seitenverhältnis beibehalten** ist an),
+   - **Drehen °** (gegen den Uhrzeigersinn, um die Mitte),
+   - **Stift**,
+   - **Löschen**.
+2. **Text hinzufügen:** Name, Text, Mitte X / Y, optional Höhe in mm, Stift. Schrift wie in SIC Laser PC
+   für neue Texte eingestellt.
+3. Rechts die **Vorschau** (ohne Laser) und darunter die Liste der Änderungen und Hinweise (z. B.
+   außerhalb des Felds). Größen von geändertem, gedrehtem und neuem Text sind dort geschätzt.
+4. **Als neue Version speichern** (Laser verbunden und bereit). Der Laser-PC speichert die Datei und
+   liest sie zurück: Objekte, Texte, Schriften und Stifte, die nicht geändert wurden, müssen genau
+   so sein wie vorher. Sonst wird die Datei verworfen und die Unterschiede angezeigt – dann in
+   SIC Laser PC ändern.
+5. Die neue Version ist **nicht aktiv** und übernimmt Zuordnung, Plattengröße und Ausrichtung (ein
+   umbenanntes Objekt behält seine Quellspalte). Vorschau prüfen, Rotlicht/Probemarkierung, dann
+   dort **Speichern**.
 
 ---
 
@@ -137,9 +258,10 @@ is a convenience – in an emergency always press the **emergency stop**.
 ## Marking a part
 
 1. **Sign in** with your own user.
-2. **Queue:** type the order, part type or TAG – or scan the order barcode. Tap the row.
+2. **Queue:** type the order, part type or a value – or scan the order barcode. Tap the row.
 3. **Check the values** (left) and the preview (right). Values shown in red are invalid:
-   do not mark, report it.
+   do not mark, report it. **Zoom the preview** with **+ / −**, the wheel, two fingers or a double
+   tap; **tap** it or **⤢** to show it large in the whole window (zoom and drag there too; **Close** or Esc).
 4. Load the part, **close the door**, **Red light on** – check the position – **Red light off**.
 5. **Mark.** Other buttons are locked while the laser fires.
 6. After "Marked." the **next item** of the order opens by itself.
@@ -152,6 +274,30 @@ itself and shows the new position on the part. **Step** chooses 0.1 / 0.5 / 1 / 
 **0** resets. **Save for template** keeps the alignment: every further part of this template
 starts with it (a jig needs aligning only once). **Mark** switches the red light off and marks
 where it showed. History lists the alignment of every attempt.
+
+**With a camera** (when one is fitted in the laser compartment and calibrated): the *Align* window
+shows the part in a live picture on the left. **Align automatically** finds the part and shifts and
+turns the layout onto it; the red light then stays on, and the picture outlines the part in green and
+the frame in red. If it is right, **Done** and then **Mark**; otherwise adjust with the arrows.
+**Measure only** just tells how far the frame is off. If the frame should not sit in the middle of
+the part: align one part by hand, then **Keep this position as target** (kept for the template). The
+camera changes the position only, not the height. One part per run for now.
+
+**Parts that are no plate** (pipes, condensate pots, round parts) are taught once per template, in the
+*Align* window under **Teach a part**: 1. take the part out (the jig stays in), **Take the empty
+field**. 2. Put the part in, place the frame exactly with the arrows, **Teach the part**. After that
+**Align automatically** finds every part of this template by its outline. If something else lies in
+the field the camera says so and moves nothing. A pipe looks the same turned by 180°: put the part in
+roughly as it was taught. The order at the machine: **focus first, then align** (with the camera on
+the laser head its picture changes while the column moves). If a yellow note **Careful, not in
+focus** appears after aligning: set the focus, then **Align automatically** once more.
+
+**Check focus** (its own button on the *Camera* card; it has nothing to do with aligning): the camera
+reads the two red focus dots and shows in large letters where the column has to go: **Head 2.4 mm ▲
+up**, **▼ down** or **✔ In focus**. Move the column with its switch and watch the number; the portal
+moves nothing. The red light must be off for it (the window offers **Red light off**). If it says
+“Focus not taught yet”: an admin does that once with a gauge block (*Teach the focus* in the same
+window).
 
 **Laser settings for one run.** If a part marks too faint or too strong (another material or
 batch): after **Load**, tap **Laser settings …**. Per pen you can change the settings the admin
@@ -195,27 +341,97 @@ values, **Save** – or **import** a CSV file from Excel. Marked positions leave
 | "The last attempt has no result" | After a crash or power loss: look at the part, then tap **Part is marked** or **Part is not marked**. |
 | *Agent: Error* | Call the supervisor/admin. Admin: Station → **Reset** → **Connect**. |
 | "Door open" when marking | Close the door, press **Mark** again. |
+| "The machine is not ready to mark … These inputs must be off: …" | The template waits for certain inputs (in SIC Laser PC the "IO Input" object). Close the door, release STOP, wait a moment, press **Mark** again – or START on the button box. Nothing was marked; the job stays loaded. If it appears with the door closed, call the setter (`laser.mark_input_condition`). |
+| Attempt failed: "door was open(ed)" or "laser source was not ready" | The door or the emergency stop cut the laser off during the mark. Look at the part, close the door or reset the emergency stop, load and mark again (with a reason if something is already marked). |
+| "START pressed, but not marked: …" | The START button on the button box marks the job open on the station screen. The message says what is missing (no job loaded, job not open, door open, a question open). |
+| "… counts as the acknowledgement of the fault on the button box" | After a fault (door stuck, emergency stop, a mark cut off or stopped) the next press of START acknowledges the fault on the button box and marks nothing. Press START again, or **Mark** on the screen. |
+| "The door stayed closed after the mark" | Selector on automatic, but the door did not open again. Open it with its button and call the setter ("cycle in progress" signal, `laser.cycle_output_bit`). |
 | Value missing from the database | **Manual entry** (Queue): choose the template, type the values, **Create job**. Logged as manual. |
 | Source database unreachable | Carry on with **Manual entry**. |
 | Job must not be marked | **Cancel job**. |
 | Change a layout in SIC Laser PC | Admin: Station → **Release**, then open SIC Laser PC. Afterwards close it and **Connect**. |
 | "Laser source not ready" | Check the laser source's key switch, emergency stop and warm-up; Station → **Read again**. |
-| Check the field size or line width | Admin at the machine: Station → **Test burn** (line, point, crosses, check pattern) on scrap, then measure. |
+| Check the field size or line width | Admin at the machine: Station → **Test burn** (line, point, crosses, check pattern) on scrap, then measure. Only with the door closed and the door input set. |
+| Door stays open, Start does not close it | After switching on, the door is in **manual mode** (mode lamp off). Turn the selector on the panel **to the left**: automatic, blue lamp on. In manual mode, turning the selector to the right opens/closes the door. |
+| **Mode lamp flashing** (clicking) | XL-BOX fault: emergency-stop line not initialised (press **E-STOP RESET** on the laser unit's screen), laser source fault, Stop during the automatic cycle, door closing timeout, door opened during marking. **Pressing START acknowledges the fault.** |
+| "Door stuck" | The door is between open and closed. Keep out of the door's path. Check the compressed air (5 bar min.); if the mode lamp flashes: START. |
+| A relay keeps clicking | First look at the **mode lamp** (above). Otherwise **emergency stop**. Admin at the machine: Station → Test the laser → **All outputs off**. If it keeps clicking, also after switching the XLbox off and on: leave the XLbox off, call SIC Marking. |
 
 Only the browser at the machine can mark. Office PCs can prepare jobs and read **History**
 (with CSV export).
+
+## Assigning buttons and switches (admin, once at the machine)
+
+Station → Test the laser → **Buttons and switches**. For each row press **Assign** and follow the
+steps: the portal watches the controller's inputs while you press the button or flip the switch,
+and finds the input itself.
+
+**First: look at the port settings in SIC Laser PC (look only, change nothing).** Close
+SickShitServer, start SIC Laser PC, press **F3** (parameters; if the menu is named differently, look
+for "Parameters" or "Configuration") → **Port** tab. Take a photo of the window and keep it with the
+machine's papers, then **Cancel** – not **OK**: values in this window change how the machine marks.
+It shows which inputs and outputs SIC Laser PC itself uses (NULL = none):
+
+- **Door IO** – the door's input, and whether HIGH or LOW means "open".
+- **Start Mark IO** – the input for the start signal (with "Pulse Mode", a short pulse is enough).
+- **Marking IO** – an output that is on while marking.
+- **Marking Finish IO** – an output that gives a pulse after marking (length in ms).
+- **Laser Ready IO** – input and output for "ready".
+- **Red Light Pointer IO** – the output for the red light.
+
+Try these numbers first when assigning and in **Find an output**. They count from 0, as in the
+portal; the terminal labels on the XL-BOX (IN1…, OUT2…) may differ.
+
+**Read on this machine (8 Dec 2026):** Start Mark IO = **input 9** (pulse mode), Stop = **input 4**,
+Marking IO = **output 0** (HIGH), everything else NULL. So: Start button = input 9 (the start signal
+the XL-BOX sends after closing the door), Stop button = input 4, and in the settings
+`laser.cycle_output_bit` = 0, `cycle_output_level` = 1.
+
+**Templates with an "IO Input" object.** The template `30x Griffschild 180°.ezd` holds an "IO Input"
+object (Wait IO input) that holds marking until the inputs match. In SIC Laser PC click the object and
+read its ticks: black tick = must be on, empty = must be off, grey tick = not checked. Enter them in the
+setting `laser.mark_input_condition` as 16 characters, input 15 first: `1`, `0` or `x`. For this
+template: `00xx xx00 xxx0 0000`. The portal then waits up to 5 s for it before marking and otherwise
+refuses, instead of hanging.
+
+- **Door:** open the door fully, **Ready**, close it with the **Door** button, **Done**. Both end
+  switches ("open" and "closed") and the travel time are found in one go.
+- **Start**, **Stop**, **Focus:** press the button once, hold briefly, release.
+- **Door mode:** from manual (lamp off) to automatic (selector to the left, blue lamp), then say which mode
+  is needed for work.
+
+**XL-BOX (button box, old design):** the buttons and the selector go to the XL-BOX's own controller
+(connector J16), not to the laser controller. The XL-BOX runs the cycle itself: Start → door closes →
+only then the start signal to the laser → door opens after marking. What of this reaches the laser
+controller depends on the wiring: try each signal. More signals (e.g. the door end switches' info
+contacts) can be wired by an electrician to the free inputs IN1–IN10 on the XL-BOX's connector J15.
+- **Emergency stop:** press it, **Done**, release it again.
+- If no input changes, the signal does not reach the controller (the machine handles it itself).
+  That is noted.
+
+Afterwards: Start on the panel marks the job loaded in the portal, Stop ends the red light, the top
+shows "Door closed / open / moving / stuck", and an auto door switch in the wrong position is
+reported. Applies at once, no restart. **Display and lock-out in the portal only – the machine's
+emergency stop and door interlock stay hard-wired.**
 
 ## Templates (admin)
 
 **Upload:** Templates → **Upload a new template**: name, .ezd from SIC Laser PC, **Upload**. With
 the laser connected the portal reads the text objects at once, otherwise on the next **Connect**.
 
+**Setting up:** in the template **1 File**, **2 Map the fields** (for each text object that changes, the column its
+value comes from – a text object **without a source column** is **fixed text**: it is marked as it is in
+the .ezd, and an order asks nothing for it), **3 Part types**, then **Save**. A new version becomes **active** as soon as nothing
+is missing; what is still missing is listed at the top. The version active before is then replaced.
+**Advanced** (open it) holds what is rarely needed: max. length, required and kind per field, plates
+per run, pens, DXF and export. The number next to it counts the hints inside.
+
 - **Text objects without a name** are given names (**T1**, **T2**, … – names in use are skipped)
   so they can be filled. This version's .ezd is saved with the names; a message and step 1 list
   them. Other unnamed objects (logos, lines) stay as they are. **Read fields again** does the same.
   The file as uploaded stays next to it as `….ezd.orig`. Once parts have been marked with a version,
   **Read fields again** no longer changes its file: upload the .ezd again as a new version instead.
-- **Layout notes** (step 3) appear when an object lies outside the lens field, the layout is larger
+- **Layout notes** (Advanced → plates per run) appear when an object lies outside the lens field, the layout is larger
   than the plate, or with several plates per run the last plate leaves the field. They are notes
   only: activating still works. The **preview** draws the objects to scale in the lens field, the
   plate(s) dashed.
@@ -228,7 +444,7 @@ the laser connected the portal reads the text objects at once, otherwise on the 
   ranges. Works only when `laser.pen_adjust` is switched on in `sickshitserver.json` (only after the
   smoke test's pen step).
 
-**Take a DXF:** Templates → **From DXF …** (or **Add DXF** in a template).
+**Take a DXF:** Templates → **More** → **From DXF …** (or Advanced → **Add DXF** in a template).
 
 1. Choose the **base template**: an existing version with its tuned pens and text fields.
 2. Choose the **.dxf file**. The portal reads it at once (no laser needed) and shows its size,
@@ -242,4 +458,27 @@ the laser connected the portal reads the text objects at once, otherwise on the 
 5. **Create new template version** (laser connected and ready; a loaded job stays loaded). With
    **As template** left empty it becomes the base template's next version, with its field mapping,
    plate size and alignment. The DXF is kept next to the .ezd.
-6. The new version is **not active**: check the preview, red light / a test mark, then activate.
+6. The new version is **not active**: check the preview, red light / a test mark, then **Save** in that version.
+
+**Edit a template (without SIC Laser PC):** in the template, at **1 File** → **Edit …**
+
+For small corrections. New drawing (curves, codes, hatch) stays in SIC Laser PC.
+
+1. The table lists every object of the version. You can change:
+   - its **name**, also for unnamed objects (only then are its other fields open),
+   - its **text** – e.g. "Griffschild" → "Typenschild"; a placeholder like `{serialno}` becomes the mapping,
+   - **centre X / Y** in mm (move),
+   - **width / height** in mm (scale about the centre; **Keep aspect ratio** is on),
+   - **turn °** (counter-clockwise, about the centre),
+   - its **pen**,
+   - **Delete**.
+2. **Add text:** name, text, centre X / Y, optionally the height in mm, pen. In the font set in
+   SIC Laser PC for new text.
+3. On the right the **preview** (no laser needed), below the list of changes and notes (e.g.
+   outside the field). Sizes of changed, turned and new text are estimated there.
+4. **Save as new version** (laser connected and ready). The laser PC saves the file and reads it
+   back: objects, texts, fonts and pens that were not changed must be exactly as before. If not,
+   the file is thrown away and the differences are shown – then make the change in SIC Laser PC.
+5. The new version is **not active** and takes over the mapping, plate size and alignment (a
+   renamed object keeps its source column). Check the preview, red light / a test mark, then
+   **Save** there.

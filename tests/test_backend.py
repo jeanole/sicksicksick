@@ -64,8 +64,8 @@ def setup_template(env):
     assert r.status_code == 200, r.text
     t = r.json()
     assert [f["object_name"] for f in t["fields"]] == ["SERIAL", "TAG"]
-    r = a.post("/api/templates/%d/activate" % t["id"])
-    assert r.status_code == 422 and "SERIAL" in r.json()["detail"]
+    # Not mapped yet: both are fixed text from the .ezd, which is no reason to refuse activation.
+    assert t["problems"] == {}
     r = a.put("/api/templates/%d/fields" % t["id"], json=[
         {"object_name": "SERIAL", "source_column": "serial", "max_length": 12},
         {"object_name": "TAG", "source_column": "tag", "max_length": 12},
@@ -410,3 +410,28 @@ def test_builtin_test_template_needs_no_laser(env, tmp_path, monkeypatch):
     t = r.json()
     assert t["fields_read"] == 1 and {f["object_name"]: f["source_column"] for f in t["fields"]} == {"TAG": "tag", "DN": "=DN{dn} PN{pn}"}
     assert t["problems"] == {}  # plain texts, confirmed: ready to use
+
+
+def test_door_opened_during_a_mark_is_logged_as_failed_not_marked(env):
+    """XL-Box manual, Use 2.1.3: an open door powers the laser source off, the DLL still ends the mark."""
+    setup_template(env)
+    s = login(env["station"], "op", "operator-pass")
+    jid = s.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()["id"]
+    assert s.post("/api/jobs/%d/load" % jid).json()["state"] == "Loaded"
+    env["driver"].mark_seconds = 0.5
+    assert s.post("/api/jobs/%d/mark" % jid, json={}).status_code == 200
+    time.sleep(0.1)
+    env["driver"].inputs |= 1  # the door (input 0) opens while the laser runs
+    j = wait_status(s, jid, "Failed")
+    a = j["attempts"][0]
+    assert a["result"] == "failed" and "door" in a["agent_error"]
+    assert s.get("/api/station").json()["agent"]["state"] == "Idle"  # no board fault: no Reset needed
+
+
+def test_station_screen_reports_what_it_did_with_a_start_press(env, caplog):
+    s = login(env["station"], "op", "operator-pass")
+    with caplog.at_level("INFO", logger="laserportal.backend"):
+        r = s.post("/api/station/button-seen", json={"seq": 7, "button": "start", "action": "none",
+                                                     "reason": "No job is loaded.", "page": "#/queue"})
+    assert r.status_code == 200
+    assert "press #7" in caplog.text and "NOT marked: No job is loaded." in caplog.text and "user op" in caplog.text

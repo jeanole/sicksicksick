@@ -109,6 +109,15 @@ def test_checks_as_data(settings_file):
     assert {"Laser", "Program", "Station", "Network", "To confirm on site"} <= set(groups)
     assert any("used by this program" in c["text"] for c in out)
     assert all(c["ok"] in (True, False, None) for c in out)
+    assert "Camera" not in groups   # no camera set: nothing to check
+
+
+def test_checks_name_the_camera_when_one_is_set(settings_file):
+    station_setup.save_settings(settings_file, {"camera.source": "usb", "camera.device": 1})
+    out = [c for c in station_setup.checks(AppConfig.load(settings_file), running=True) if c["group"] == "Camera"]
+    assert len(out) == 1 and "usb, device 1" in out[0]["text"] and out[0]["key"] == "camera.source"
+    with pytest.raises(ValueError):
+        station_setup.save_settings(settings_file, {"camera.source": "webcam"})
 
 
 def test_settings_api_view_anywhere_change_only_at_the_laser_pc(env, settings_file, ezcad):  # noqa: F811

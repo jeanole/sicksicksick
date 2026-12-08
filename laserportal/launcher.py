@@ -339,14 +339,15 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
 
 def run_portal(cfg, open_browser: bool = False) -> bool:
     """The portal in this process; True when a restart was asked for in the tray."""
-    from .backend.__main__ import build
+    from .backend.__main__ import build, build_camera
     from .backend.app import create_app
 
     pc = cfg.portal()
     _db, auth, portal = build(pc)
     portal.start_background()
     app = create_app(portal, auth, pc.station_hosts, secure_cookie=bool(pc.ssl_certfile), settings_path=cfg.path,
-                     log_dir=os.path.join(cfg.data_dir, "logs"), extra_logs=[_startup_log_path()])
+                     log_dir=os.path.join(cfg.data_dir, "logs"), extra_logs=[_startup_log_path()],
+                     camera=build_camera(pc, portal))
     url = web_url("127.0.0.1", pc.port, "https" if pc.ssl_certfile else "http")
     return serve(app, pc.host, pc.port, url, ssl_certfile=pc.ssl_certfile, ssl_keyfile=pc.ssl_keyfile,
                  open_browser=open_browser, mdns_name=pc.mdns_name)

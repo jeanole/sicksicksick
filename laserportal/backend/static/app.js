@@ -8,21 +8,21 @@ const T = {
     runOf: "Durchgang", plates: "Platten", plate: "Platte", slot: "Platz", nextRun: "Nächster Durchgang", includeMarked: "Bereits markierte erneut markieren",
     runDone: "Alle Platten dieses Durchgangs sind markiert.", layoutHint: "Plattengröße für mehrere Platten je Durchgang",
     plateW: "Breite mm", plateH: "Höhe mm", gap: "Abstand mm", maxCols: "max. Spalten", maxRows: "max. Zeilen",
-    perRun: "Platten je Durchgang", composedHint: "Spalte, oder zusammengesetzt mit = z. B. =DN{dn} PN{pn}. Datum: {today} {date} {year} {yy} {month} {day} {week}",
+    perRun: "Platten je Durchgang", composedHint: "Leer lassen = fester Text, so wie er in der .ezd steht (im Auftrag wird nichts abgefragt). Sonst: der Name einer Spalte (z. B. seriennr), oder zusammengesetzt mit = z. B. =Charge {charge}/{year}. Datum: {today} {date} {year} {yy} {month} {day} {week}",
     newOrder: "Neuer Auftrag", positions: "Positionen", firstPos: "erste Pos.", step: "Schritt", addColumn: "Spalte hinzufügen",
     showClosed: "erledigte zeigen", close: "Erledigt", reopen: "Wieder öffnen", del: "Löschen", importCsv: "CSV importieren", exportCsv: "CSV exportieren",
     imported: "Importiert",
     align: "Ausrichten", alignHint: "Rotlicht zeigt die Lage. Pfeile/Tasten verschieben, ⟲ ⟳ drehen.",
     stepMm: "Schritt mm", stepDeg: "Schritt °", alignReset: "Zurücksetzen", alignSave: "Für Vorlage speichern", alignBtn: "Ausrichten", alignDone: "Fertig", redLight: "Rotlicht", redOn: "an", redOff: "aus", alignSaved: "Ausrichtung für die Vorlage gespeichert.",
-    preview: "Vorschau", exportTpl: "Exportieren", importHint: ".ezd hochladen oder ein exportiertes Vorlagenpaket (.zip) laden. Geht auch, wenn der Laser nicht verbunden ist.",
+    preview: "Vorschau", zoomIn: "Vergrößern", zoomOut: "Verkleinern", zoomFit: "Ganz zeigen", zoomOpen: "Groß anzeigen", zoomClose: "Schließen", zoomHint: "Mausrad, Ziehen, zwei Finger oder Doppelklick zum Zoomen", exportTpl: "Exportieren", importHint: ".ezd hochladen oder ein exportiertes Vorlagenpaket (.zip) laden. Geht auch, wenn der Laser nicht verbunden ist.",
     fieldsPending: "Felder noch nicht gelesen", fieldsPendingHint: "Die Datei ist gespeichert. Die Textobjekte werden gelesen, sobald der Laser verbunden ist (Station → Verbinden) – automatisch, oder jetzt mit „Felder lesen“.",
     readFields: "Felder lesen", noFields: "Keine benannten Textobjekte in der .ezd: in SIC Laser PC jedem Text, der sich ändern soll, einen Objektnamen geben und die Datei neu hochladen.",
     testTpl: "Testvorlage erzeugen", testTplHint: "Erzeugt über den Laser (DLL) eine .ezd mit zwei benannten Texten TAG und DN – zum Ausprobieren ohne SIC Laser PC. Schrift, Höhe und Stift 0 wie in SIC Laser PC eingestellt. Laser muss verbunden sein.",
     testTplDone: "Testvorlage angelegt",
-    placeholderHint: "Tipp: In SIC Laser PC den Text eines benannten Objekts als Platzhalter schreiben, z. B. {tag} oder DN{dn} PN{pn} – beim Hochladen wird daraus die Zuordnung.",
+    placeholderHint: "Tipp: In SIC Laser PC den Text eines Objekts als Platzhalter schreiben, z. B. {seriennr} oder Charge {charge} – beim Hochladen wird daraus die Zuordnung. Texte ohne Platzhalter bleiben fest.",
     takePartTypes: "Teiletypen aus dem Paket übernehmen", notInPackage: "nicht im Paket", notInEzd: "nicht in der .ezd", readOnlySource: "Die Aufträge kommen aus der Firmendatenbank und sind hier nur lesbar.", columnName: "Spaltenname",
     logout: "Abmelden", login: "Anmelden", user: "Benutzer", password: "Passwort",
-    search: "Auftrag, Teil oder TAG suchen oder scannen", manual: "Manuelle Eingabe", order: "Auftrag", pos: "Pos.",
+    search: "Auftrag, Teil oder Wert suchen oder scannen", manual: "Manuelle Eingabe", order: "Auftrag", pos: "Pos.",
     part: "Teiletyp", status: "Status", values: "Werte", template: "Vorlage", noRecords: "Keine offenen Einträge.",
     sourceDown: "Quelldatenbank nicht erreichbar – manuelle Eingabe ist möglich.",
     load: "Laden", redStart: "Rotlicht an", redStop: "Rotlicht aus", mark: "Markieren", remark: "Nachmarkieren",
@@ -47,21 +47,21 @@ const T = {
     runOf: "Run", plates: "plates", plate: "Plate", slot: "Place", nextRun: "Next run", includeMarked: "Mark already marked plates again",
     runDone: "Every plate of this run is marked.", layoutHint: "Plate size, for several plates per run",
     plateW: "Width mm", plateH: "Height mm", gap: "Gap mm", maxCols: "max. columns", maxRows: "max. rows",
-    perRun: "plates per run", composedHint: "Column, or composed with = e.g. =DN{dn} PN{pn}. Date: {today} {date} {year} {yy} {month} {day} {week}",
+    perRun: "plates per run", composedHint: "Leave empty = fixed text, as it is in the .ezd (nothing is asked with an order). Otherwise: a column name (e.g. serialno), or composed with = e.g. =Batch {batch}/{year}. Date: {today} {date} {year} {yy} {month} {day} {week}",
     newOrder: "New order", positions: "Positions", firstPos: "first pos.", step: "step", addColumn: "Add column",
     showClosed: "show done", close: "Done", reopen: "Reopen", del: "Delete", importCsv: "Import CSV", exportCsv: "Export CSV",
     imported: "Imported",
     align: "Align", alignHint: "The red light shows the position. Arrows/keys move, ⟲ ⟳ rotate.",
     stepMm: "Step mm", stepDeg: "Step °", alignReset: "Reset", alignSave: "Save for template", alignBtn: "Align", alignDone: "Done", redLight: "Red light", redOn: "on", redOff: "off", alignSaved: "Alignment saved for the template.",
-    preview: "Preview", exportTpl: "Export", importHint: "Upload an .ezd, or load an exported template package (.zip). Works with the laser not connected.",
+    preview: "Preview", zoomIn: "Zoom in", zoomOut: "Zoom out", zoomFit: "Show all", zoomOpen: "Show large", zoomClose: "Close", zoomHint: "Wheel, drag, two fingers or double-click to zoom", exportTpl: "Export", importHint: "Upload an .ezd, or load an exported template package (.zip). Works with the laser not connected.",
     fieldsPending: "Fields not read yet", fieldsPendingHint: "The file is saved. Its text objects are read as soon as the laser is connected (Station → Connect) – automatically, or now with “Read fields”.",
     readFields: "Read fields", noFields: "No named text objects in the .ezd: in SIC Laser PC, give every text that should change an object name and upload the file again.",
     testTpl: "Create test template", testTplHint: "Has the laser (DLL) write an .ezd with two named texts TAG and DN – for trying things without SIC Laser PC. Font, height and pen 0 as set in SIC Laser PC. The laser must be connected.",
     testTplDone: "Test template created",
-    placeholderHint: "Tip: in SIC Laser PC, write a named object's text as a placeholder, e.g. {tag} or DN{dn} PN{pn} – uploading turns it into the mapping.",
+    placeholderHint: "Tip: in SIC Laser PC, write an object's text as a placeholder, e.g. {serialno} or Batch {batch} – uploading turns it into the mapping. Texts without placeholders stay fixed.",
     takePartTypes: "Take over the package's part types", notInPackage: "not in the package", notInEzd: "not in the .ezd", readOnlySource: "Orders come from the company database and are read-only here.", columnName: "Column name",
     logout: "Sign out", login: "Sign in", user: "User", password: "Password",
-    search: "Search or scan order, part or TAG", manual: "Manual entry", order: "Order", pos: "Pos.",
+    search: "Search or scan order, part or value", manual: "Manual entry", order: "Order", pos: "Pos.",
     part: "Part type", status: "Status", values: "Values", template: "Template", noRecords: "No open records.",
     sourceDown: "Source database unreachable – manual entry still works.",
     load: "Load", redStart: "Red light on", redStop: "Red light off", mark: "Mark", remark: "Re-mark",
@@ -110,7 +110,12 @@ Object.assign(T.de, {
   "err.unreachable": "Der Laserdienst läuft nicht. SickShitServer über das Symbol in der Taskleiste neu starten.",
   notReady: "Der Laser ist nicht verbunden. Oben auf „Verbinden“ tippen.",
   flowTitle: "Ablauf", stepLoad: "Laden", loaded: "Geladen", stepDoorHand: "Tür von Hand schließen", closeDoor: "Tür schließen",
-  doorUnknown: "Türzustand unbekannt", previewAfterLoad: "Die Vorschau erscheint, sobald der Auftrag geladen ist.",
+  doorUnknown: "Türzustand unbekannt",
+  btnStart: "START gedrückt, aber nicht markiert:", btnStop: "STOPP-Taste gedrückt.",
+  btnStartDialog: "Erst die offene Frage auf dem Bildschirm beantworten.",
+  btnStartAck: "Der Druck gilt als Quittierung der Störung am Tastenkasten. Zum Markieren START noch einmal drücken.",
+  btnStartNoPage: "Den geladenen Auftrag auf diesem Bildschirm öffnen.", btnStartNoJob: "Es ist kein Auftrag geladen.",
+  btnStartDoor: "Die Tür ist offen.", btnStartNotReady: "Der Auftrag auf diesem Bildschirm ist nicht bereit zum Markieren.", previewAfterLoad: "Die Vorschau erscheint, sobald der Auftrag geladen ist.",
   ok: "OK", cancel: "Abbrechen", remarkTitle: "Nachmarkieren", remarkBody: "Der Grund wird im Verlauf gespeichert.",
   selected: "ausgewählt", clearSel: "Auswahl aufheben",
   tplAll: "Alle Vorlagen", tplNew: "Neue Vorlage hochladen",
@@ -120,15 +125,20 @@ Object.assign(T.de, {
   tplStateActive: "aktiv", tplStateReady: "bereit zum Aktivieren", tplStateOpen: "noch {n} offen",
   tplEmpty: "Noch keine Vorlagen. Eine .ezd hochladen oder eine Testvorlage erzeugen.",
   tplStep1: "Datei", tplStep2: "Felder zuordnen", tplStep3: "Platten je Durchgang", tplStep4: "Teiletypen", tplStep5: "Aktivieren",
+  tplAdvanced: "Erweitert", tplAdvHints: "{n} Hinweis(e)", tplMoreTitle: "Weitere Funktionen",
+  tplAdvancedHint: "Max. Länge, Pflicht und Art je Feld, Platten je Durchgang, Stifte, DXF und Export. Für die meisten Vorlagen nicht nötig.",
+  tplNotYetActive: "Noch nicht aktiv. Es fehlt:", tplActivatesOnSave: "Alles da: beim Speichern wird diese Version aktiv.",
+  savedActivated: "Gespeichert und aktiviert", savedNotActive: "Gespeichert, aber noch nicht aktiv: oben steht, was fehlt.",
+  tplVersion: "Version", tplDraft: "Entwurf", tplActiveIs: "aktiv: v{v}",
   reread: "Felder neu lesen", rereadDone: "Felder neu gelesen", added: "neu", removed: "entfernt",
   confirmVar: "Geprüft: keines dieser Textobjekte ist in SIC Laser PC ein Serien- oder Datumsobjekt.",
-  needSource: "Quelle fehlt", needConfirm: "Noch nicht bestätigt (Haken unter der Tabelle)",
+  fixedText: "Fester Text", fixedTextHint: "fester Text aus der .ezd", needConfirm: "Noch nicht bestätigt (Haken unter der Tabelle)",
   isVariable: "Wird von SIC Laser PC gefüllt (Serie/Datum): dort in normalen Text ändern",
   probFileMissing: "Die .ezd-Datei fehlt im Vorlagenordner.", probFileChanged: "Die .ezd wurde außerhalb des Portals geändert: als neue Version hochladen.",
   probFields: "{n} Feld(er) brauchen noch eine Angabe (Schritt 2).",
   saveActivate: "Speichern und aktivieren", unsaved: "Ungespeicherte Änderungen", saved: "Gespeichert", activated: "Aktiviert",
   readyToActivate: "Alles erledigt: diese Version kann aktiviert werden.", isActive: "Diese Version ist aktiv und wird in der Warteschlange benutzt.",
-  olderActive: "Aktiv ist Version {v}. Beim Aktivieren dieser Version wird sie ersetzt.",
+  olderActive: "Aktiv ist noch Version {v}. Sie wird ersetzt, sobald diese Version aktiv wird.",
   versions: "Versionen", partTypesNone: "Noch keinem Teiletyp zugeordnet.", example: "Text in der .ezd", partTypeAssign: "Teiletyp zuordnen",
   laserPanel: "Laser", testPanel: "Laser testen", testJob: "Testauftrag öffnen",
   testJobHint: "Öffnet einen Auftrag auf der Testvorlage (TAG = TEST, DN = DN50 PN40). Laden, Rotlicht und Markieren wie sonst; wird im Verlauf gespeichert. Nur auf einem Probeteil.",
@@ -140,6 +150,10 @@ Object.assign(T.de, {
   outputs: "Ausgang finden", outputsHint: "Schaltet einen Ausgang der Steuerkarte kurz ein, um den Tür-Ausgang zu finden. Tür frei halten.",
   outputBit: "Ausgang", duration: "Dauer", pulse: "Kurz einschalten", pulseConfirm: "Ausgang {n} für {ms} ms einschalten? Die Tür kann sich bewegen.",
   pulseAsk: "Hat Ausgang {n} die Tür geschlossen?", yesDoor: "Ja, das ist die Tür", noOther: "Nein",
+  outputsNow: "Ausgänge jetzt", outputsOff: "Alle Ausgänge aus",
+  outputsOffHint: "Schaltet alle 16 Ausgänge der Steuerkarte auf einmal aus, z. B. wenn ein Relais klickt. Auch Ausgänge, die an sein sollen (Tür halten, Absaugung), gehen aus. Ein laufendes Rotlicht geht aus.",
+  outputsOffConfirm: "Alle 16 Ausgänge der Steuerkarte jetzt ausschalten? Tür frei halten.",
+  outputsOffDone: "Alle Ausgänge aus. Ausgänge jetzt: {v}",
   savedRestart: "Gespeichert. Wirkt nach dem Neustart (Einstellungen → Jetzt neu starten).",
   details: "Technische Angaben", needIdle: "Erst verbinden.", onlyStationHere: "Nur am Laser-PC selbst möglich.",
   fieldsAfterRead: "Die Textobjekte erscheinen hier, sobald die Felder gelesen sind (Schritt 1).",
@@ -163,7 +177,12 @@ Object.assign(T.en, {
   "err.unreachable": "The laser service is not running. Restart SickShitServer from its taskbar icon.",
   notReady: "The laser is not connected. Tap Connect at the top.",
   flowTitle: "Steps", stepLoad: "Load", loaded: "Loaded", stepDoorHand: "Close the door by hand", closeDoor: "Close door",
-  doorUnknown: "Door state unknown", previewAfterLoad: "The preview appears once the job is loaded.",
+  doorUnknown: "Door state unknown",
+  btnStart: "START pressed, but not marked:", btnStop: "STOP button pressed.",
+  btnStartDialog: "Answer the question open on the screen first.",
+  btnStartAck: "This press counts as the acknowledgement of the fault on the button box. Press START again to mark.",
+  btnStartNoPage: "Open the loaded job on this screen.", btnStartNoJob: "No job is loaded.",
+  btnStartDoor: "The door is open.", btnStartNotReady: "The job on this screen is not ready to mark.", previewAfterLoad: "The preview appears once the job is loaded.",
   ok: "OK", cancel: "Cancel", remarkTitle: "Re-mark", remarkBody: "The reason is kept in the history.",
   selected: "selected", clearSel: "Clear selection",
   tplAll: "All templates", tplNew: "Upload a new template",
@@ -173,15 +192,20 @@ Object.assign(T.en, {
   tplStateActive: "active", tplStateReady: "ready to activate", tplStateOpen: "{n} still open",
   tplEmpty: "No templates yet. Upload an .ezd or create a test template.",
   tplStep1: "File", tplStep2: "Map the fields", tplStep3: "Plates per run", tplStep4: "Part types", tplStep5: "Activate",
+  tplAdvanced: "Advanced", tplAdvHints: "{n} hint(s)", tplMoreTitle: "More functions",
+  tplAdvancedHint: "Max. length, required and kind per field, plates per run, pens, DXF and export. Not needed for most templates.",
+  tplNotYetActive: "Not active yet. Missing:", tplActivatesOnSave: "All set: saving makes this version active.",
+  savedActivated: "Saved and activated", savedNotActive: "Saved, but not active yet: what is missing is listed at the top.",
+  tplVersion: "Version", tplDraft: "draft", tplActiveIs: "active: v{v}",
   reread: "Read fields again", rereadDone: "Fields read again", added: "new", removed: "removed",
   confirmVar: "Checked: none of these text objects is a serial or date object in SIC Laser PC.",
-  needSource: "Source missing", needConfirm: "Not confirmed yet (tick below the table)",
+  fixedText: "Fixed text", fixedTextHint: "fixed text from the .ezd", needConfirm: "Not confirmed yet (tick below the table)",
   isVariable: "Filled by SIC Laser PC (serial/date): change it to plain text there",
   probFileMissing: "The .ezd file is missing from the template folder.", probFileChanged: "The .ezd was changed outside the portal: upload it as a new version.",
   probFields: "{n} field(s) still need something (step 2).",
   saveActivate: "Save and activate", unsaved: "Unsaved changes", saved: "Saved", activated: "Activated",
   readyToActivate: "All done: this version can be activated.", isActive: "This version is active and used by the queue.",
-  olderActive: "Version {v} is active. Activating this version replaces it.",
+  olderActive: "Version {v} is still active. It is replaced as soon as this version becomes active.",
   versions: "Versions", partTypesNone: "Not assigned to a part type yet.", example: "Text in the .ezd", partTypeAssign: "Assign part type",
   laserPanel: "Laser", testPanel: "Test the laser", testJob: "Open a test job",
   testJobHint: "Opens a job on the test template (TAG = TEST, DN = DN50 PN40). Load, red light and mark as usual; kept in the history. Scrap part only.",
@@ -193,6 +217,10 @@ Object.assign(T.en, {
   outputs: "Find an output", outputsHint: "Switches one controller output on briefly, to find the door output. Keep the door clear.",
   outputBit: "Output", duration: "Duration", pulse: "Switch on briefly", pulseConfirm: "Switch output {n} on for {ms} ms? The door may move.",
   pulseAsk: "Did output {n} close the door?", yesDoor: "Yes, that is the door", noOther: "No",
+  outputsNow: "Outputs now", outputsOff: "All outputs off",
+  outputsOffHint: "Switches all 16 controller outputs off at once, e.g. when a relay keeps clicking. Outputs that should be on (holding the door, extraction) go off too. A running red light ends.",
+  outputsOffConfirm: "Switch all 16 controller outputs off now? Keep the door clear.",
+  outputsOffDone: "All outputs off. Outputs now: {v}",
   savedRestart: "Saved. Takes effect after the restart (Settings → Restart now).",
   details: "Technical details", needIdle: "Connect first.", onlyStationHere: "Only at the laser PC itself.",
   fieldsAfterRead: "The text objects appear here once the fields are read (step 1).",
@@ -327,6 +355,20 @@ Object.assign(T.de, {
   dxfTarget: "Als Vorlage", dxfTargetHint: "leer = neue Version der Basisvorlage", dxfObj: "Objektname", dxfObjHint: "leer = DXF1, DXF2 …",
   dxfCheck: "Prüfen", dxfCreate: "Neue Vorlagenversion erzeugen", dxfNoWarn: "Keine Hinweise.",
   dxfInfo: "{n} Objekte, {w} × {h} mm nach Maßstab, Einheit {unit}, DXF {ver}.", dxfDone: "Erzeugt: {name} v{v}",
+  edBtn: "Bearbeiten", edTitle: "Vorlage bearbeiten",
+  edHint: "Kleine Änderungen ohne SIC Laser PC. Gespeichert wird eine neue Version (v{v}); diese Version bleibt, wie sie ist. Die Vorschau geht ohne Laser, Speichern braucht den verbundenen Laser.",
+  edName: "Name", edText: "Text", edX: "Mitte X", edY: "Mitte Y", edW: "Breite", edH: "Höhe", edTurn: "Drehen °", edPen: "Stift", edDel: "Löschen",
+  edKeepRatio: "Seitenverhältnis beibehalten", edUnnamed: "ohne Namen – erst einen Namen geben",
+  edMapped: "Quelle {src}: wird beim Markieren gefüllt", edNotText: "kein Text",
+  edAdd: "Text hinzufügen", edAddH: "Höhe mm", edAddBtn: "Hinzufügen", edAdded: "neu",
+  edAddHint: "Schrift wie in SIC Laser PC für neue Texte eingestellt. Ein Platzhalter wie {seriennr} wird zur Zuordnung; sonst ist es fester Text.",
+  edNoChanges: "Noch keine Änderungen.", edChanges: "{n} Änderung(en)", edSave: "Als neue Version speichern", edReset: "Zurücksetzen",
+  edDone: "Gespeichert als {name} v{v}. Prüfen, dann dort Speichern zum Aktivieren.",
+  edApprox: "Größen von geändertem, gedrehtem und neuem Text sind in der Vorschau geschätzt, genau erst nach dem Speichern.", edNoSizes: "Die Objekte dieser Version sind noch nicht vermessen: Laser verbinden und Felder neu lesen.",
+  "op.name": "Objekt {i} heißt jetzt {to}", "op.rename": "{name} heißt jetzt {to}", "op.text": "{name}: Text „{text}“",
+  "op.move": "{name} verschoben um {dx} / {dy} mm", "op.rotate": "{name} gedreht um {angle}°", "op.scale": "{name} skaliert ×{sx} / ×{sy}",
+  "op.pen": "{name}: Stift {pen}", "op.delete": "{name} gelöscht", "op.add_text": "Text {name} „{text}“ neu bei {x} / {y} mm",
+  edCheckNote: "Nach dem Speichern liest der Laser-PC die neue Datei zurück und vergleicht sie mit dieser Version: hat die DLL noch etwas anderes verändert, wird die Datei verworfen.",
   dxfAddBtn: "DXF hinzufügen", dxfPensUsed: "In der Basisvorlage benutzte Stifte: {pens}", dxfPensUnknown: "Benutzte Stifte unbekannt.",
   dxfChooseFile: "Bitte eine .dxf-Datei wählen.", unitNone: "keine",
   "al.0": "unten links", "al.1": "unten Mitte", "al.2": "unten rechts", "al.3": "rechts Mitte", "al.4": "oben rechts",
@@ -378,6 +420,20 @@ Object.assign(T.en, {
   dxfTarget: "As template", dxfTargetHint: "empty = new version of the base template", dxfObj: "Object name", dxfObjHint: "empty = DXF1, DXF2 …",
   dxfCheck: "Check", dxfCreate: "Create new template version", dxfNoWarn: "No notes.",
   dxfInfo: "{n} objects, {w} × {h} mm after scaling, units {unit}, DXF {ver}.", dxfDone: "Created: {name} v{v}",
+  edBtn: "Edit", edTitle: "Edit template",
+  edHint: "Small changes without SIC Laser PC. They are saved as a new version (v{v}); this version stays as it is. The preview works without the laser, saving needs the laser connected.",
+  edName: "Name", edText: "Text", edX: "Centre X", edY: "Centre Y", edW: "Width", edH: "Height", edTurn: "Turn °", edPen: "Pen", edDel: "Delete",
+  edKeepRatio: "Keep aspect ratio", edUnnamed: "unnamed – give it a name first",
+  edMapped: "Source {src}: filled when marking", edNotText: "not text",
+  edAdd: "Add text", edAddH: "Height mm", edAddBtn: "Add", edAdded: "new",
+  edAddHint: "In the font set in SIC Laser PC for new text. A placeholder like {serialno} becomes the mapping; otherwise it is fixed text.",
+  edNoChanges: "No changes yet.", edChanges: "{n} change(s)", edSave: "Save as new version", edReset: "Reset",
+  edDone: "Saved as {name} v{v}. Check it, then press Save there to activate it.",
+  edApprox: "Sizes of changed, turned and new text are estimated in the preview, exact only after saving.", edNoSizes: "The objects of this version have not been measured: connect the laser and read the fields again.",
+  "op.name": "object {i} is now {to}", "op.rename": "{name} is now {to}", "op.text": "{name}: text “{text}”",
+  "op.move": "{name} moved by {dx} / {dy} mm", "op.rotate": "{name} turned by {angle}°", "op.scale": "{name} scaled ×{sx} / ×{sy}",
+  "op.pen": "{name}: pen {pen}", "op.delete": "{name} deleted", "op.add_text": "text {name} “{text}” added at {x} / {y} mm",
+  edCheckNote: "After saving, the laser PC reads the new file back and compares it with this version: if the DLL changed anything else, the file is thrown away.",
   dxfAddBtn: "Add DXF", dxfPensUsed: "Pens used in the base template: {pens}", dxfPensUnknown: "Pens used: not known.",
   dxfChooseFile: "Please choose a .dxf file.", unitNone: "none",
   "al.0": "bottom left", "al.1": "bottom centre", "al.2": "bottom right", "al.3": "right centre", "al.4": "top right",
@@ -516,6 +572,139 @@ function toast(msg, ms = 4000, bad = false) {
   toast._t = setTimeout(() => (el.hidden = true), ms);
 }
 
+/* Preview zoom. Every <img class="preview"> gets a small viewer: + / − / show all / show large,
+   mouse wheel, drag, pinch (two fingers) and double-click or double-tap. A click (no drag) or
+   "show large" opens it in a dialog filling the window, with the same controls. */
+const ZOOM_MAX = 16;
+
+function zoomViewer(box, img, opts = {}) {
+  let s = 1, x = 0, y = 0;
+  const pts = new Map();
+  let pinch = null, moved = false, lastTap = 0;
+  const clamp = () => {
+    s = Math.min(ZOOM_MAX, Math.max(1, s));
+    const w = box.clientWidth, h = box.clientHeight;
+    x = Math.min(0, Math.max(w - w * s, x));
+    y = Math.min(0, Math.max(h - h * s, y));
+  };
+  const apply = () => {
+    clamp();
+    img.style.transform = s === 1 ? "" : `translate(${x}px, ${y}px) scale(${s})`;
+    box.classList.toggle("zoomed", s > 1);
+    if (!opts.large) box.style.touchAction = s > 1 ? "none" : "pan-y";  // at 1: the page still scrolls
+  };
+  const local = (e) => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  // Zoom by F keeping the point (px, py) of the box where it is.
+  const zoomAt = (f, px, py) => {
+    const ns = Math.min(ZOOM_MAX, Math.max(1, s * f));
+    x = px - (px - x) * (ns / s); y = py - (py - y) * (ns / s); s = ns; apply();
+  };
+  const centre = () => [box.clientWidth / 2, box.clientHeight / 2];
+  box.addEventListener("wheel", (e) => {
+    if (s === 1 && e.deltaY > 0 && !opts.large) return;  // zooming out at full view: let the page scroll
+    e.preventDefault();
+    const [px, py] = local(e);
+    zoomAt(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), px, py);
+  }, { passive: false });
+  box.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".pzbar")) return;
+    pts.set(e.pointerId, local(e));
+    moved = false;
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, s };
+    }
+    if (s > 1 || pts.size === 2 || opts.large) box.setPointerCapture(e.pointerId);
+  });
+  box.addEventListener("pointermove", (e) => {
+    if (!pts.has(e.pointerId)) return;
+    const prev = pts.get(e.pointerId), cur = local(e);
+    pts.set(e.pointerId, cur);
+    if (pts.size === 2 && pinch) {
+      const [a, b] = [...pts.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      moved = true;
+      zoomAt((pinch.s * d / pinch.d) / s, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    } else if (s > 1) {
+      const dx = cur[0] - prev[0], dy = cur[1] - prev[1];
+      if (Math.abs(dx) + Math.abs(dy) > 0) { if (Math.abs(dx) + Math.abs(dy) > 2) moved = true; x += dx; y += dy; apply(); }
+    } else if (Math.abs(cur[0] - prev[0]) + Math.abs(cur[1] - prev[1]) > 4) moved = true;
+  });
+  const up = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    const [px, py] = pts.get(e.pointerId);
+    pts.delete(e.pointerId);
+    if (pts.size < 2) pinch = null;
+    if (e.type !== "pointerup" || moved || pts.size) return;
+    const now = Date.now();
+    if (now - lastTap < 320) {  // double tap / double click: zoom in there, or back to the whole
+      clearTimeout(up._t); lastTap = 0;
+      if (s > 1) { s = 1; x = y = 0; apply(); } else zoomAt(3, px, py);
+      return;
+    }
+    lastTap = now;
+    if (opts.onClick) up._t = setTimeout(opts.onClick, 330);
+  };
+  box.addEventListener("pointerup", up);
+  box.addEventListener("pointercancel", up);
+  box.addEventListener("dblclick", (e) => e.preventDefault());
+  img.draggable = false;
+  const api = {
+    zoomIn: () => zoomAt(1.6, ...centre()),
+    zoomOut: () => zoomAt(1 / 1.6, ...centre()),
+    fit: () => { s = 1; x = y = 0; apply(); },
+  };
+  window.addEventListener("resize", apply);
+  apply();
+  return api;
+}
+
+function zoomBar(v, extra = "") {
+  const bar = document.createElement("div");
+  bar.className = "pzbar";
+  bar.innerHTML = `<button type="button" class="small icon" data-z="out" title="${t("zoomOut")}" aria-label="${t("zoomOut")}">−</button>`
+    + `<button type="button" class="small icon" data-z="in" title="${t("zoomIn")}" aria-label="${t("zoomIn")}">+</button>`
+    + `<button type="button" class="small icon" data-z="fit" title="${t("zoomFit")}" aria-label="${t("zoomFit")}">⟲</button>` + extra;
+  bar.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-z]");
+    if (!b) return;
+    e.stopPropagation();
+    ({ in: v.zoomIn, out: v.zoomOut, fit: v.fit })[b.dataset.z]?.();
+  });
+  return bar;
+}
+
+function openPreviewLarge(img) {
+  let d = $("#pzDlg");
+  if (!d) { d = document.createElement("dialog"); d.id = "pzDlg"; d.className = "pzdlg"; document.body.appendChild(d); }
+  d.innerHTML = `<div class="pzhead"><b>${esc(img.alt || t("preview"))}</b><span class="muted small-text">${t("zoomHint")}</span>
+    <span class="spacer"></span><button type="button" class="small" id="pzClose">${t("zoomClose")} ×</button></div>
+    <div class="pz pzlarge"><img alt="${esc(img.alt || "")}"></div>`;
+  const big = $(".pz img", d);
+  big.src = img.currentSrc || img.src;
+  const box = $(".pz", d);
+  const v = zoomViewer(box, big, { large: true });
+  box.appendChild(zoomBar(v));
+  $("#pzClose", d).onclick = () => d.close();
+  d.onclick = (e) => { if (e.target === d) d.close(); };  // on the backdrop
+  d.showModal();
+}
+
+function enhancePreviews(root = document) {
+  root.querySelectorAll("img.preview:not([data-pz])").forEach((img) => {
+    img.dataset.pz = "1";
+    const box = document.createElement("div");
+    box.className = "pz";
+    img.replaceWith(box);
+    box.appendChild(img);
+    const v = zoomViewer(box, img, { onClick: () => openPreviewLarge(img) });
+    const bar = zoomBar(v, `<button type="button" class="small icon" data-open title="${t("zoomOpen")}" aria-label="${t("zoomOpen")}">⤢</button>`);
+    $("[data-open]", bar).onclick = (e) => { e.stopPropagation(); openPreviewLarge(img); };
+    box.appendChild(bar);
+  });
+}
+new MutationObserver(() => enhancePreviews()).observe(document.body, { childList: true, subtree: true });
+
 /* A touch-friendly dialog instead of prompt()/confirm(). Resolves to the chosen value, the typed
    text (input: true) or null when cancelled. */
 function ask({ title, body = "", input = false, choices = null, okLabel = null, danger = false }) {
@@ -578,12 +767,50 @@ async function api(method, path, body, isForm) {
     if (lang === "de") text = deMessage(text);
     const e = new Error(text + detail);
     e.data = data;
+    e.status = r.status;
     throw e;
   }
   return data;
 }
 /* German for the server's messages (they are English in the logs). [pattern, text]; $1.. are the matches. */
 const DE_MESSAGES = [
+  [/^camera: load a job first.*$/, "Kamera: zuerst einen Auftrag laden (der Laser muss „Geladen“ sein oder das Rotlicht zeigen)."],
+  [/^camera: works for one plate per run so far.*$/, "Kamera: geht bisher nur mit einem Teil je Lauf; dieser Lauf hat mehrere."],
+  [/^camera: not calibrated yet.*$/, "Kamera: noch nicht eingemessen (Station → Kamera → Einmessen)."],
+  [/^camera: the picture is (\d+) x (\d+) now but was (\d+) x (\d+) when calibrated.*$/, "Kamera: das Bild hat jetzt $1 × $2 Pixel, beim Einmessen waren es $3 × $4: neu einmessen."],
+  [/^camera: another measurement is running$/, "Kamera: es läuft schon eine Messung."],
+  [/^camera: this layout fills the field.*$/, "Kamera: dieses Layout füllt das Feld, es lässt sich nicht verschieben: mit einem kleinen einmessen (Station → Testauftrag öffnen)."],
+  [/^camera: the red light was seen at only (\d+) of (\d+) places.*$/, "Kamera: das Rotlicht wurde nur an $1 von $2 Stellen gesehen. Ist das ganze Feld im Bild, und das Bild nicht zu hell?"],
+  [/^camera: the places seen do not fit together \(([\d.]+) mm off on average\).*$/, "Kamera: die gesehenen Stellen passen nicht zusammen (im Mittel $1 mm daneben). Hat sich etwas bewegt, oder spiegelt das Teil das Rotlicht?"],
+  [/^camera: template (.+) has no plate size.*$/, "Kamera: Vorlage $1 hat keine Plattengröße (Vorlagen, Schritt 3) und kein eingelerntes Teil (Ausrichten → Teil einlernen)."],
+  [/^camera: what lies in the field does not look like the part taught for template (.+) \(outlines ([\d.]+) mm apart, (\d+) % of its area\).*$/, "Kamera: was im Feld liegt, sieht nicht aus wie das für Vorlage $1 eingelernte Teil (Umrisse $2 mm auseinander, $3 % seiner Fläche). Ist es das richtige Teil, mit derselben Seite nach oben, und steht der Kopf auf Fokushöhe?"],
+  [/^camera: no picture of the empty field for template (.+) yet.*$/, "Kamera: für Vorlage $1 gibt es noch kein Bild des leeren Felds (Ausrichten → Teil einlernen, Schritt 1)."],
+  [/^camera: no part is seen in the field$/, "Kamera: im Feld ist kein Teil zu sehen."],
+  [/^camera: the part fills the picture.*$/, "Kamera: das Teil füllt das Bild, sein Umriss ist nicht zu sehen."],
+  [/^camera: nearly the whole picture differs from the empty field.*$/, "Kamera: fast das ganze Bild ist anders als das leere Feld: das Licht hat sich geändert, oder die Kamera wurde verstellt (Kamera am Laserkopf: steht der Kopf auf Fokushöhe? Zuerst den Fokus prüfen). Sonst das leere Feld neu aufnehmen."],
+  [/^camera: the picture of the empty field has another size.*$/, "Kamera: das Bild des leeren Felds hat eine andere Größe: neu aufnehmen."],
+  [/^camera: switch the red light off first.*$/, "Kamera: zuerst das Rotlicht ausschalten (sein Rahmen ist so rot wie die Fokuspunkte)."],
+  [/^camera: no red dot is seen.*$/, "Kamera: kein roter Punkt zu sehen. Sind die Fokuslaser an und im Bild?"],
+  [/^camera: the two dots are far apart.*$/, "Kamera: die beiden Punkte sind weit auseinander: die Säule fahren, bis sie sich treffen, dann noch einmal drücken."],
+  [/^camera: first step 1, with the surface at focus$/, "Kamera: zuerst Schritt 1, mit der Oberfläche im Fokus."],
+  [/^camera: the picture has another size than at step 1.*$/, "Kamera: das Bild hat eine andere Größe als bei Schritt 1: Schritt 1 noch einmal."],
+  [/^camera: with the gauge on, the two dots still touch.*$/, "Kamera: mit dem Endmaß berühren sich die Punkte noch: ein dickeres Endmaß nehmen (liegt es auf?)."],
+  [/^camera: the dots hardly move apart with this gauge.*$/, "Kamera: die Punkte gehen mit diesem Endmaß kaum auseinander: ein dickeres nehmen."],
+  [/^camera: the gauge must be at least 0\.5 mm thick$/, "Kamera: das Endmaß muss mindestens 0,5 mm dick sein."],
+  [/^camera: only the demo's drawn camera can do this$/, "Kamera: das geht nur mit der gezeichneten Kamera der Demo."],
+  [/^camera: no part of ([\d.]+) x ([\d.]+) mm is seen in the field$/, "Kamera: im Feld ist kein Teil von $1 × $2 mm zu sehen."],
+  [/^camera: no part of the plate's size is seen in the field$/, "Kamera: im Feld ist kein Teil der Plattengröße zu sehen."],
+  [/^camera: the camera does not see the red light$/, "Kamera: das Rotlicht ist im Bild nicht zu sehen."],
+  [/^camera: the whole picture got brighter.*$/, "Kamera: das ganze Bild ist heller geworden: das Raumlicht hat sich geändert, oder die Tür hat sich bewegt. Noch einmal messen."],
+  [/^camera: the part lies too far off \(([\d.]+) mm, ([\d.]+) degrees needed; the limit is (\d+) mm, (\d+) degrees\).*$/, "Kamera: das Teil liegt zu weit weg (nötig wären $1 mm, $2°; möglich sind $3 mm, $4°): Teil zurechtrücken."],
+  [/^camera: OpenCV is not installed.*$/, "Kamera: OpenCV ist auf diesem PC nicht installiert oder lädt nicht."],
+  [/^camera: no camera set.*$/, "Kamera: keine Kamera eingerichtet (Einstellungen → camera.source)."],
+  [/^camera: too many live views are open$/, "Kamera: zu viele Livebilder sind offen."],
+  [/^camera: close the live view first.*$/, "Kamera: zuerst das Livebild schließen; die benutzte Kamera lässt sich nicht zweimal öffnen."],
+  [/^camera: camera (\d+) cannot be opened.*$/, "Kamera $1 lässt sich nicht öffnen (nicht eingesteckt, oder ein anderes Programm benutzt sie)."],
+  [/^camera: camera (\d+) gives no picture.*$/, "Kamera $1 liefert kein Bild (ausgesteckt?)."],
+  [/^camera: the camera gave no picture within (\d+) s$/, "Kamera: kein Bild innerhalb von $1 s."],
+  [/^camera: the loaded job is not one of the portal's$/, "Kamera: der geladene Auftrag stammt nicht aus dem Portal."],
   [/^wrong user name or password$/, "Benutzername oder Passwort falsch."],
   [/^too many wrong passwords/, "Zu oft ein falsches Passwort. Bitte eine Minute warten."],
   [/^needs role (\w+)$/, "Dafür fehlt die Berechtigung (Rolle $1)."],
@@ -598,6 +825,10 @@ const DE_MESSAGES = [
   [/^laser driver error$/, "Laserfehler."],
   [/^cannot release the board while marking$/, "Während des Markierens kann der Laser nicht freigegeben werden."],
   [/^door is open$/, "Die Tür ist offen. Erst die Tür schließen."],
+  [/^(?:before plate (.+): )?inputs not ready to mark \(laser\.mark_input_condition\): (.+)$/, (m) =>
+    `${m[1] ? `Vor Platte ${m[1]}: ` : ""}Die Maschine ist nicht bereit zum Markieren (Tür zu? STOP gelöst? Startsignal zu Ende?). ` +
+    m[2].replace(/must be off: /, "Diese Eingänge müssen aus sein: ").replace(/must be on: /, "Diese Eingänge müssen an sein: ")
+      .replace(/; /g, ". ") + "."],
   [/^no door output set.*$/, "Kein Tür-Ausgang eingestellt: unter Station → Laser testen → Ausgang finden ermitteln."],
   [/^this laser DLL cannot stop a mark.*$/, "Dieser Lasertreiber kann nicht stoppen. Im Notfall NOT-AUS benutzen."],
   [/^this laser DLL cannot move the layout.*$/, "Dieser Lasertreiber kann die Lage nicht verschieben: Platten einzeln markieren, ohne Ausrichten."],
@@ -616,7 +847,14 @@ const DE_MESSAGES = [
   [/^template version is not active$/, "Diese Vorlagenversion ist nicht aktiv."],
   [/^template file changed outside the portal$/, "Die .ezd wurde außerhalb des Portals geändert: als neue Version hochladen."],
   [/^the \.ezd file is missing.*$/, "Die .ezd-Datei fehlt oder wurde außerhalb des Portals geändert: als neue Version hochladen."],
-  [/^template cannot be activated$/, "Die Vorlage kann noch nicht aktiviert werden (siehe Schritt 5)."],
+  [/^the DLL saved the edited file with other changes too: it is not used$/, "Die DLL hat beim Speichern noch mehr verändert als gewünscht – die Datei wird nicht verwendet."],
+  [/^the objects of this version have not been measured.*$/, "Die Objekte dieser Version sind noch nicht vermessen: Laser verbinden und Felder neu lesen."],
+  [/^(\w+): there is no object (.+)$/, "$1: es gibt kein Objekt $2."],
+  [/^(\w+): the name (.+) is taken$/, "$1: der Name $2 ist schon vergeben."],
+  [/^(\w+): (\d+) objects are named (.+?):.*$/, "$1: $2 Objekte heißen $3 – in SIC Laser PC verschiedene Namen geben."],
+  [/^two objects would have the same name$/, "Zwei Objekte hätten denselben Namen."],
+  [/^the laser must be connected and Idle \(Station → Verbinden\): the DLL changes the template$/, "Der Laser muss verbunden und bereit sein (Station → Verbinden): die DLL ändert die Vorlage."],
+  [/^template cannot be activated$/, "Die Vorlage kann noch nicht aktiviert werden (was fehlt, steht oben)."],
   [/^field validation failed$/, "Die Werte passen nicht zur Vorlage"],
   [/^the laser must be connected and Idle.*$/, () => laserNotReadyText()],
   [/^template name: .*$/, "Vorlagenname: nur Buchstaben, Ziffern, - und _ (bis 60 Zeichen)."],
@@ -651,6 +889,8 @@ function laserNotReadyText() {
 }
 
 function deMessage(msg) {
+  const foc = msg.match(/^(camera: .*) \(focus: ([\d.]+) mm off, set the focus first\)$/);
+  if (foc) return deMessage(foc[1]) + " Der Fokus liegt " + foc[2].replace(".", ",") + " mm daneben: zuerst den Fokus einstellen (Fokus prüfen).";
   for (const [re, out] of DE_MESSAGES) {
     const m = msg.match(re);
     if (m) return typeof out === "function" ? out(m) : msg.replace(re, out);
@@ -763,7 +1003,7 @@ function renderAgent() {
   s.className = "st-" + state;
   showLoadedJob(state);
   const sub = [];
-  if (agent && agent.door_open != null) sub.push(agent.door_open ? t("door_open") : t("door_closed"));
+  if (agent && (agent.door_state || agent.door_open != null)) sub.push(doorText(agent));
   if (me) sub.push(me.is_station ? t("station") : t("office"));
   $("#agentsub").textContent = sub.join(", ");
   const b = $("#statusAct");
@@ -784,7 +1024,26 @@ function laserBanner() {
   if (!agent) return `<div class="warn bad">${esc(t("err.unreachable"))}</div>`;
   if (agent.state === "Error") return `<div class="warn bad">${esc(stLabel("Error"))}: ${esc(explainError(agent))}</div>`;
   if (agent.state === "Offline") return `<div class="warn">${esc(t("notReady"))}</div>`;
-  return "";
+  return sigWarnings(agent).map((w) => `<div class="warn bad">${esc(w)}</div>`).join("");
+}
+
+// A button at the machine (Start or Stop of laser.io_signals, or laser.start_input_bit), as the agent saw the press.
+// START marks the job open on this screen, like a tap on Mark; when that cannot be done the screen
+// says why, so a press is never lost without a word. STOP is done by the agent itself.
+function onButton(ev) {
+  if (!me || !me.is_station) return;
+  if (ev.button === "stop") { if (["Marking", "Preview"].includes(ev.state)) toast(t("btnStop")); return; }
+  if (ev.button !== "start") return;
+  const b = document.querySelector("#bMark");
+  // After a fault the button box takes START as its acknowledgement: the agent says so, nothing is marked.
+  const why = ev.ack ? t("btnStartAck") : $("#dlg").open ? t("btnStartDialog")  // a question is open (e.g. the re-mark reason)
+    : !b ? t(agent && agent.job ? "btnStartNoPage" : "btnStartNoJob")
+    : b.disabled ? t(agent && agent.door_open ? "btnStartDoor" : "btnStartNotReady") : null;
+  // On record in the portal's log, next to the agent's own line for the same press number.
+  api("POST", "/api/station/button-seen", { seq: ev.seq, button: "start", action: why ? "none" : "mark",
+    reason: (ev.ack ? "acknowledgement of a fault (" + ev.ack + "); " : "") + (why || ""), page: location.hash }).catch(() => {});
+  if (why) toast(t("btnStart") + " " + why, 8000, true);
+  else b.click();
 }
 
 let events = null;
@@ -794,15 +1053,11 @@ function startEvents() {
   events.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     if (ev.type === "state") {
-      const was = agent && agent.start_pressed;
       agent = ev;
       renderAgent();
-      // Start button / foot switch (laser.start_input_bit): a press marks the loaded job.
-      if (ev.start_pressed && !was && me && me.is_station) {
-        const b = document.querySelector("#bMark");
-        if (b && !b.disabled && !$("#dlg").open) b.click();  // not while a question is open (e.g. the re-mark reason)
-      }
+      document.querySelectorAll(".camview").forEach(camDraw);  // a measurement shown ends when the layout moves
     }
+    else if (ev.type === "button") onButton(ev);
     else if (ev.type === "agent_offline") { agent = null; renderAgent(); }
     else if (ev.type === "attempt" && current.onAttempt) current.onAttempt(ev);
   };
@@ -1400,12 +1655,16 @@ const alignText = (a) => `X ${fmtSigned(a.dx, 2)} mm, Y ${fmtSigned(a.dy, 2)} mm
 function openAlign(templateId) {
   let d = $("#alDlg");
   if (!d) { d = document.createElement("dialog"); d.id = "alDlg"; d.className = "aldlg"; document.body.appendChild(d); }
-  d.innerHTML = `<form method="dialog"><h2>${t("align")}</h2><p class="muted">${t("alignHint")}</p>${alignHtml()}
+  const camHtml = camAlignHtml();
+  d.className = camHtml ? "aldlg wide" : "aldlg";
+  d.innerHTML = `<form method="dialog"><h2>${t("align")}</h2><p class="muted">${t("alignHint")}</p>
+    <div class="${camHtml ? "alcols" : ""}">${camHtml}${alignHtml()}</div>
     <div class="row" style="margin-top:16px"><button type="button" id="alRed"></button><span class="spacer"></span>
       <button value="done" class="primary">${t("alignDone")}</button></div></form>`;
-  d.onclose = () => { d.innerHTML = ""; current.align = null; };
+  d.onclose = () => { stopAllCams(); if (current.camEl && current.camEl.open) camStart(current.camEl.querySelector(".camview")); d.innerHTML = ""; current.align = null; };
   d.showModal();
   bindAlign(templateId);
+  bindCamAlign();
   $("#alRed").onclick = run(() => api("POST", agent && agent.state === "Preview" ? "/api/preview/stop" : "/api/preview/start"));
   if (agent && agent.state === "Loaded") run(() => api("POST", "/api/preview/start"))();
   refreshAlign();
@@ -1416,7 +1675,7 @@ function openAlign(templateId) {
 // image (it flickers) and replaces the buttons under the operator's finger. The alignment window
 // still follows every event.
 const agentKey = (a) => (a ? JSON.stringify([a.state, a.job && a.job.job_id, a.job && (a.job.slots || []).length,
-  a.door_open, a.door_close_supported, a.stop_supported, a.layout_supported, a.last_error && a.last_error.at,
+  a.door_open, a.door_state, (a.signal_warnings || []).join(","), a.door_close_supported, a.stop_supported, a.layout_supported, a.last_error && a.last_error.at,
   a.pen_adjust, a.job && JSON.stringify(a.job.pens || {}), a.job && (a.job.pens_off || []).join(","),
   a.job && (a.job.objects || []).length, a.preview && a.preview.mode, a.preview && a.preview.entity,
   (a.red_light_modes || []).join(","), a.entity_supported]) : "offline");
@@ -1496,6 +1755,508 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   current.align.nudge(...k);
 });
+
+/* ------------------------------------------------------------ camera in the laser compartment */
+
+// Live view (motion JPEG from the portal, so office PCs see it too) and, at the station, the camera's
+// measurements: where the part lies, how far the red-light frame is from its place on it, and moving
+// the layout onto it. Height (focus) is a separate matter and not touched here.
+Object.assign(T.de, {
+  camTitle: "Kamera", camLive: "Livebild aus dem Laserraum", camNoPicture: "Kein Bild: {e}",
+  camStat: "{w} × {h} Pixel, {fps} Bilder/s", camOpening: "Kamera wird geöffnet …",
+  camOff: "Keine Kamera eingerichtet. Einstellungen → camera.source auf „usb“ stellen (USB-Kamera im Laserraum), dann neu starten.",
+  camProblem: "Kamera nicht verfügbar: {e}",
+  camAuto: "Automatisch ausrichten", camMeasure: "Nur messen", camTeach: "Lage als Soll merken",
+  camAutoHint: "Die Kamera sucht das Teil und schiebt und dreht das Layout darauf. Das Rotlicht zeigt das Ergebnis. Die Höhe (Fokus) wird nicht verändert.",
+  camNoCal: "Kamera noch nicht eingemessen (Station → Kamera → Einmessen).",
+  camCalOld: "Das Kamerabild hat eine andere Größe als beim Einmessen: neu einmessen (Station → Kamera).",
+  camOk: "Rahmen sitzt auf dem Teil ({mm} mm, {deg}° neben dem Soll).",
+  camOff2: "Rahmen liegt {mm} mm und {deg}° neben seinem Platz auf dem Teil.",
+  camNotConverged: "Nach {n} Schritten noch {mm} mm, {deg}° daneben: von Hand nachstellen oder noch einmal messen.",
+  camSteps: "{n} Schritt(e).", camPart: "Teil: X {x} mm, Y {y} mm, {a}°", camOthers: "{n} weitere Teile dieser Größe im Feld: das nächste am Rahmen wurde genommen.",
+  camTaughtNote: "Soll: wie für diese Vorlage gemerkt.", camCentredNote: "Soll: Rahmen mittig und parallel auf dem Teil.",
+  camTeachAsk: "Sitzt der Rotlicht-Rahmen jetzt genau richtig auf dem Teil? Diese Lage wird für die Vorlage als Soll gemerkt: „Automatisch ausrichten“ legt den Rahmen künftig auf jedem Teil dieser Vorlage genau so hin.",
+  camTaught: "Soll für Vorlage {t} gemerkt (X {x} mm, Y {y} mm, {a}° zur Teilmitte).",
+  camLegend: "grün: Teil · gestrichelt: Soll des Rahmens · rot: Rahmen",
+  camCal: "Einmessen", camCalTitle: "Kamera einmessen",
+  camCalAsk: "Der Rotlicht-Rahmen des geladenen Auftrags wandert an neun Stellen durch das Feld; die Kamera merkt sich, wo sie ihn sieht. Es wird nichts gelasert. Vorher: einen Auftrag mit einem Teil laden (z. B. Testauftrag), ein flaches Teil in Fokushöhe einlegen, Tür schließen. Dauert etwa 15 Sekunden.",
+  camCalDone: "Eingemessen: {n} Stellen, im Mittel {rms} mm genau, 1 Pixel = {px} mm.",
+  camCalInfo: "Eingemessen am {at} von {by} mit Vorlage {t}: {n} Stellen, im Mittel {rms} mm (größte Abweichung {max} mm), 1 Pixel = {px} mm.",
+  camCalNone: "Noch nicht eingemessen: Livebild geht, Messen und Ausrichten nicht.",
+  camForget: "Einmessung löschen", camForgetAsk: "Die Einmessung löschen? Messen und automatisches Ausrichten gehen erst nach neuem Einmessen wieder.",
+  camProbe: "Kameras suchen", camProbeNone: "Keine USB-Kamera gefunden.", camProbeList: "Gefunden (Nummer für camera.device):",
+  camTol: "Toleranz: {mm} mm, {deg}°",
+  camShapeNote: "Soll: wie mit diesem Teil eingelernt (Umriss).",
+  camFocusWarn: "Achtung, nicht im Fokus: {how}. Die Lage ist gemessen, aber die Markierung würde unscharf. Erst den Fokus einstellen (Fokus prüfen), dann noch einmal ausrichten.",
+  camTurnUnsure: "Das Teil sieht gedreht gleich aus: genommen wurde die Drehung, die der eingelernten Lage am nächsten ist.",
+  camTeachBox: "Teil einlernen (Rohre, Behälter, runde Teile …)",
+  camTeachWhy: "Für Teile, die keine Platte mit bekannter Größe sind: einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Danach findet die Kamera jedes Teil dieser Vorlage an seinem Umriss. Vorher den Fokus einstellen: sitzt die Kamera am Laserkopf, ändert sich ihr Bild mit der Höhe.",
+  camTeach1: "Teil herausnehmen (die Vorrichtung bleibt drin), Tür zu.", camEmpty: "Leeres Feld aufnehmen",
+  camTeach2: "Teil einlegen und den Rotlicht-Rahmen von Hand genau ausrichten.", camShape: "Teil einlernen",
+  camEmptyDone: "Leeres Feld aufgenommen. Jetzt das Teil einlegen und den Rahmen ausrichten.",
+  camShapeAsk: "Sitzt der Rotlicht-Rahmen jetzt genau richtig auf dem Teil? Umriss und Lage werden für die Vorlage gemerkt.",
+  camShapeDone: "Teil für Vorlage {t} eingelernt (Umriss aus {n} Punkten, {a} cm²).",
+  camUnteach: "Einlernen löschen", camUnteachAsk: "Das Einlernen für Vorlage {t} löschen (gemerkte Lage, Umriss, Bild des leeren Felds)?",
+  camStNone: "Bisher: die Kamera sucht eine Platte von {w} × {h} mm, der Rahmen gehört mittig darauf.",
+  camStPlate: "Bisher: Platte von {w} × {h} mm, Rahmen an der gemerkten Lage ({at}, {by}).",
+  camStShape: "Eingelernt am {at} von {by}: Umriss aus {n} Punkten, {a} cm².",
+  camStNoPlate: "Die Vorlage hat keine Plattengröße: die Kamera braucht ein eingelerntes Teil.",
+  camStEmpty: "Leeres Feld: aufgenommen am {at}.", camStNoEmpty: "Leeres Feld: noch nicht aufgenommen.", camStNoJob: "Kein Auftrag geladen.",
+  demoHand: "Demo (was man an der Maschine von Hand tut):", demoOut: "Teil herausnehmen", demoIn: "Teil einlegen",
+  demoNext: "Nächstes Teil", demoShape: "Andere Teileform", demoUp: "Säule ▲", demoDown: "Säule ▼",
+  demoGaugeOn: "Endmaß auflegen", demoGaugeOff: "Endmaß wegnehmen",
+  focBtn: "Fokus prüfen", focTitle: "Fokus prüfen",
+  focHint: "Die Kamera liest die beiden roten Fokuspunkte: auf der Oberfläche treffen sie sich genau im Fokusabstand. Die Säule mit ihrem Schalter fahren, bis hier „Im Fokus“ steht. Das Portal bewegt nichts.",
+  focOk: "✔ Im Fokus", focUp: "Kopf {mm} mm ▲ hoch", focDown: "Kopf {mm} mm ▼ runter", focAbout: "etwa {mm} mm neben dem Fokus",
+  focSubOk: "Abweichung {mm} mm (erlaubt ±{tol} mm).", focSubUp: "Die Oberfläche liegt {mm} mm zu nah an der Linse.",
+  focSubDown: "Die Oberfläche liegt {mm} mm zu weit von der Linse.",
+  focSubAbout: "Die Richtung ist nicht zu erkennen: ein Stück fahren und sehen, ob die Zahl kleiner wird.",
+  focRed: "Das Rotlicht ist an", focSubRed: "Sein Rahmen ist so rot wie die Fokuspunkte: zum Prüfen ausschalten.", focRedOff: "Rotlicht aus",
+  focMarking: "Es wird markiert", focNoDots: "Fokuspunkte nicht zu sehen", focSubNoDots: "Sind die Fokuslaser an und im Bild? Ist das Bild zu hell?",
+  focNoCal: "Fokus noch nicht eingelernt", focSubDots: "Die Kamera sieht {n} Punkt(e){px}.", focApart: ", {px} Pixel auseinander",
+  focSize: "Bildgröße geändert", focSubSize: "Das Kamerabild hat eine andere Größe als beim Einlernen: Fokus neu einlernen.",
+  focUnclear: "Punkt an unerwarteter Stelle", focSubUnclear: "Der Punkt liegt nicht dort, wo er beim Einlernen lag. Wurde die Kamera verstellt? Fokus neu einlernen.",
+  focNoPicture: "Kein Bild",
+  focTeach: "Fokus einlernen", focTeachWhy: "Einmal, und wieder wenn die Kamera oder die Fokuslaser verstellt wurden. Ohne Rotlicht.",
+  focT1: "Flaches Teil einlegen und die Säule fahren, bis die beiden Punkte sich treffen (Probemarkierung scharf).", focT1Btn: "Jetzt ist Fokus",
+  focT2: "Ein Endmaß (oder ein Blech bekannter Dicke) auf das Teil legen: die Punkte gehen auseinander.", focT2Btn: "Endmaß liegt auf", focGauge: "Dicke in mm",
+  focT1Done: "Fokuslage gemerkt. Jetzt das Endmaß auflegen.", focT2Done: "Fokus eingelernt: die Punkte laufen {k} Pixel je mm auseinander.",
+  focInfo: "Fokus eingelernt am {at} von {by} (Endmaß {g} mm, {k} Pixel je mm). Erlaubt: ±{tol} mm.",
+  focInfoHalf: "Fokus: Schritt 1 gemacht, Schritt 2 (Endmaß) fehlt noch.", focInfoNone: "Fokus noch nicht eingelernt (zwei rote Fokuspunkte nötig).",
+  focForget: "Fokus-Einlernen löschen", focForgetAsk: "Das Fokus-Einlernen löschen? Die Fokusprüfung zeigt erst nach neuem Einlernen wieder Millimeter.",
+});
+Object.assign(T.en, {
+  camTitle: "Camera", camLive: "Live picture from the laser compartment", camNoPicture: "No picture: {e}",
+  camStat: "{w} × {h} pixels, {fps} pictures/s", camOpening: "Opening the camera …",
+  camOff: "No camera set up. Settings → set camera.source to “usb” (USB camera in the laser compartment), then restart.",
+  camProblem: "Camera not available: {e}",
+  camAuto: "Align automatically", camMeasure: "Measure only", camTeach: "Keep this position as target",
+  camAutoHint: "The camera looks for the part and shifts and turns the layout onto it. The red light shows the result. The height (focus) is not changed.",
+  camNoCal: "Camera not calibrated yet (Station → Camera → Calibrate).",
+  camCalOld: "The camera picture has another size than when it was calibrated: calibrate again (Station → Camera).",
+  camOk: "The frame sits on the part ({mm} mm, {deg}° from its target).",
+  camOff2: "The frame is {mm} mm and {deg}° from its place on the part.",
+  camNotConverged: "Still {mm} mm, {deg}° off after {n} steps: adjust by hand or measure again.",
+  camSteps: "{n} step(s).", camPart: "Part: X {x} mm, Y {y} mm, {a}°", camOthers: "{n} more parts of this size in the field: the one nearest the frame was taken.",
+  camTaughtNote: "Target: as kept for this template.", camCentredNote: "Target: frame centred and parallel on the part.",
+  camTeachAsk: "Does the red-light frame sit exactly right on the part now? This position is kept as the template's target: “Align automatically” will put the frame like this on every part of this template.",
+  camTaught: "Target kept for template {t} (X {x} mm, Y {y} mm, {a}° from the part's centre).",
+  camLegend: "green: part · dashed: where the frame belongs · red: frame",
+  camCal: "Calibrate", camCalTitle: "Calibrate the camera",
+  camCalAsk: "The red-light frame of the loaded job moves to nine places of the field; the camera notes where it sees it. Nothing is lasered. Before: load a job for one part (e.g. the test job), put a flat part in at focus height, close the door. Takes about 15 seconds.",
+  camCalDone: "Calibrated: {n} places, {rms} mm on average, 1 pixel = {px} mm.",
+  camCalInfo: "Calibrated on {at} by {by} with template {t}: {n} places, {rms} mm on average (largest {max} mm), 1 pixel = {px} mm.",
+  camCalNone: "Not calibrated yet: the live picture works, measuring and aligning do not.",
+  camForget: "Delete calibration", camForgetAsk: "Delete the calibration? Measuring and automatic alignment work again only after a new one.",
+  camProbe: "Find cameras", camProbeNone: "No USB camera found.", camProbeList: "Found (number for camera.device):",
+  camTol: "Tolerance: {mm} mm, {deg}°",
+  camShapeNote: "Target: as taught with this part (outline).",
+  camFocusWarn: "Careful, not in focus: {how}. The position is measured, but the mark would be blurred. Set the focus first (Check focus), then align again.",
+  camTurnUnsure: "The part looks the same turned round: the turn nearest to the taught position was taken.",
+  camTeachBox: "Teach a part (pipes, vessels, round parts …)",
+  camTeachWhy: "For parts that are no plate of a known size: show once what the part looks like and where the frame belongs. After that the camera finds every part of this template by its outline. Set the focus first: with the camera on the laser head its picture changes with the height.",
+  camTeach1: "Take the part out (the jig stays in), close the door.", camEmpty: "Take the empty field",
+  camTeach2: "Put the part in and align the red-light frame by hand, exactly.", camShape: "Teach the part",
+  camEmptyDone: "Empty field taken. Now put the part in and align the frame.",
+  camShapeAsk: "Does the red-light frame sit exactly right on the part now? Outline and position are kept for the template.",
+  camShapeDone: "Part taught for template {t} (outline of {n} points, {a} cm²).",
+  camUnteach: "Delete teaching", camUnteachAsk: "Delete what was taught for template {t} (kept position, outline, picture of the empty field)?",
+  camStNone: "So far: the camera looks for a plate of {w} × {h} mm, the frame belongs centred on it.",
+  camStPlate: "So far: plate of {w} × {h} mm, frame at the kept position ({at}, {by}).",
+  camStShape: "Taught on {at} by {by}: outline of {n} points, {a} cm².",
+  camStNoPlate: "The template has no plate size: the camera needs a taught part.",
+  camStEmpty: "Empty field: taken on {at}.", camStNoEmpty: "Empty field: not taken yet.", camStNoJob: "No job loaded.",
+  demoHand: "Demo (what is done by hand on the machine):", demoOut: "Take the part out", demoIn: "Put the part in",
+  demoNext: "Next part", demoShape: "Another kind of part", demoUp: "Column ▲", demoDown: "Column ▼",
+  demoGaugeOn: "Lay the gauge on", demoGaugeOff: "Take the gauge off",
+  focBtn: "Check focus", focTitle: "Check focus",
+  focHint: "The camera reads the two red focus dots: on the surface they meet exactly at the focus distance. Move the column with its switch until this says “In focus”. The portal moves nothing.",
+  focOk: "✔ In focus", focUp: "Head {mm} mm ▲ up", focDown: "Head {mm} mm ▼ down", focAbout: "about {mm} mm from focus",
+  focSubOk: "{mm} mm off (allowed ±{tol} mm).", focSubUp: "The surface is {mm} mm too near the lens.",
+  focSubDown: "The surface is {mm} mm too far from the lens.",
+  focSubAbout: "The direction cannot be told: move a little and see whether the number gets smaller.",
+  focRed: "The red light is on", focSubRed: "Its frame is as red as the focus dots: switch it off to check.", focRedOff: "Red light off",
+  focMarking: "Marking", focNoDots: "Focus dots not seen", focSubNoDots: "Are the focus pointers on and in the picture? Is the picture too bright?",
+  focNoCal: "Focus not taught yet", focSubDots: "The camera sees {n} dot(s){px}.", focApart: ", {px} pixels apart",
+  focSize: "Picture size changed", focSubSize: "The camera picture has another size than when the focus was taught: teach it again.",
+  focUnclear: "Dot in an unexpected place", focSubUnclear: "The dot is not where it was when taught. Was the camera moved? Teach the focus again.",
+  focNoPicture: "No picture",
+  focTeach: "Teach the focus", focTeachWhy: "Once, and again after the camera or the focus pointers were moved. Without the red light.",
+  focT1: "Put a flat part in and move the column until the two dots meet (a test mark is sharp).", focT1Btn: "This is focus",
+  focT2: "Lay a gauge block (or a sheet of known thickness) on the part: the dots move apart.", focT2Btn: "Gauge is on", focGauge: "Thickness in mm",
+  focT1Done: "Focus position kept. Now lay the gauge on.", focT2Done: "Focus taught: the dots move apart by {k} pixels per mm.",
+  focInfo: "Focus taught on {at} by {by} (gauge {g} mm, {k} pixels per mm). Allowed: ±{tol} mm.",
+  focInfoHalf: "Focus: step 1 done, step 2 (gauge) still missing.", focInfoNone: "Focus not taught yet (needs the two red focus dots).",
+  focForget: "Delete focus teaching", focForgetAsk: "Delete the focus teaching? The focus check shows millimetres again only after teaching anew.",
+});
+
+let cam = null;  // the answer of /api/camera: camera state, calibration, last measurement
+const camOn = () => !!(cam && cam.camera && cam.camera.enabled);
+const camReady = () => camOn() && !!cam.calibration && cam.calibration_fits !== false;
+async function loadCam() {
+  try { cam = await api("GET", "/api/camera"); } catch (e) { if (e.message !== "401") cam = null; }
+  return cam;
+}
+const fmt2 = (v) => Number(v).toLocaleString(lang === "de" ? "de-DE" : "en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmt1 = (v) => Number(v).toLocaleString(lang === "de" ? "de-DE" : "en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+// One live picture: the stream, the measurement drawn over it, a line of text under it.
+function camViewEl() {
+  const el = document.createElement("div");
+  el.className = "camview";
+  el.innerHTML = `<div class="camframe"><img class="camimg" alt="${t("camLive")}"><svg class="camov" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+    <div class="camnote muted small-text"></div>`;
+  return el;
+}
+function camStart(el) {
+  const img = el.querySelector(".camimg");
+  if (!img.getAttribute("src")) img.src = "/api/camera/stream?ts=" + Date.now();
+  camDraw(el);
+  loadCam().then(() => camDraw(el));
+}
+function camStop(el) {
+  const img = el && el.querySelector(".camimg");
+  if (img && img.getAttribute("src")) { img.src = ""; img.removeAttribute("src"); }  // ends the stream
+}
+const stopAllCams = () => { document.querySelectorAll(".camview").forEach(camStop); if (current.camEl) camStop(current.camEl); };
+
+// A measurement belongs to the picture only while nothing has moved since: same job, same alignment.
+function camLastShown() {
+  const m = cam && cam.last, j = agent && agent.job;
+  if (!m || !j || m.job_id !== j.job_id || !m.px) return null;
+  const a = j.align || {};
+  const same = ["dx", "dy", "angle"].every((k) => Math.abs((a[k] || 0) - (m.align[k] || 0)) < 0.002);
+  return same ? m : null;
+}
+function camDraw(el) {
+  const sv = el.querySelector(".camov"), note = el.querySelector(".camnote");
+  if (!sv || !note) return;
+  const c = cam && cam.camera, size = c && c.size, m = camLastShown();
+  const poly = (pts, cls) => `<polygon class="${cls}" points="${pts.map((p) => p.join(",")).join(" ")}"/>`;
+  if (size) sv.setAttribute("viewBox", `0 0 ${size[0]} ${size[1]}`);
+  const f = el.focusData;  // the focus window's picture shows the dots instead of the alignment
+  if (f) {
+    if (f.size) sv.setAttribute("viewBox", `0 0 ${f.size[0]} ${f.size[1]}`);
+    const r = (f.size ? f.size[0] : 960) / 60;
+    sv.innerHTML = (f.p0 ? `<path class="fx" d="M${f.p0[0] - r * 1.6},${f.p0[1]}h${r * 3.2}M${f.p0[0]},${f.p0[1] - r * 1.6}v${r * 3.2}"/>` : "")
+      + (f.dots || []).map((d) => `<circle class="fd${f.ok ? " ok" : ""}" cx="${d.x}" cy="${d.y}" r="${r}"/>`).join("");
+  } else sv.innerHTML = m && size ? poly(m.px.plate, "pl") + poly(m.px.target, "tg") + poly(m.px.outline, "ol") : "";
+  const running = el.querySelector(".camimg").getAttribute("src");
+  note.textContent = !c ? "" : !c.enabled ? tf("camProblem", { e: c.problem || "" }) : c.error ? tf("camNoPicture", { e: c.error })
+    : !running ? "" : size ? tf("camStat", { w: size[0], h: size[1], fps: Math.round(c.fps) }) + (m ? " · " + t("camLegend") : "") : t("camOpening");
+  note.classList.toggle("err", !!(c && c.enabled && c.error));
+}
+// While a live picture is on screen: its state every few seconds (an unplugged camera shows at once).
+setInterval(async () => {
+  if (!me || document.hidden || !document.querySelector(".camview .camimg[src]")) return;
+  await loadCam();
+  document.querySelectorAll(".camview").forEach(camDraw);
+}, 3000);
+
+// The live picture of a job or run page: one element kept across the page's redraws, so the stream
+// does not start again each time the laser's state changes.
+function camDock() {
+  if (!camOn()) return null;
+  if (!current.camEl) {
+    const d = document.createElement("details");
+    d.className = "card camdock";
+    const saved = localStorage.getItem("camOpen");
+    d.open = saved == null ? !!(me && me.is_station) : saved === "1";
+    d.innerHTML = `<summary><h2>${t("camTitle")}</h2></summary>`;
+    const v = camViewEl();
+    d.appendChild(v);
+    const row = document.createElement("div");
+    row.className = "row camrow";
+    row.innerHTML = `<button type="button" class="small">${t("focBtn")}</button>`;
+    row.firstChild.onclick = openFocus;
+    d.appendChild(row);
+    d.addEventListener("toggle", () => {
+      localStorage.setItem("camOpen", d.open ? "1" : "0");
+      if (d.open) camStart(v); else camStop(v);
+    });
+    if (d.open) camStart(v);
+    current.camEl = d;
+  }
+  return current.camEl;
+}
+function placeCamDock() {
+  const slot = $("#camSlot"), dock = camDock();
+  if (slot && dock) slot.replaceWith(dock);
+}
+
+function camResultText(m) {
+  if (!m) return "";
+  const v = { mm: fmt2(m.off.mm), deg: fmt2(m.off.deg), n: m.steps };
+  const head = m.ok ? tf("camOk", v) : m.steps != null && m.converged === false ? tf("camNotConverged", v) : tf("camOff2", v);
+  const part = tf("camPart", { x: fmtSigned(m.plate.cx, 1), y: fmtSigned(m.plate.cy, 1), a: fmtSigned(m.plate.angle, 1) });
+  return [head, part, m.mode === "shape" ? t("camShapeNote") : m.taught ? t("camTaughtNote") : t("camCentredNote"),
+    m.plate.others ? tf("camOthers", { n: m.plate.others }) : "", m.plate.turn_unsure ? t("camTurnUnsure") : ""].filter(Boolean).join(" ");
+}
+// Next to the alignment's result: what the focus dots said in the same picture. A note only; the
+// alignment does not wait for the focus and works without it being taught.
+function camFocusWarnText(m) {
+  const f = m && m.focus;
+  if (!f || f.ok) return "";
+  const mm = fmt1(Math.abs(f.mm));
+  return tf("camFocusWarn", { how: !f.sure ? tf("focAbout", { mm }) : f.mm > 0 ? tf("focUp", { mm }) : tf("focDown", { mm }) });
+}
+
+// The camera's part of the alignment window: live picture, and the three things it can do.
+function camAlignHtml() {
+  if (!camOn() || !stationOp()) return "";
+  const ok = camReady();
+  return `<div class="camside"><div id="alCam"></div>
+    <div class="row camrow"><button type="button" id="camAuto" class="primary" ${ok ? "" : "disabled"}>${t("camAuto")}</button>
+      <button type="button" id="camMeasure" ${ok ? "" : "disabled"}>${t("camMeasure")}</button>
+      <button type="button" id="camTeach" class="small" ${ok ? "" : "disabled"}>${t("camTeach")}</button></div>
+    <p class="muted small-text">${ok ? t("camAutoHint") : !cam.calibration ? t("camNoCal") : t("camCalOld")}</p>
+    <div id="camResult" class="camresult" role="status"></div>
+    <div id="camFocusWarn" class="warn" role="status" hidden></div>
+    ${ok ? `<details class="camteach"><summary>${t("camTeachBox")}</summary>
+      <p class="muted small-text">${t("camTeachWhy")}</p>
+      <p class="small-text" id="camTeachState"></p>
+      <ol class="small-text"><li>${t("camTeach1")} <button type="button" id="camEmpty" class="small">${t("camEmpty")}</button></li>
+        <li>${t("camTeach2")} <button type="button" id="camShape" class="small">${t("camShape")}</button></li></ol>
+      <div class="row camrow"><button type="button" id="camUnteach" class="small">${t("camUnteach")}</button></div>
+      ${demoHandHtml(["part", "next_part", "next_shape"])}</details>` : ""}</div>`;
+}
+// The demo's drawn camera has no hands: buttons for what the operator does on the machine.
+function demoHandHtml(which) {
+  if (!cam || !cam.mock || !stationOp()) return "";
+  const m = cam.mock, label = { part: m.part_in ? t("demoOut") : t("demoIn"), next_part: t("demoNext"), next_shape: t("demoShape"),
+    up: t("demoUp"), down: t("demoDown"), gauge: m.gauge ? t("demoGaugeOff") : t("demoGaugeOn") };
+  return `<div class="row camrow demohand"><span class="muted small-text">${t("demoHand")}</span>
+    ${which.map((w) => `<button type="button" class="small" data-demo="${w}">${label[w]}</button>`).join("")}</div>`;
+}
+function bindDemoHand(root, which, after) {
+  root.querySelectorAll(".demohand").forEach((box) => box.querySelectorAll("[data-demo]").forEach((b) => (b.onclick = run(async () => {
+    const w = b.dataset.demo;
+    const m = await api("POST", "/api/camera/mock", { action: w === "part" ? (cam.mock.part_in ? "part_out" : "part_in") : w });
+    cam = { ...cam, mock: m };
+    const fresh = document.createElement("div");
+    fresh.innerHTML = demoHandHtml(which);
+    box.replaceWith(fresh.firstElementChild);
+    bindDemoHand(root, which, after);
+    if (after) after();
+  }))));
+}
+function bindCamAlign() {
+  if (!$("#alCam")) return null;
+  const v = camViewEl();
+  $("#alCam").appendChild(v);
+  camStart(v);
+  const show = (m, bad) => {
+    cam = { ...(cam || {}), last: m };
+    const r = $("#camResult");
+    if (r) { r.textContent = camResultText(m); r.className = "camresult " + (bad || !m.ok ? "warnish" : "good"); }
+    const w = $("#camFocusWarn"), wt = camFocusWarnText(m);
+    if (w) { w.textContent = wt; w.hidden = !wt; }
+    camDraw(v);
+  };
+  const act = (path) => run(async () => {
+    const r = $("#camResult");
+    if (r) { r.textContent = "…"; r.className = "camresult"; }
+    if ($("#camFocusWarn")) $("#camFocusWarn").hidden = true;
+    try { show(await api("POST", path)); }
+    catch (e) { if (r) r.textContent = ""; throw e; }
+  });
+  $("#camAuto").onclick = act("/api/camera/auto-align");
+  $("#camMeasure").onclick = act("/api/camera/measure");
+  const taught = (r) => toast(r.target.kind === "shape" ? tf("camShapeDone", { t: r.template, n: r.target.points, a: fmt1(r.target.area_mm2 / 100) })
+    : tf("camTaught", { t: r.template, x: fmtSigned(r.target.ox, 2), y: fmtSigned(r.target.oy, 2), a: fmtSigned(r.target.angle, 2) }), 7000);
+  // What was taught for the loaded job's template, under "Teach a part".
+  let teaching = null;
+  const teachState = async () => {
+    try { teaching = await api("GET", "/api/camera/teaching"); } catch (e) { return; }
+    const el = $("#camTeachState"), g = teaching.target, p = teaching.plate, e = teaching.empty;
+    if (!el) return;
+    const first = !teaching.template ? t("camStNoJob")
+      : g && g.kind === "shape" ? tf("camStShape", { at: fmtTime(g.at), by: g.by, n: g.points, a: fmt1(g.area_mm2 / 100) })
+      : !p ? t("camStNoPlate") : g ? tf("camStPlate", { w: p[0], h: p[1], at: fmtTime(g.at), by: g.by }) : tf("camStNone", { w: p[0], h: p[1] });
+    el.textContent = first + " " + (!teaching.template ? "" : e ? tf("camStEmpty", { at: fmtTime(e.at) }) : t("camStNoEmpty"));
+    $("#camShape").disabled = !e;
+    $("#camUnteach").disabled = !g && !e;
+  };
+  const after = async () => { await loadCam(); camDraw(v); await teachState(); };
+  $("#camTeach").onclick = run(async () => {
+    if (!(await ask({ title: t("camTeach"), body: t("camTeachAsk"), okLabel: t("camTeach") }))) return;
+    taught(await api("POST", "/api/camera/teach"));
+    await after();
+  });
+  if ($("#camEmpty")) {
+    $("#camEmpty").onclick = run(async () => {
+      await api("POST", "/api/camera/empty");
+      toast(t("camEmptyDone"), 7000);
+      await after();
+    });
+    $("#camShape").onclick = run(async () => {
+      if (!(await ask({ title: t("camShape"), body: t("camShapeAsk"), okLabel: t("camShape") }))) return;
+      taught(await api("POST", "/api/camera/teach", { shape: true }));
+      await after();
+    });
+    $("#camUnteach").onclick = run(async () => {
+      if (!teaching || !teaching.template) return;
+      if (!(await ask({ title: t("camUnteach"), body: tf("camUnteachAsk", { t: teaching.template }), okLabel: t("camUnteach"), danger: true }))) return;
+      await api("DELETE", "/api/camera/target?template=" + encodeURIComponent(teaching.template));
+      await after();
+    });
+    bindDemoHand($("#alDlg"), ["part", "next_part", "next_shape"]);
+    teachState();
+  }
+  return v;
+}
+
+// Focus: a window of its own, never part of the alignment. The camera reads the two red pointer
+// dots twice a second and says which way and how far; the operator moves the column by its switch.
+function focusText(f) {
+  const mm = f.mm == null ? "" : fmt1(Math.abs(f.mm)), tol = fmt1(f.tolerance_mm);
+  const n = (f.dots || []).length, seen = tf("focSubDots", { n, px: f.apart_px ? tf("focApart", { px: Math.round(f.apart_px) }) : "" });
+  switch (f.problem) {
+    case "red_light": return [t("focRed"), t("focSubRed"), "warnish"];
+    case "marking": return [t("focMarking"), "", "warnish"];
+    case "no_dots": return [t("focNoDots"), t("focSubNoDots"), "warnish"];
+    case "not_calibrated": case "half_calibrated": return [t("focNoCal"), seen, ""];
+    case "size": return [t("focSize"), t("focSubSize"), "warnish"];
+    case "unclear": return [t("focUnclear"), t("focSubUnclear"), "warnish"];
+    default:
+  }
+  if (f.ok) return [t("focOk"), tf("focSubOk", { mm: fmtSigned(f.mm, 1), tol }), "good"];
+  if (!f.sure) return [tf("focAbout", { mm }), t("focSubAbout"), "warnish"];
+  return f.mm > 0 ? [tf("focUp", { mm }), tf("focSubUp", { mm }), "warnish"] : [tf("focDown", { mm }), tf("focSubDown", { mm }), "warnish"];
+}
+function focusInfoText(k, tol) {
+  return !k ? t("focInfoNone") : !k.ready ? t("focInfoHalf")
+    : tf("focInfo", { at: fmtTime(k.at), by: k.by, g: fmt1(k.gauge_mm), k: fmt1(k.split_px_per_mm), tol: fmt1(tol) });
+}
+function openFocus() {
+  if (!camOn()) return;
+  let d = $("#focDlg");
+  if (!d) { d = document.createElement("dialog"); d.id = "focDlg"; document.body.appendChild(d); }
+  if (d.open) return;
+  const teach = isAdmin() && me.is_station, demo = ["up", "down", "gauge"];
+  d.className = "aldlg wide";
+  d.innerHTML = `<form method="dialog"><h2>${t("focTitle")}</h2><p class="muted">${t("focHint")}</p>
+    <div class="alcols foccols"><div class="camside" id="focCam"></div>
+      <div class="focside"><div id="focRead" class="focread" role="status" aria-live="polite">…</div>
+        <p id="focSub" class="small-text"></p>
+        <div class="row camrow"><button type="button" id="focRedOff" class="small" hidden>${t("focRedOff")}</button></div>
+        ${demoHandHtml(demo)}
+        ${teach ? `<details class="camteach"><summary>${t("focTeach")}</summary>
+          <p class="muted small-text">${t("focTeachWhy")}</p><p class="small-text" id="focInfo"></p>
+          <ol class="small-text"><li>${t("focT1")} <button type="button" id="focT1" class="small">${t("focT1Btn")}</button></li>
+            <li>${t("focT2")} <label>${t("focGauge")} <input id="focGauge" type="number" min="0.5" max="50" step="0.01" value="${localStorage.getItem("focGauge") || 5}" style="width:90px"></label>
+              <button type="button" id="focT2" class="small">${t("focT2Btn")}</button></li></ol>
+          <div class="row camrow"><button type="button" id="focForget" class="small">${t("focForget")}</button></div></details>` : ""}
+      </div></div>
+    <div class="row" style="margin-top:16px"><span class="spacer"></span><button value="done" class="primary">${t("alignDone")}</button></div></form>`;
+  const v = camViewEl();
+  v.focusData = {};
+  $("#focCam").appendChild(v);
+  let timer = null;
+  const show = (f) => {
+    const [head, sub2, cls] = focusText(f);
+    $("#focRead").textContent = head;
+    $("#focRead").className = "focread " + cls;
+    $("#focSub").textContent = sub2;
+    $("#focRedOff").hidden = !(f.problem === "red_light" && stationOp());
+    if ($("#focInfo")) {
+      $("#focInfo").textContent = focusInfoText(f.calibration, f.tolerance_mm);
+      $("#focT2").disabled = !f.calibration;
+      $("#focForget").disabled = !f.calibration;
+    }
+    v.focusData = f;
+    camDraw(v);
+  };
+  const tick = async () => {
+    timer = null;
+    if (!d.open) return;
+    try { show(await api("GET", "/api/camera/focus")); }
+    catch (e) {
+      if (e.message === "401") return;
+      $("#focRead").textContent = t("focNoPicture"); $("#focRead").className = "focread warnish"; $("#focSub").textContent = e.message;
+    }
+    if (d.open) timer = setTimeout(tick, 500);
+  };
+  d.onclose = () => {
+    if (timer) clearTimeout(timer);
+    camStop(v);
+    d.innerHTML = "";
+    if (current.camEl && current.camEl.open && current.camEl.isConnected) camStart(current.camEl.querySelector(".camview"));
+    loadCam().then(() => { if (current.focusClosed) current.focusClosed(); });
+  };
+  stopAllCams();   // one stream at a time
+  d.showModal();
+  camStart(v);
+  $("#focRedOff").onclick = run(() => api("POST", "/api/preview/stop"));
+  bindDemoHand(d, demo);
+  if (teach) {
+    $("#focT1").onclick = run(async () => { show(await api("POST", "/api/camera/focus/teach", { step: "focus" })); toast(t("focT1Done"), 6000); });
+    $("#focT2").onclick = run(async () => {
+      const g = Number($("#focGauge").value);
+      localStorage.setItem("focGauge", String(g));
+      const f = await api("POST", "/api/camera/focus/teach", { step: "gauge", gauge_mm: g });
+      show(f);
+      toast(tf("focT2Done", { k: fmt1(f.calibration.split_px_per_mm) }), 7000);
+    });
+    $("#focForget").onclick = run(async () => {
+      if (!(await ask({ title: t("focForget"), body: t("focForgetAsk"), okLabel: t("focForget"), danger: true }))) return;
+      show(await api("DELETE", "/api/camera/focus"));
+    });
+  }
+  tick();
+}
+
+// Station screen: the camera's card. The live picture is made once; the texts around it are redrawn.
+function camStationCard(station) {
+  const box = $("#camBox");
+  if (!box) return;
+  box.innerHTML = `<h2>${t("camTitle")}</h2><div class="camcols"><div id="camLive"></div><div><div id="camInfo"></div></div></div>`;
+  let view = null;
+  const draw = () => {
+    if (!$("#camInfo")) return;
+    const c = cam && cam.camera;
+    if (!c || !c.enabled) {
+      $("#camInfo").innerHTML = `<p class="muted">${c && c.source !== "off" ? esc(tf("camProblem", { e: c.problem || "" })) : t("camOff")}</p>
+        ${isAdmin() && station ? `<div class="row"><button id="camProbe" class="small">${t("camProbe")}</button></div><div id="camFound"></div>` : ""}`;
+    } else {
+      if (!view) { view = camViewEl(); $("#camLive").appendChild(view); camStart(view); }
+      const k = cam.calibration;
+      $("#camInfo").innerHTML = `<p class="${k && cam.calibration_fits !== false ? "" : "warn"}">${!k ? t("camCalNone") : cam.calibration_fits === false ? t("camCalOld")
+          : esc(tf("camCalInfo", { at: fmtTime(k.at), by: k.by, t: k.template, n: k.points_used, rms: fmt2(k.rms_mm), max: fmt2(k.max_mm), px: fmt2(k.mm_per_px) }))}</p>
+        ${cam.tolerance ? `<p class="muted small-text">${tf("camTol", { mm: fmt2(cam.tolerance.mm), deg: fmt2(cam.tolerance.deg) })}</p>` : ""}
+        <p>${esc(focusInfoText(cam.focus, cam.tolerance ? cam.tolerance.focus_mm : 0.5))}</p>
+        <div class="row" style="margin-bottom:12px"><button id="camFocus">${t("focBtn")}${isAdmin() && station ? " / " + t("focTeach") : ""}</button></div>
+        ${isAdmin() ? `<div class="row"><button id="camCal" class="primary" ${station ? "" : "disabled"}>${t("camCal")}</button>
+          ${k ? `<button id="camForget" class="small" ${station ? "" : "disabled"}>${t("camForget")}</button>` : ""}
+          ${station ? "" : `<span class="muted small-text">${t("onlyStationHere")}</span>`}</div>` : ""}`;
+      camDraw(view);
+    }
+    if ($("#camProbe")) $("#camProbe").onclick = run(async () => {
+      const r = await api("GET", "/api/camera/devices");
+      $("#camFound").innerHTML = r.devices.length ? `<p>${t("camProbeList")}</p><ul>${r.devices.map((d) => `<li><b>${d.device}</b>: ${d.size[0]} × ${d.size[1]}</li>`).join("")}</ul>`
+        : `<p class="muted">${t("camProbeNone")}</p>`;
+    });
+    if ($("#camCal")) $("#camCal").onclick = run(async () => {
+      if (!(await ask({ title: t("camCalTitle"), body: t("camCalAsk"), okLabel: t("camCal") }))) return;
+      cam = { ...(await api("POST", "/api/camera/calibrate")), is_station: cam.is_station };
+      const k = cam.calibration;
+      toast(tf("camCalDone", { n: k.points_used, rms: fmt2(k.rms_mm), px: fmt2(k.mm_per_px) }), 7000);
+      draw();
+    });
+    if ($("#camForget")) $("#camForget").onclick = run(async () => {
+      if (!(await ask({ title: t("camForget"), body: t("camForgetAsk"), okLabel: t("camForget"), danger: true }))) return;
+      cam = { ...(await api("DELETE", "/api/camera/calibration")), is_station: cam.is_station };
+      draw();
+    });
+    if ($("#camFocus")) $("#camFocus").onclick = () => {
+      if (view) camStop(view);   // one stream at a time on this page
+      current.focusClosed = () => { current.focusClosed = null; if (view && view.isConnected) camStart(view); draw(); };
+      openFocus();
+    };
+  };
+  draw();
+  loadCam().then(draw);
+}
 
 /* ------------------------------------------------------------ laser settings for one run */
 
@@ -1649,12 +2410,11 @@ function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, ex
   const door = agent ? agent.door_open : null;
   const canClose = agent && agent.door_close_supported;
   const ready = loadedHere && ["Loaded", "Preview"].includes(st);
-  const doorText = door == null ? t("doorUnknown") : door ? t("door_open") : t("door_closed");
   return `<div class="card flow"><h2>${t("flowTitle")}</h2><ol>
       <li class="${loadedHere ? "done" : "now"}"><button id="bLoad" ${loadDisabled ? "disabled" : ""}>${loadedHere ? t("loaded") : t("stepLoad")}</button>${extraLoad}</li>
       <li class="${door === false ? "done" : loadedHere ? "now" : ""}">
         ${canClose ? `<button id="bDoor" ${!agent || st === "Marking" ? "disabled" : ""}>${t("closeDoor")}</button>` : `<span>${t("stepDoorHand")}</span>`}
-        <span class="hint doorline"><i class="dot ${door === false ? "go" : door ? "stop" : ""}"></i>${doorText}</span></li>
+        <span class="hint doorline"><i class="dot ${door === false ? "go" : door ? "stop" : ""}"></i>${esc(doorText(agent))}</span></li>
       <li class="${ready ? "now" : ""}"><div><div class="redrow"><button id="bRed" ${!ready ? "disabled" : ""} ${redBtnAttrs(st === "Preview")}>${redBtnInner(st === "Preview")}</button>
         ${alignOk ? `<button id="bAlign" ${!ready ? "disabled" : ""}>${t("alignBtn")}</button>` : ""}</div>
         ${pensOk ? `<button id="bPens" class="pensbtn" ${!ready ? "disabled" : ""}>${t("pensBtn")}</button>` : ""}
@@ -1734,7 +2494,9 @@ async function viewBatch(id) {
             <td><span class="val">${esc(Object.values(j.values).join(" | "))}</span>${Object.entries(j.validation).map(([k, v]) => `<div class="err">${esc(k)}: ${esc(v.join(", "))}</div>`).join("")}</td>
             <td>${chip(j.status)}</td></tr>`).join("")}</tbody></table>
         </div>
+        <div id="camSlot"></div>
       </div>${flow}</div>`;
+    placeCamDock();
     if (!station) return;
     $("#inclM").onchange = () => draw();
     bindFlow({ load: () => loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: $("#inclM").checked }),
@@ -1769,6 +2531,9 @@ async function viewBatch(id) {
 /* ------------------------------------------------------------ orders (local database) */
 
 const ORDER_ST = ["review", "hold", "ready", "progress", "done"];
+// The order status is taken out for now: every open order is in the queue (ORDER_STATUS_ON in
+// backend/service.py). true here and there brings back the selectors and the filter.
+const ORDER_STATUS_ON = false;
 
 async function viewOrders() {
   const here = current;
@@ -1787,7 +2552,7 @@ async function viewOrders() {
         <datalist id="partList">${parts.map((p) => `<option value="${esc(p.part_type)}">`).join("")}</datalist>
         <label>${t("template")} *<select id="oTpl" required></select></label>
         <label>${t("laserDate")}<input id="oDate" type="date"></label>
-        <label>${t("orderStatus")}<select id="oStatus">${ORDER_ST.map((s) => `<option value="${s}" ${s === "review" ? "selected" : ""}>${t("os." + s)}</option>`).join("")}</select></label></div>
+        ${ORDER_STATUS_ON ? `<label>${t("orderStatus")}<select id="oStatus">${ORDER_ST.map((s) => `<option value="${s}" ${s === "review" ? "selected" : ""}>${t("os." + s)}</option>`).join("")}</select></label>` : ""}</div>
       <p id="oHint" class="muted small-text" style="margin:8px 0 0"></p>
       <div class="row" style="margin-top:12px">
         <label>${t("positions")} <input id="oN" type="number" min="1" value="1" style="width:80px"></label>
@@ -1797,7 +2562,7 @@ async function viewOrders() {
       <div id="oGrid" style="margin-top:12px;overflow-x:auto"></div>
       <button id="oSave" class="primary" style="margin-top:12px">${t("save")}</button></div>
     <div class="card"><div class="row"><input id="fq" style="flex:1" placeholder="${t("search")}">
-      <select id="fStatus" aria-label="${t("orderStatus")}"><option value="">${t("allStatus")}</option>${ORDER_ST.map((s) => `<option value="${s}">${t("os." + s)}</option>`).join("")}</select>
+      ${ORDER_STATUS_ON ? `<select id="fStatus" aria-label="${t("orderStatus")}"><option value="">${t("allStatus")}</option>${ORDER_ST.map((s) => `<option value="${s}">${t("os." + s)}</option>`).join("")}</select>` : ""}
       <label class="row" style="gap:6px"><input type="checkbox" id="fClosed">${t("showClosed")}</label>
       <label class="btn" style="display:inline-flex;align-items:center">${t("importCsv")}<input type="file" id="csvIn" accept=".csv,text/csv" hidden></label>
       <a class="btn" style="display:inline-flex;align-items:center" href="/api/source/export">${t("exportCsv")}</a></div>
@@ -1885,7 +2650,7 @@ async function viewOrders() {
       else rows[i.dataset.r].values[i.dataset.c] = i.value;
     });
     await api("POST", "/api/source/orders", { order_no, part_type: $("#oPart").value.trim(), template_name,
-      laser_date: $("#oDate").value || null, status: $("#oStatus").value, positions: Object.values(rows) });
+      laser_date: $("#oDate").value || null, status: ORDER_STATUS_ON ? $("#oStatus").value : undefined, positions: Object.values(rows) });
     toast("OK");
     $("#oNo").value = "";
     grid();
@@ -1905,7 +2670,7 @@ async function viewOrders() {
 
   const list = run(async () => {
     const seq = ++listSeq;
-    const fs = $("#fStatus").value;  // "Erledigt" orders have no open positions: show closed ones for that filter
+    const fs = ORDER_STATUS_ON ? $("#fStatus").value : "";  // "Erledigt" orders have no open positions: show closed ones for that filter
     const items = (await api("GET", `/api/source/items?q=${encodeURIComponent($("#fq").value.trim())}&closed=${$("#fClosed").checked || fs === "done"}`))
       .filter((x) => !fs || x.status === fs);
     if (left(here) || seq !== listSeq || !$("#olist")) return;
@@ -1959,8 +2724,8 @@ async function viewOrders() {
             o.items.every((x) => x.part_type === o.items[0].part_type) ? o.items[0].part_type : null)}</select></label>
           <label class="row inl">${t("template")} <select class="oTplSel" aria-label="${t("template")} ${esc(o.no)}">${tplOpts(o.items[0].template_name)}</select></label>
           <label class="row inl">${t("laserDate")} <input type="date" class="oDateIn" value="${esc(o.items[0].laser_date || "")}" aria-label="${t("laserDate")} ${esc(o.no)}"></label>
-          <label class="row inl" title="${esc(t("osHint"))}">${t("orderStatus")} <select class="oStatusSel os-${esc(o.items[0].status)}" aria-label="${t("orderStatus")} ${esc(o.no)}">${ORDER_ST.map((s) =>
-            `<option value="${s}" ${s === o.items[0].status ? "selected" : ""}>${t("os." + s)}</option>`).join("")}</select></label>
+          ${ORDER_STATUS_ON ? `<label class="row inl" title="${esc(t("osHint"))}">${t("orderStatus")} <select class="oStatusSel os-${esc(o.items[0].status)}" aria-label="${t("orderStatus")} ${esc(o.no)}">${ORDER_ST.map((s) =>
+            `<option value="${s}" ${s === o.items[0].status ? "selected" : ""}>${t("os." + s)}</option>`).join("")}</select></label>` : ""}
           <span class="spacer"></span><button class="small icon omenu" title="${t("more")}" aria-label="${t("more")} ${esc(o.no)}">⋯</button></div>
         <div class="otable"><table class="olist"><tr><th>${t("pos")}</th><th>${t("part")}</th><th>${t("template")}</th>
           ${cols.map((c) => `<th class="${needed.includes(c) ? "" : "unused"}">${esc(c)}</th>`).join("")}<th>${t("status")}</th><th></th></tr>
@@ -2009,7 +2774,7 @@ async function viewOrders() {
       const put = run(async (body) => { await api("PUT", `/api/orders/${encodeURIComponent(no)}/plan`, body); toast(t("saved")); });
       // Another template means other columns: draw the list again.
       tr.querySelector(".oTplSel").onchange = run(async (e) => { await put({ template_name: e.target.value || null }); await list(); });
-      tr.querySelector(".oStatusSel").onchange = run(async (e) => { await put({ status: e.target.value }); await list(); });
+      if (ORDER_STATUS_ON) tr.querySelector(".oStatusSel").onchange = run(async (e) => { await put({ status: e.target.value }); await list(); });
       // The order's part: set on all its positions that are not marked yet.
       tr.querySelector(".oPartIn").onchange = run(async (e) => {
         const part = await pickPart(e.target);
@@ -2043,7 +2808,7 @@ async function viewOrders() {
   let timer;
   $("#fq").oninput = () => { clearTimeout(timer); timer = setTimeout(list, 300); };
   $("#fClosed").onchange = list;
-  $("#fStatus").onchange = list;
+  if (ORDER_STATUS_ON) $("#fStatus").onchange = list;
   current.onData = list;  // someone else changed something: show it
   fillTpl();
   grid();
@@ -2062,7 +2827,7 @@ async function viewManual() {
     <button class="primary" id="mk" style="margin-top:12px">${t("create_job")}</button></div>`;
   const drawFields = () => {
     const tpl = active.find((x) => String(x.id) === $("#tpl").value);
-    $("#flds").innerHTML = tpl ? `<table>${tpl.fields.map((f) => `<tr><th>${esc(f.object_name)}${f.required ? " *" : ""}</th>
+    $("#flds").innerHTML = tpl ? `<table>${tpl.fields.filter((f) => f.source_column).map((f) => `<tr><th>${esc(f.object_name)}${f.required ? " *" : ""}</th>
       <td><input data-f="${esc(f.object_name)}" maxlength="${f.max_length || ""}" placeholder="${esc(f.example || "")}" style="width:100%"></td></tr>`).join("")}</table>` : "";
   };
   $("#tpl").onchange = drawFields;
@@ -2112,13 +2877,15 @@ async function viewJob(id) {
         <div class="card"><div class="jobhead"><h1>${esc(job.order_no || "#" + job.id)}${job.position ? " / " + esc(job.position) : ""}</h1>${chip(job.status)}</div>
           <p class="muted">${t("template")}: ${esc(job.template.name)} v${job.template.version}${job.manual ? ", " + t("manual") : ""}</p>
           ${loadedHere ? `<img class="preview" src="/api/jobs/${job.id}/preview?ts=${Date.now()}" alt="${t("preview")}">` : `<div class="preview-empty">${t("previewAfterLoad")}</div>`}
-          <table class="values">${job.fields.map((f) => `<tr><th>${esc(f.object_name)}</th><td><span class="val">${esc(job.values[f.object_name])}</span>
+          <table class="values">${job.fields.filter((f) => f.source_column).map((f) => `<tr><th>${esc(f.object_name)}</th><td><span class="val">${esc(job.values[f.object_name])}</span>
             ${(job.validation[f.object_name] || []).map((e) => `<div class="err">${esc(e)}</div>`).join("")}</td></tr>`).join("")}</table>
         </div>
+        <div id="camSlot"></div>
         <div class="card"><h2>${t("attempts")}</h2>${attemptsTable(job.attempts)}</div>
         ${job.order_no && !job.manual ? `<div class="card"><h2>${t("orderChanges")} ${esc(job.order_no)}</h2>${changes == null ? `<p class="muted">…</p>` : changesTable(changes)}</div>` : ""}
       </div>${flow}</div>`;
 
+    placeCamDock();
     if (station) {
       bindFlow({ load: () => loadOnLaser(`/api/jobs/${job.id}/load`), markUrl: `/api/jobs/${job.id}/mark`,
         needsReason: job.already_marked, st, templateId: job.template.id, pens: job.template.pen_adjust || [] });
@@ -2180,6 +2947,8 @@ function attemptsTable(rows) {
 
 const shortVal = (v) => { const s = v == null ? "" : String(v); return s.length > 160 ? s.slice(0, 157) + "…" : s; };
 function changesTable(rows) {
+  // Without the order status its automatic changes (Bereit → In Arbeit → Erledigt) are only noise.
+  if (!ORDER_STATUS_ON) rows = rows.filter((c) => !(c.area === "order" && c.field === "status"));
   if (!rows.length) return `<p class="muted">${t("noChanges")}</p>`;
   return `<table class="changes"><thead><tr><th>${t("time")}</th><th>${t("user")}</th><th>${t("area")}</th><th>${t("subject")}</th><th>${t("field")}</th><th>${t("oldNew")}</th><th>${t("note")}</th></tr></thead><tbody>
     ${rows.map((c) => {
@@ -2290,13 +3059,13 @@ async function viewTemplates() {
   const names = Object.keys(groups).sort((a, b) => a.localeCompare(b));
   const parts = (name) => data.part_types.filter((p) => p.template_name === name).map((p) => p.part_type);
   main.innerHTML = `<div class="card"><h1>${t("nav.templates")}</h1>
-      ${names.length ? `<table class="tpllist"><thead><tr><th>${t("template")}</th><th>${t("tplActiveV")}</th><th>${t("tplNewest")}</th>
+      ${names.length ? `<table class="tpllist"><thead><tr><th>${t("template")}</th><th>${t("tplVersion")}</th>
         <th>${t("partTypes")}</th><th>${t("fieldsCount")}</th><th></th></tr></thead><tbody>
         ${names.map((n) => {
           const vs = groups[n], newest = vs[0], act = vs.find((v) => v.active);
+          // One version column: the newest and its state; the active one only when it is an older one.
           return `<tr class="click" data-open="${newest.id}"><td><b>${esc(n)}</b></td>
-            <td>${act ? `v${act.version}` : `<span class="muted">${t("tplNone")}</span>`}</td>
-            <td>v${newest.version} ${stateChip(newest)}</td>
+            <td>v${newest.version} ${stateChip(newest)}${act && act !== newest ? ` <span class="muted small-text">(${tf("tplActiveIs", { v: act.version })})</span>` : ""}</td>
             <td>${esc(parts(n).join(", ")) || `<span class="muted">—</span>`}</td>
             <td>${newest.fields.length}</td>
             <td><a class="btn small" href="#/templates/${newest.id}">${t("tplOpen")}</a></td></tr>`;
@@ -2308,8 +3077,9 @@ async function viewTemplates() {
           <label class="row" style="gap:8px"><input type="checkbox" name="assign_part_types" value="true">${t("takePartTypes")}</label>
           <button class="primary">${t("upload")}</button></form>
         <p class="muted small-text">${esc(t("placeholderHint"))}</p></div>
-      <div class="card"><h2>${t("testTpl")}</h2><p class="muted">${t("testTplHint")}</p><button id="testTpl">${t("testTpl")}</button></div>
-      ${names.length ? `<div class="card"><h2>${t("dxfTitle")}</h2><p class="muted">${t("dxfHint")}</p><a class="btn" href="#/templates/dxf">${t("dxfCard")} …</a></div>` : ""}
+      <details class="card more"><summary><h2>${t("more")}</h2></summary>
+        <h3>${t("testTpl")}</h3><p class="muted">${t("testTplHint")}</p><button id="testTpl">${t("testTpl")}</button>
+        ${names.length ? `<h3>${t("dxfTitle")}</h3><p class="muted">${t("dxfHint")}</p><a class="btn" href="#/templates/dxf">${t("dxfCard")} …</a>` : ""}</details>
     </div>`;
   main.querySelectorAll("tr[data-open]").forEach((tr) => (tr.onclick = (e) => {
     if (!e.target.closest("a")) location.hash = "#/templates/" + tr.dataset.open;
@@ -2326,7 +3096,7 @@ async function viewTemplates() {
 /* ------------------------------------------------------------ templates: one version, step by step */
 
 function fieldProblem(f, probs) {
-  if (!f.source_column) return t("needSource");
+  if (!f.source_column) return "";  // fixed text: marked as it is in the .ezd
   if (f.variable === 1) return t("isVariable");
   const p = probs[f.object_name];
   if (p && f.variable == null && /^confirm/.test(p)) return t("needConfirm");
@@ -2355,59 +3125,77 @@ async function viewTemplate(id) {
   const activeV = versions.find((v) => v.active);
   const parts = data.part_types.filter((p) => p.template_name === tp.name).map((p) => p.part_type);
   const probs = tp.problems || {};
-  const allConfirmed = tp.fields.length && tp.fields.every((f) => f.variable === 0 || f.variable === 1);
+  const allConfirmed = tp.fields.length && tp.fields.filter((f) => f.source_column).every((f) => f.variable === 0 || f.variable === 1);
   const gp = generalProblems(tp);
   const lay = [["plate_width_mm", "plateW"], ["plate_height_mm", "plateH"], ["gap_mm", "gap"], ["max_cols", "maxCols"], ["max_rows", "maxRows"]];
   const insp = tp.inspection || {};
 
+  // Hints in the advanced part (layout, pens): counted on its toggle, so they are not missed while it is closed.
+  const penHints = (tp.pen_table || []).filter((r) => r.disabled).length;
+  const advHints = (tp.layout_warnings || []).length + penHints;
+  const advOpen = localStorage.getItem("tplAdv") === "1";
   main.innerHTML = `<p><a href="#/templates">${t("tplAll")}</a></p>
     <div class="card"><div class="jobhead"><h1>${esc(tp.name)} v${tp.version}</h1>${stateChip(tp)}</div>
       <div class="row versions"><span class="muted">${t("versions")}:</span>
         ${versions.map((v) => `<a class="vchip${v.id === tp.id ? " cur" : ""}" href="#/templates/${v.id}" ${v.id === tp.id ? 'aria-current="page"' : ""}>v${v.version}${v.active ? " (" + t("active") + ")" : ""}</a>`).join("")}
         <span class="spacer"></span>
-        <label class="btn small">${t("tplNewVersion")}<input type="file" id="nvFile" accept=".ezd,.zip" hidden></label>
-        <a class="btn small" href="#/templates/dxf/${tp.id}">${t("dxfAddBtn")}</a>
-        <a class="btn small" href="/api/templates/${tp.id}/export">${t("exportTpl")} (.zip)</a></div></div>
-    <div class="work tpledit"><div>
+        <label class="btn small">${t("tplNewVersion")}<input type="file" id="nvFile" accept=".ezd,.zip" hidden></label></div>
+      ${tp.active ? "" : `<div class="warn${gp.length ? "" : " ok"}" style="margin-top:12px">${gp.length
+        ? `<b>${t("tplNotYetActive")}</b><ul class="todo">${gp.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
+        : `<b>${t("tplActivatesOnSave")}</b>`}
+        ${activeV ? `<p class="muted small-text">${tf("olderActive", { v: activeV.version })}</p>` : ""}</div>`}</div>
+    <div class="work tpledit${advOpen ? " adv-on" : ""}"><div>
       <section class="card">${stepHead(1, "tplStep1")}
         <p><span class="val">${esc(tp.ezd_file)}</span> <span class="muted small-text">(${esc(tp.file_hash.slice(0, 12))})</span></p>
         ${probs.file ? `<div class="warn bad">${esc(/missing/.test(probs.file) ? t("probFileMissing") : t("probFileChanged"))}</div>` : ""}
         ${tp.fields_read ? "" : `<div class="warn">${esc(t("fieldsPendingHint"))}</div>`}
         ${insp.renamed && insp.renamed.length ? `<p class="muted small-text">${esc(tf("renamedNote", { names: insp.renamed.join(", ") }))}${insp.original ? " " + esc(tf("originalKept", { file: insp.original })) : ""}</p>` : ""}
         ${insp.naming ? `<div class="warn">${esc(tf("namingFailed", { msg: insp.naming }))}</div>` : ""}
-        <button id="reread" class="small">${tp.fields_read ? t("reread") : t("readFields")}</button></section>
+        <div class="row"><button id="reread" class="small">${tp.fields_read ? t("reread") : t("readFields")}</button>
+          ${(tp.inspection || {}).entities ? `<a class="btn small" href="#/templates/edit/${tp.id}">${t("edBtn")} …</a>` : ""}</div></section>
       <section class="card">${stepHead(2, "tplStep2")}
         ${tp.fields_read && !tp.fields.length ? `<div class="warn bad">${esc(t("noFields"))}</div>` : ""}
         ${tp.fields_read ? "" : `<p class="muted">${t("fieldsAfterRead")}</p>`}
-        ${tp.fields.length ? `<table class="fields"><thead><tr><th>${t("object")}</th><th>${t("sourceCol")}</th><th>${t("maxLen")}</th><th>${t("required")}</th><th>${t("kind")}</th></tr></thead><tbody>
+        ${tp.fields.length ? `<table class="fields"><thead><tr><th>${t("object")}</th><th>${t("sourceCol")}</th><th class="adv">${t("maxLen")}</th><th class="adv">${t("required")}</th><th class="adv">${t("kind")}</th></tr></thead><tbody>
         ${tp.fields.map((f) => { const p = fieldProblem(f, probs); return `<tr data-obj="${esc(f.object_name)}" data-var="${f.variable == null ? "" : f.variable}">
-          <td><b>${esc(f.object_name)}</b><div class="muted small-text" title="${t("example")}">${esc(f.example || "")}</div>${objInfoHtml((tp.object_info || {})[f.object_name])}</td>
-          <td><input name="source_column" list="srcCols" value="${esc(f.source_column || "")}" aria-label="${t("sourceCol")} ${esc(f.object_name)}">
-            ${p ? `<div class="err">${esc(p)}</div>` : ""}</td>
-          <td><input name="max_length" type="number" min="1" style="width:96px" value="${f.max_length == null ? "" : f.max_length}" aria-label="${t("maxLen")}"></td>
-          <td><input name="required" type="checkbox" ${f.required ? "checked" : ""} aria-label="${t("required")}"></td>
-          <td><select name="kind" aria-label="${t("kind")}">${["text", "datamatrix", "qr"].map((k) => `<option ${k === f.kind ? "selected" : ""}>${k}</option>`).join("")}</select></td></tr>`; }).join("")}
+          <td><b>${esc(f.object_name)}</b><div class="muted small-text" title="${t("example")}">${esc(f.example || "")}</div><div class="adv">${objInfoHtml((tp.object_info || {})[f.object_name])}</div></td>
+          <td><input name="source_column" list="srcCols" value="${esc(f.source_column || "")}" placeholder="${t("fixedTextHint")}" aria-label="${t("sourceCol")} ${esc(f.object_name)}">
+            ${p ? `<div class="err">${esc(p)}</div>` : f.source_column ? "" : `<div class="muted small-text">${t("fixedText")}</div>`}</td>
+          <td class="adv"><input name="max_length" type="number" min="1" style="width:96px" value="${f.max_length == null ? "" : f.max_length}" aria-label="${t("maxLen")}"></td>
+          <td class="adv"><input name="required" type="checkbox" ${f.required ? "checked" : ""} aria-label="${t("required")}"></td>
+          <td class="adv"><select name="kind" aria-label="${t("kind")}">${["text", "datamatrix", "qr"].map((k) => `<option ${k === f.kind ? "selected" : ""}>${k}</option>`).join("")}</select></td></tr>`; }).join("")}
         </tbody></table>
         ${(tp.object_warnings || []).length ? `<div class="warn"><ul class="todo">${tp.object_warnings.map((w) => `<li>${esc(objWarnText(w))}</li>`).join("")}</ul></div>` : ""}
         <p class="muted small-text">${esc(t("composedHint"))}</p>
         <label class="row confirm"><input type="checkbox" id="confirmVar" ${allConfirmed ? "checked" : ""}>${t("confirmVar")}</label>` : ""}
         <datalist id="srcCols">${src.columns.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></section>
-      <section class="card">${stepHead(3, "tplStep3")}<p class="muted">${t("layoutHint")}</p>
-        <div class="row">${lay.map(([k, l]) => `<label>${t(l)}<br><input class="lay" name="${k}" type="number" min="0" step="any" style="width:110px" value="${tp[k] == null ? "" : tp[k]}"></label>`).join("")}</div>
-        <p style="margin-top:10px">${tp.layout ? `<b>${tp.layout.capacity} ${t("perRun")}</b> (${tp.layout.cols} × ${tp.layout.rows})` : `<span class="muted">${t("noPlateSize")}</span>`}</p>
-        ${(tp.layout_warnings || []).length ? `<div class="warn"><b>${t("layoutWarn")}</b>${warnList(tp.layout_warnings)}<p class="muted small-text">${t("layoutWarnHint")}</p></div>` : ""}</section>
-      ${penCard(tp)}
-      <section class="card">${stepHead(4, "tplStep4")}
+      <section class="card">${stepHead(3, "tplStep4")}
         <p class="pchips">${parts.length ? parts.map((p) => `<span class="pchip">${esc(p)}<button type="button" class="small icon prm" data-pt="${esc(p)}" aria-label="${t("removeAssign")}: ${esc(p)}" title="${t("removeAssign")}">×</button></span>`).join("") : `<span class="muted">${t("partTypesNone")}</span>`}</p>
         <form id="pf" class="row"><input name="pt" list="allParts" placeholder="${t("part")}" aria-label="${t("part")}" autocomplete="off" required><button class="small">${t("partTypeAssign")}</button></form>
         <datalist id="allParts">${[...new Set(data.part_types.map((p) => p.part_type))].filter((p) => !parts.includes(p)).map((p) => `<option value="${esc(p)}">`).join("")}</datalist></section>
-      <section class="card">${stepHead(5, "tplStep5")}
-        ${tp.active ? `<p>${t("isActive")}</p>` : gp.length ? `<ul class="todo">${gp.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p>${t("readyToActivate")}</p>`}
-        ${!tp.active && activeV ? `<p class="muted">${tf("olderActive", { v: activeV.version })}</p>` : ""}</section>
+      <button type="button" id="advToggle" class="advtoggle" aria-expanded="${advOpen}">${advOpen ? "▾" : "▸"} ${t("tplAdvanced")}${advHints ? ` <span class="badge b-Unknown">${tf("tplAdvHints", { n: advHints })}</span>` : ""}</button>
+      <div class="adv">
+        <p class="muted small-text">${t("tplAdvancedHint")}</p>
+        <section class="card"><h2>${t("tplStep3")}</h2><p class="muted">${t("layoutHint")}</p>
+          <div class="row">${lay.map(([k, l]) => `<label>${t(l)}<br><input class="lay" name="${k}" type="number" min="0" step="any" style="width:110px" value="${tp[k] == null ? "" : tp[k]}"></label>`).join("")}</div>
+          <p style="margin-top:10px">${tp.layout ? `<b>${tp.layout.capacity} ${t("perRun")}</b> (${tp.layout.cols} × ${tp.layout.rows})` : `<span class="muted">${t("noPlateSize")}</span>`}</p>
+          ${(tp.layout_warnings || []).length ? `<div class="warn"><b>${t("layoutWarn")}</b>${warnList(tp.layout_warnings)}<p class="muted small-text">${t("layoutWarnHint")}</p></div>` : ""}</section>
+        ${penCard(tp)}
+        <section class="card"><h2>${t("tplMoreTitle")}</h2><div class="row">
+          <a class="btn small" href="#/templates/dxf/${tp.id}">${t("dxfAddBtn")}</a>
+          <a class="btn small" href="/api/templates/${tp.id}/export">${t("exportTpl")} (.zip)</a></div></section>
+      </div>
     </div>
     <aside class="card side"><h2>${t("preview")}</h2><img class="preview tplPreview" src="/api/templates/${tp.id}/preview?ts=${Date.now()}" alt="${t("preview")}"></aside></div>
     <div class="savebar"><span id="dirty" class="muted"></span><span class="spacer"></span>
-      <button id="save">${t("save")}</button>${tp.active ? "" : `<button id="saveAct" class="primary">${t("saveActivate")}</button>`}</div>`;
+      <button id="save" class="primary">${t("save")}</button></div>`;
+  $("#advToggle").onclick = () => {
+    const on = !$(".tpledit").classList.contains("adv-on");
+    $(".tpledit").classList.toggle("adv-on", on);
+    localStorage.setItem("tplAdv", on ? "1" : "0");
+    $("#advToggle").setAttribute("aria-expanded", on);
+    $("#advToggle").firstChild.textContent = (on ? "▾" : "▸") + " " + t("tplAdvanced");
+  };
 
   let dirty = false;
   main.oninput = (e) => { if (e.target.closest(".tpledit") && !e.target.closest("#pf")) { dirty = true; $("#dirty").textContent = t("unsaved"); } };
@@ -2432,11 +3220,17 @@ async function viewTemplate(id) {
     if (tp.fields.length) await api("PUT", `/api/templates/${tp.id}/fields`, collect());
     await api("PUT", `/api/templates/${tp.id}/layout`, body);
   };
-  $("#save").onclick = run(async () => { await save(); toast(t("saved")); viewTemplate(tp.id); });
-  if ($("#saveAct")) $("#saveAct").onclick = run(async () => {
+  // One button: saving a version that is not active also activates it once nothing stops it (what still
+  // does is listed at the top after saving).
+  $("#save").onclick = run(async () => {
     await save();
-    try { await api("POST", `/api/templates/${tp.id}/activate`); toast(t("activated")); }
-    finally { viewTemplate(tp.id); }
+    try {
+      if (tp.active) toast(t("saved"));
+      else {
+        try { await api("POST", `/api/templates/${tp.id}/activate`); toast(t("savedActivated")); }
+        catch (e) { if (e.status !== 422) throw e; toast(t("savedNotActive"), 6000); }
+      }
+    } finally { viewTemplate(tp.id); }
   });
   $("#reread").onclick = run(async () => {
     if (dirty) await save();
@@ -2470,6 +3264,164 @@ async function viewTemplate(id) {
 }
 
 /* ------------------------------------------------------------ templates: DXF -> new version */
+
+/* ------------------------------------------------------------ templates: the editor (a new version) */
+
+async function viewTplEdit(baseId) {
+  const here = current;
+  const data = await api("GET", "/api/templates");
+  if (left(here)) return;
+  const tp = data.templates.find((x) => String(x.id) === String(baseId));
+  if (!tp) { location.hash = "#/templates"; return; }
+  const next = Math.max(...data.templates.filter((x) => x.name === tp.name).map((x) => x.version)) + 1;
+  const ents = (tp.inspection || {}).entities || [];
+  const fields = Object.fromEntries(tp.fields.map((f) => [f.object_name, f]));
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const geo = (b) => b ? { x: r2((b[0] + b[2]) / 2), y: r2((b[1] + b[3]) / 2), w: r2(b[2] - b[0]), h: r2(b[3] - b[1]) } : null;
+  const objs = ents.map((e) => ({ index: e.index, name: e.name || "", text: !!e.text, pen: e.pen, g: geo(e.box),
+    value: e.name && fields[e.name] ? (fields[e.name].example || "") : "", src: e.name && fields[e.name] ? fields[e.name].source_column : null }));
+  let added = [];
+  const main = $("#main");
+  const num = (cls, val, extra = "") => `<input class="${cls}" type="number" step="any" style="width:86px" value="${val == null ? "" : val}" ${extra}>`;
+  const row = (o, i) => {
+    const off = o.name ? "" : "disabled";
+    const g = o.g || {};
+    return `<tr data-i="${i}">
+      <td><input class="eName" value="${esc(o.name)}" placeholder="${esc(t("edUnnamed"))}" pattern="[A-Za-z0-9_\\-]+" title="${t("nameRule")}" style="width:130px"></td>
+      <td>${o.text ? `<input class="eText" value="${esc(o.value)}" style="width:170px" ${off}>${o.src ? `<div class="muted small-text">${esc(tf("edMapped", { src: o.src }))}</div>` : ""}` : `<span class="muted">${t("edNotText")}</span>`}</td>
+      <td>${num("eX", g.x, o.g ? off : "disabled")}</td><td>${num("eY", g.y, o.g ? off : "disabled")}</td>
+      <td>${num("eW", g.w, o.g ? off + ' min="0"' : "disabled")}</td><td>${num("eH", g.h, o.g ? off + ' min="0"' : "disabled")}</td>
+      <td>${num("eA", "", (o.g ? off : "disabled") + ' placeholder="0"')}</td>
+      <td><input class="ePen" type="number" min="0" max="255" step="1" style="width:64px" value="${o.pen == null ? "" : o.pen}" ${off}></td>
+      <td><input class="eDel" type="checkbox" aria-label="${t("edDel")}" ${off}></td></tr>`;
+  };
+  main.innerHTML = `<p><a href="#/templates/${tp.id}">← ${esc(tp.name)} v${tp.version}</a> · <a href="#/templates">${t("tplAll")}</a></p>
+    <div class="work tpledit"><div>
+      <div class="card"><h1>${t("edTitle")}: ${esc(tp.name)} v${tp.version}</h1><p class="muted">${esc(tf("edHint", { v: next }))}</p>
+        ${ents.length ? "" : `<div class="warn bad">${esc(t("edNoSizes"))}</div>`}
+        <div class="scrollx"><table class="fields edtable"><thead><tr><th>${t("edName")}</th><th>${t("edText")}</th><th>${t("edX")}</th><th>${t("edY")}</th>
+          <th>${t("edW")}</th><th>${t("edH")}</th><th>${t("edTurn")}</th><th>${t("edPen")}</th><th>${t("edDel")}</th></tr></thead>
+          <tbody id="edRows">${objs.map(row).join("")}</tbody><tbody id="edNew"></tbody></table></div>
+        <p class="muted small-text">mm · ${t("edApprox")}</p>
+        <label class="row confirm"><input type="checkbox" id="edRatio" checked>${t("edKeepRatio")}</label></div>
+      <div class="card"><h2>${t("edAdd")}</h2><p class="muted small-text">${esc(t("edAddHint"))}</p>
+        <form id="edAddF" class="row" style="align-items:flex-end;flex-wrap:wrap">
+          <label>${t("edName")}<br><input name="name" required pattern="[A-Za-z0-9_\\-]+" title="${t("nameRule")}" style="width:130px"></label>
+          <label>${t("edText")}<br><input name="text" required style="width:200px"></label>
+          <label>${t("edX")}<br>${num("", 0, 'name="x"')}</label><label>${t("edY")}<br>${num("", 0, 'name="y"')}</label>
+          <label>${t("edAddH")}<br>${num("", "", 'name="height" min="0.1" placeholder="—"')}</label>
+          <label>${t("edPen")}<br><input name="pen" type="number" min="0" max="255" step="1" style="width:64px" value="${(tp.pens || [0])[0] || 0}"></label>
+          <button class="small">${t("edAddBtn")}</button></form></div>
+      <div class="card"><div id="edOut" class="muted">${t("edNoChanges")}</div><p class="muted small-text">${esc(t("edCheckNote"))}</p></div>
+    </div>
+    <aside class="card side"><h2>${t("preview")}</h2><img class="preview tplPreview" id="edImg" alt="${t("preview")}" src="/api/templates/${tp.id}/preview?ts=${Date.now()}"></aside></div>
+    <div class="savebar"><span id="edCount" class="muted"></span><span class="spacer"></span>
+      <button id="edReset">${t("edReset")}</button><button id="edSave" class="primary" disabled>${t("edSave")}</button></div>`;
+
+  const val = (tr, cls) => { const i = tr.querySelector("." + cls); return i && !i.disabled ? i.value.trim() : ""; };
+  const nval = (tr, cls) => { const v = val(tr, cls); return v === "" ? null : Number(v.replace(",", ".")); };
+  // The changes, in the order the agent applies them: names first, then text, size, turn, place, pen, delete.
+  const ops = () => {
+    const out = [];
+    main.querySelectorAll("#edRows tr").forEach((tr) => {
+      const o = objs[Number(tr.dataset.i)];
+      const name = val(tr, "eName");
+      if (!o.name && name) out.push({ op: "name", index: o.index, to: name });
+      else if (o.name && name && name !== o.name) out.push({ op: "rename", name: o.name, to: name });
+      const cur = name || o.name;
+      if (!cur) return;
+      if (tr.querySelector(".eDel").checked) { out.push({ op: "delete", name: cur }); return; }
+      if (o.text && val(tr, "eText") && val(tr, "eText") !== o.value) out.push({ op: "text", name: cur, text: val(tr, "eText") });
+      if (o.g) {
+        const w = nval(tr, "eW"), h = nval(tr, "eH");
+        const sx = w && o.g.w ? w / o.g.w : 1, sy = h && o.g.h ? h / o.g.h : 1;
+        if (Math.abs(sx - 1) > 1e-6 || Math.abs(sy - 1) > 1e-6) out.push({ op: "scale", name: cur, sx: r2(sx * 1e4) / 1e4, sy: r2(sy * 1e4) / 1e4 });
+        const a = nval(tr, "eA");
+        if (a) out.push({ op: "rotate", name: cur, angle: a });
+        const x = nval(tr, "eX"), y = nval(tr, "eY");
+        const dx = x == null ? 0 : r2(x - o.g.x), dy = y == null ? 0 : r2(y - o.g.y);
+        if (dx || dy) out.push({ op: "move", name: cur, dx, dy });
+      }
+      const pen = nval(tr, "ePen");
+      if (pen != null && pen !== o.pen) out.push({ op: "pen", name: cur, pen });
+    });
+    return out.concat(added.map((a) => Object.assign({ op: "add_text" }, a)));
+  };
+
+  let imgUrl = null, timer = null, seq = 0;
+  const check = async () => {
+    const list = ops(), mine = ++seq;
+    $("#edCount").textContent = list.length ? tf("edChanges", { n: list.length }) : "";
+    $("#edSave").disabled = !list.length;
+    if (!list.length) {
+      $("#edOut").textContent = t("edNoChanges");
+      $("#edImg").src = `/api/templates/${tp.id}/preview?ts=${Date.now()}`;
+      return;
+    }
+    try {
+      const out = await api("POST", `/api/templates/${tp.id}/edit/check`, { ops: list });
+      if (mine !== seq || left(here)) return;
+      const fmt = (v) => (typeof v === "number" ? v.toLocaleString(lang === "de" ? "de-DE" : "en-GB", { maximumFractionDigits: 3 }) : v);
+      const opLine = (o) => tf("op." + o.op, Object.fromEntries(Object.entries(Object.assign({ i: o.index }, o)).map(([k, v]) => [k, esc(String(fmt(v)))])));
+      $("#edOut").innerHTML = `<ul class="todo">${out.ops.map((o) => `<li>${opLine(o)}</li>`).join("")}</ul>${out.warnings.length ? `<div class="warn"><b>${t("layoutWarn")}</b>${warnList(out.warnings)}</div>` : ""}`;
+      if (imgUrl) URL.revokeObjectURL(imgUrl);
+      imgUrl = URL.createObjectURL(new Blob([out.svg], { type: "image/svg+xml" }));
+      $("#edImg").src = imgUrl;
+    } catch (e) {
+      if (mine === seq) $("#edOut").innerHTML = `<div class="err">${esc(e.message)}</div>`;
+    }
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(check, 350); };
+  const rows = $("#edRows");
+  rows.addEventListener("input", (e) => {
+    const tr = e.target.closest("tr");
+    const o = objs[Number(tr.dataset.i)];
+    if (e.target.classList.contains("eName") && !o.name) {  // naming an unnamed object unlocks its row
+      const on = !!e.target.value.trim();
+      const geoCls = ["eX", "eY", "eW", "eH", "eA"];
+      tr.querySelectorAll("input:not(.eName)").forEach((i) => {
+        i.disabled = !on || (!o.g && geoCls.some((c) => i.classList.contains(c)));
+      });
+    }
+    if ($("#edRatio").checked && o.g && (e.target.classList.contains("eW") || e.target.classList.contains("eH"))) {
+      const v = Number(e.target.value.replace(",", "."));
+      if (v > 0) {
+        const f = v / (e.target.classList.contains("eW") ? o.g.w : o.g.h);
+        const other = tr.querySelector(e.target.classList.contains("eW") ? ".eH" : ".eW");
+        other.value = r2((e.target.classList.contains("eW") ? o.g.h : o.g.w) * f);
+      }
+    }
+    tr.classList.toggle("del", tr.querySelector(".eDel").checked);
+    later();
+  });
+  rows.addEventListener("change", later);
+  const drawAdded = () => {
+    $("#edNew").innerHTML = added.map((a, i) => `<tr class="added"><td><b>${esc(a.name)}</b> <span class="badge b-Open">${t("edAdded")}</span></td>
+      <td>${esc(a.text)}</td><td>${fmtMm(a.x)}</td><td>${fmtMm(a.y)}</td><td></td><td>${a.height ? fmtMm(a.height) : "—"}</td><td></td><td>${a.pen}</td>
+      <td><button type="button" class="small icon" data-rm="${i}" aria-label="${t("edDel")}">×</button></td></tr>`).join("");
+  };
+  $("#edNew").onclick = (e) => { const b = e.target.closest("[data-rm]"); if (b) { added.splice(Number(b.dataset.rm), 1); drawAdded(); check(); } };
+  $("#edAddF").onsubmit = (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const n = (v) => (v === "" ? null : Number(String(v).replace(",", ".")));
+    const a = { name: f.name.value.trim(), text: f.text.value, x: n(f.x.value) || 0, y: n(f.y.value) || 0, pen: n(f.pen.value) || 0 };
+    if (n(f.height.value)) a.height = n(f.height.value);
+    added.push(a);
+    f.name.value = ""; f.text.value = "";
+    drawAdded();
+    check();
+  };
+  $("#edReset").onclick = () => viewTplEdit(baseId);
+  $("#edSave").onclick = run(async () => {
+    const list = ops();
+    if (!list.length) return;
+    await ensureConnected();
+    const out = await api("POST", `/api/templates/${tp.id}/edit`, { ops: list });
+    toast(tf("edDone", { name: out.name, v: out.version }), 8000);
+    location.hash = "#/templates/" + out.id;
+  });
+}
 
 async function viewDxf(baseId) {
   const here = current;
@@ -2541,6 +3493,301 @@ async function viewDxf(baseId) {
 
 /* ------------------------------------------------------------ station */
 
+/* ------------------------------------------------------------ buttons, switches, end switches */
+/* Which input of the controller board is which button, switch or end switch on the machine
+   (laser.io_signals, common/io_signals.py). Assigned by pressing each one while the inputs are
+   watched; taken over by the laser at once and saved in the settings. */
+
+Object.assign(T.de, {
+  "door.closed": "Tür zu", "door.open": "Tür offen", "door.moving": "Tür fährt", "door.stuck": "Tür hängt",
+  "door.fault": "Tür-Endschalter widersprüchlich",
+  sigTitle: "Tasten und Schalter", sigHint: "Welcher Eingang der Laser-Steuerkarte welches Signal ist. Zum Zuordnen die Taste drücken, während die Eingänge beobachtet werden. An der XL-BOX gehen Bedienfeld und Tür-Sensoren zuerst an die Steuerung der XL-BOX; was davon an der Laser-Steuerkarte ankommt, hängt von der Verdrahtung ab (Startsignal nach geschlossener Tür, Eingänge IN1–IN10 am Stecker J15). Jedes Signal einfach ausprobieren – was nicht ankommt, wird als „nicht an der Steuerkarte“ vermerkt. Nur Anzeige und Sperre im Portal – NOT-AUS und Türsicherung bleiben fest verdrahtet.",
+  "sig.door_closed": "Tür zu (Endschalter)", "sig.door_open": "Tür offen (Endschalter)", "sig.start": "Start-Taste",
+  "sig.stop": "Stopp-Taste", "sig.auto_door": "Tür-Modus Automatik", "sig.safety": "NOT-AUS / Sicherheitskreis",
+  "sig.focus_up": "Säule/Fokus hoch", "sig.focus_down": "Säule/Fokus runter",
+  sigInput: "Eingang", sigState: "Jetzt", sigAssign: "Zuordnen", sigRemove: "Entfernen", sigCustom: "Eigenes Signal …",
+  sigNotOnBoard: "nicht an der Steuerkarte", sigUnassigned: "—", sigActive: "aktiv", sigInactive: "nicht aktiv",
+  sigNotNormal: "nicht in Arbeitsstellung", sigReady: "Bereit", sigDone: "Fertig", sigNoChange: "Noch keine Änderung …",
+  sigChanged: "Geändert: Eingang {list}",
+  "sigStep.door": "Tür-Endschalter zuordnen", "sigStep.start": "Start-Taste zuordnen", "sigStep.stop": "Stopp-Taste zuordnen",
+  "sigStep.auto_door": "Auto-Tür-Schalter zuordnen", "sigStep.safety": "NOT-AUS zuordnen", "sigStep.focus_up": "Fokus hoch zuordnen",
+  "sigStep.focus_down": "Fokus runter zuordnen", "sigStep.custom": "Eigenes Signal zuordnen",
+  "sigPrep.door": "Die Tür ganz öffnen und offen lassen. Türweg frei halten. Dann „Bereit“.",
+  "sigAct.door": "Jetzt die Tür schließen (Taste Tür). Wenn sie ganz zu ist: „Fertig“.",
+  "sigPrep.button": "Nichts drücken. Dann „Bereit“.",
+  "sigAct.button": "Jetzt die Taste „{name}“ einmal drücken, etwa eine halbe Sekunde halten, loslassen. Warten, bis die Maschine fertig ist (die Tür kann zu- und wieder auffahren). Dann „Fertig“.",
+  "sigPrep.start": "SIC Laser PC muss geschlossen sein und im Portal kein Auftrag geladen. Ausschuss einlegen, Tür-Modus Automatik (blaue Lampe an). Nichts drücken, dann „Bereit“. Nach Start schließt die XL-BOX die Tür und gibt erst dann das Startsignal.",
+  "sigPrep.auto_door": "Tür-Modus auf Hand stellen (Modus-Lampe aus). Dann „Bereit“.",
+  "sigAct.auto_door": "Jetzt den Wahlschalter nach links drehen: Automatik (blaue Lampe an). Dann „Fertig“.",
+  "sigPrep.safety": "NOT-AUS entriegelt lassen. Dann „Bereit“.",
+  "sigAct.safety": "Jetzt NOT-AUS drücken und gedrückt lassen. Dann „Fertig“ (danach wieder entriegeln).",
+  "sigPrep.switch": "Den Schalter „{name}“ in die eine Stellung bringen. Dann „Bereit“.",
+  "sigAct.switch": "Jetzt den Schalter „{name}“ umlegen. Dann „Fertig“.",
+  sigNone: "Kein Eingang hat sich geändert. Das Signal geht nicht an die Steuerkarte – die Maschine regelt es selbst. So vermerken?",
+  sigNoneSave: "Ja, nicht an der Steuerkarte", sigUnclear: "Mehrere Eingänge haben sich geändert ({list}). Bitte noch einmal, und nur die eine Taste oder Tür bewegen.",
+  sigStayed: "Eingang {n} hat sich geändert und ist so geblieben: das ist ein Schalter, keine Taste. Noch einmal versuchen?",
+  sigWentBack: "Eingang {n} ist wieder zurückgegangen: das ist eine Taste, kein Schalter. Noch einmal versuchen?",
+  sigWhich: "Welcher Eingang ist es?", sigPick: "Eingang {n}",
+  sigDoorOne: "Nur Eingang {n} hat sich geändert. Wann – gleich beim Losfahren der Tür oder erst, als sie ganz zu war?",
+  sigDoorStart: "Beim Losfahren (Endschalter „offen“)", sigDoorEnd: "Als sie ganz zu war (Endschalter „zu“)",
+  sigNormalQ: "In welcher Stellung muss „{name}“ für die normale Arbeit stehen?", sigNormalOn: "EIN", sigNormalOff: "AUS",
+  sigNormalNow: "So wie jetzt", sigNormalBefore: "So wie vorher", sigNormalAny: "Egal",
+  sigConfirm: "Speichern: {what}", sigSaved: "Gespeichert. Gilt sofort.",
+  sigCustomName: "Name des Signals (z. B. Absaugung läuft)", sigCustomKind: "Was ist „{name}“?",
+  sigKindButton: "Taste (geht von selbst zurück)", sigKindSwitch: "Schalter (bleibt stehen)",
+  sigTravel: "Fahrzeit {s} s",
+  "sigwarn.door_not_reopened": "Die Tür ist nach dem Markieren zu geblieben, obwohl der Wahlschalter auf Automatik steht. Der Tastenkasten hat das Ende des Markierens wohl nicht gesehen (Signal „Zyklus läuft“, Einstellung laser.cycle_output_bit). Tür mit der Taste öffnen.",
+  "sigwarn.door_stuck": "Die Tür hängt zwischen auf und zu. Nicht in den Türweg greifen. Druckluft (mind. 5 bar) prüfen; blinkt die Modus-Lampe: START quittiert die Störung.",
+  "sigwarn.door_fault": "Beide Tür-Endschalter melden gleichzeitig. Endschalter oder Verkabelung prüfen.",
+  "sigwarn.auto_door_not_normal": "Tür im Handbetrieb (Modus-Lampe aus): Start schließt die Tür nicht. Wahlschalter nach links drehen.",
+  "sigwarn.safety_not_normal": "NOT-AUS gedrückt oder Sicherheitskreis offen.",
+  "sigwarn.other": "{name}: nicht in Arbeitsstellung.",
+});
+Object.assign(T.en, {
+  "door.closed": "Door closed", "door.open": "Door open", "door.moving": "Door moving", "door.stuck": "Door stuck",
+  "door.fault": "Door end switches disagree",
+  sigTitle: "Buttons and switches", sigHint: "Which input of the laser controller is which signal. To assign one, press it while the inputs are watched. On the XL-BOX the panel and the door sensors go to the XL-BOX's own controller first; what reaches the laser controller depends on the wiring (the start signal once the door is closed, inputs IN1–IN10 on connector J15). Just try each signal – those that do not arrive are noted as “not on the controller”. Display and lock-out in the portal only – emergency stop and door interlock stay hard-wired.",
+  "sig.door_closed": "Door closed (end switch)", "sig.door_open": "Door open (end switch)", "sig.start": "Start button",
+  "sig.stop": "Stop button", "sig.auto_door": "Door mode automatic", "sig.safety": "Emergency stop / safety circuit",
+  "sig.focus_up": "Column/focus up", "sig.focus_down": "Column/focus down",
+  sigInput: "Input", sigState: "Now", sigAssign: "Assign", sigRemove: "Remove", sigCustom: "Custom signal …",
+  sigNotOnBoard: "not on the controller", sigUnassigned: "—", sigActive: "active", sigInactive: "not active",
+  sigNotNormal: "not in working position", sigReady: "Ready", sigDone: "Done", sigNoChange: "No change yet …",
+  sigChanged: "Changed: input {list}",
+  "sigStep.door": "Assign the door end switches", "sigStep.start": "Assign the Start button", "sigStep.stop": "Assign the Stop button",
+  "sigStep.auto_door": "Assign the auto door switch", "sigStep.safety": "Assign the emergency stop", "sigStep.focus_up": "Assign Focus up",
+  "sigStep.focus_down": "Assign Focus down", "sigStep.custom": "Assign a custom signal",
+  "sigPrep.door": "Open the door fully and leave it open. Keep the door's path clear. Then Ready.",
+  "sigAct.door": "Now close the door (Door button). When it is fully closed: Done.",
+  "sigPrep.button": "Press nothing. Then Ready.",
+  "sigAct.button": "Now press “{name}” once, hold it about half a second, release. Wait until the machine is done (the door may close and open again). Then Done.",
+  "sigPrep.start": "SIC Laser PC must be closed and no job loaded in the portal. Put scrap in place, door mode automatic (blue lamp on). Press nothing, then Ready. After Start the XL-BOX closes the door and only then gives the start signal.",
+  "sigPrep.auto_door": "Set the door mode to manual (mode lamp off). Then Ready.",
+  "sigAct.auto_door": "Now turn the selector to the left: automatic (blue lamp on). Then Done.",
+  "sigPrep.safety": "Leave the emergency stop released. Then Ready.",
+  "sigAct.safety": "Now press the emergency stop and keep it pressed. Then Done (release it afterwards).",
+  "sigPrep.switch": "Put the switch “{name}” in one position. Then Ready.",
+  "sigAct.switch": "Now flip the switch “{name}”. Then Done.",
+  sigNone: "No input changed. The signal does not reach the controller – the machine handles it itself. Note it like that?",
+  sigNoneSave: "Yes, not on the controller", sigUnclear: "Several inputs changed ({list}). Please try again and move only the one button or the door.",
+  sigStayed: "Input {n} changed and stayed: that is a switch, not a button. Try again?",
+  sigWentBack: "Input {n} went back again: that is a button, not a switch. Try again?",
+  sigWhich: "Which input is it?", sigPick: "Input {n}",
+  sigDoorOne: "Only input {n} changed. When – as the door started to move, or only when it was fully closed?",
+  sigDoorStart: "As it started (the “open” end switch)", sigDoorEnd: "When fully closed (the “closed” end switch)",
+  sigNormalQ: "Which position must “{name}” be in for normal work?", sigNormalOn: "ON", sigNormalOff: "OFF",
+  sigNormalNow: "As it is now", sigNormalBefore: "As it was before", sigNormalAny: "Either",
+  sigConfirm: "Save: {what}", sigSaved: "Saved. Applies at once.",
+  sigCustomName: "Name of the signal (e.g. extraction running)", sigCustomKind: "What is “{name}”?",
+  sigKindButton: "Button (goes back by itself)", sigKindSwitch: "Switch (stays)",
+  sigTravel: "travel time {s} s",
+  "sigwarn.door_not_reopened": "The door stayed closed after the mark although the selector is on automatic. The button box probably did not see the mark end ('cycle in progress' signal, setting laser.cycle_output_bit). Open the door with its button.",
+  "sigwarn.door_stuck": "The door is stuck between open and closed. Keep out of the door's path. Check the compressed air (5 bar min.); if the mode lamp flashes, START acknowledges the fault.",
+  "sigwarn.door_fault": "Both door end switches report at once. Check the end switches or wiring.",
+  "sigwarn.auto_door_not_normal": "Door in manual mode (mode lamp off): Start will not close the door. Turn the selector to the left.",
+  "sigwarn.safety_not_normal": "Emergency stop pressed or safety circuit open.",
+  "sigwarn.other": "{name}: not in working position.",
+});
+
+const SIG_KNOWN = ["door_closed", "door_open", "start", "stop", "auto_door", "safety", "focus_up", "focus_down"];
+let sigRec = null;  // while assigning: {hist: [{t, v}], onEvent}
+
+function doorText(a) {
+  if (!a) return t("doorUnknown");
+  if (a.door_state) return t("door." + a.door_state);
+  return a.door_open == null ? t("doorUnknown") : a.door_open ? t("door_open") : t("door_closed");
+}
+const sigName = (s) => s.name || t("sig." + s.role);
+function sigWarnings(a) {
+  return ((a && a.signal_warnings) || []).map((w) => {
+    if (T.en["sigwarn." + w]) return t("sigwarn." + w);
+    const role = w.replace(/_not_normal$/, "");
+    const s = ((a && a.signals) || []).find((x) => x.role === role);
+    return tf("sigwarn.other", { name: s ? sigName(s) : role });
+  });
+}
+// The assignment as the settings hold it, from the agent's status.
+function sigMap(a) {
+  const m = {};
+  ((a && a.signals) || []).forEach((s) => {
+    m[s.role] = { bit: s.bit, level: s.level, kind: s.kind, normal_active: s.normal_active, name: s.name, travel_s: s.travel_s };
+  });
+  return m;
+}
+
+function drawSignals(a, station) {
+  const box = $("#sigBox");
+  if (!box) return;
+  const sigs = (a && a.signals) || [];
+  const byRole = Object.fromEntries(sigs.map((s) => [s.role, s]));
+  const roles = [...SIG_KNOWN, ...sigs.map((s) => s.role).filter((r) => !SIG_KNOWN.includes(r))];
+  const can = isAdmin() && station && a && ["Idle", "Loaded"].includes(a.state);
+  const lamp = (s) => {
+    if (!s || s.bit == null) return "";
+    if (s.active == null) return "—";
+    return `<i class="dot ${s.warn ? "stop" : s.active ? "go" : ""}"></i> ${esc(s.active ? t("sigActive") : t("sigInactive"))}${s.warn ? ` · ${esc(t("sigNotNormal"))}` : ""}`;
+  };
+  box.innerHTML = `<table class="sigs"><thead><tr><th></th><th>${t("sigInput")}</th><th>${t("sigState")}</th><th></th></tr></thead><tbody>
+    ${roles.map((r) => {
+      const s = byRole[r];
+      const name = s ? sigName(s) : t("sig." + r);
+      const bit = !s ? t("sigUnassigned") : s.bit == null ? `<span class="muted">${t("sigNotOnBoard")}</span>` : s.bit;
+      const extra = s && s.travel_s ? ` <span class="muted small-text">(${esc(tf("sigTravel", { s: s.travel_s }))})</span>` : "";
+      const step = r === "door_open" ? "door" : r === "door_closed" ? "door" : r;
+      return `<tr><td>${esc(name)}${extra}</td><td>${bit}</td><td class="sigNow">${lamp(s)}</td><td><div class="row">
+        ${can && SIG_KNOWN.includes(r) && r !== "door_open" ? `<button class="small sigLearn" data-step="${esc(step)}">${t("sigAssign")}</button>` : ""}
+        ${can && s ? `<button class="small sigDel" data-role="${esc(r)}">${t("sigRemove")}</button>` : ""}</div></td></tr>`;
+    }).join("")}</tbody></table>
+    ${can ? `<div class="row" style="margin-top:8px"><button class="small" id="sigCustom">${t("sigCustom")}</button></div>` : ""}`;
+  box.querySelectorAll(".sigLearn").forEach((b) => (b.onclick = run(() => learnSignal(b.dataset.step))));
+  box.querySelectorAll(".sigDel").forEach((b) => (b.onclick = run(async () => {
+    const m = sigMap(agent);
+    delete m[b.dataset.role];
+    await saveSignals(m);
+  })));
+  if ($("#sigCustom")) $("#sigCustom").onclick = run(() => learnSignal("custom"));
+}
+
+async function saveSignals(m) {
+  await api("PUT", "/api/station/io-signals", { signals: m });
+  toast(t("sigSaved"));
+}
+
+// Per bit: value before, value now, how often it changed and when (ms).
+function sigAnalyse(base, hist, exclude) {
+  const out = [];
+  for (let b = 0; b < 16; b++) {
+    if (exclude.includes(b)) continue;
+    const b0 = (base >> b) & 1;
+    let prev = b0, changes = 0, first = null, last = null;
+    hist.forEach((h) => {
+      const v = (h.v >> b) & 1;
+      if (v !== prev) { changes++; if (first == null) first = h.t; last = h.t; prev = v; }
+    });
+    if (changes) out.push({ bit: b, base: b0, final: prev, changes, first, last });
+  }
+  return out;
+}
+
+// The window while the button is pressed: shows every input that changed, live.
+function sigRecordDialog(title, text, base, exclude) {
+  const d = $("#dlg");
+  d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><p>${esc(text)}</p><p id="recLive" class="muted">${esc(t("sigNoChange"))}</p>
+    <div class="row"><button value="" formnovalidate>${t("cancel")}</button><button value="done" class="primary">${t("sigDone")}</button></div></form>`;
+  sigRec.onEvent = () => {
+    const ch = sigAnalyse(base, sigRec.hist, exclude);
+    const el = $("#recLive");
+    if (el) el.textContent = ch.length ? tf("sigChanged", { list: ch.map((c) => `${c.bit} (${c.base}→${c.final}, ${c.changes}×)`).join(", ") }) : t("sigNoChange");
+  };
+  return new Promise((resolve) => {
+    d.onclose = () => resolve(d.returnValue === "done");
+    d.returnValue = "";
+    d.showModal();
+  });
+}
+
+async function learnSignal(step) {
+  const m = sigMap(agent);
+  let roles = step === "door" ? ["door_closed", "door_open"] : [step];
+  let kind = step === "door" ? "end_switch" : ["auto_door", "safety"].includes(step) ? "switch" : "button";
+  let name = step === "custom" ? null : t("sig." + step);
+  if (step === "custom") {
+    name = await ask({ title: t("sigStep.custom"), body: t("sigCustomName"), input: true });
+    if (!name) return;
+    name = name.slice(0, 40);
+    const k = await ask({ title: t("sigStep.custom"), body: tf("sigCustomKind", { name }),
+      choices: [{ value: "button", label: t("sigKindButton") }, { value: "switch", label: t("sigKindSwitch") }] });
+    if (!k) return;
+    kind = k;
+    const slug = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "signal";
+    let role = "custom_" + slug, n = 2;
+    while (m[role]) role = ("custom_" + slug).slice(0, 30) + "_" + n++;
+    roles = [role];
+  }
+  const title = t("sigStep." + step);
+  const prepKey = T.en["sigPrep." + step] ? "sigPrep." + step : kind === "button" ? "sigPrep.button" : "sigPrep.switch";
+  const actKey = T.en["sigAct." + step] ? "sigAct." + step : kind === "button" ? "sigAct.button" : "sigAct.switch";
+  if (!(await ask({ title, body: tf(prepKey, { name }), okLabel: t("sigReady") }))) return;
+  const exclude = Object.entries(m).filter(([r, s]) => !roles.includes(r) && s.bit != null).map(([, s]) => s.bit);
+  await api("POST", "/api/station/inputs/watch?seconds=180");
+  const base = agent ? agent.inputs : null;
+  if (base == null) { toast(t("needIdle"), 4000, true); return; }
+  sigRec = { hist: [] };
+  let done, hist;
+  try {
+    done = await sigRecordDialog(title, tf(actKey, { name }), base, exclude);
+  } finally {
+    hist = sigRec ? sigRec.hist : [];
+    sigRec = null;
+    api("POST", "/api/station/inputs/watch?seconds=0").catch(() => {});
+  }
+  if (!done) return;
+  const res = sigAnalyse(base, hist, exclude);
+  const list = (xs) => xs.map((x) => x.bit).join(", ");
+  const pick = async (cands) => {
+    if (cands.length === 1) return cands[0];
+    const v = await ask({ title, body: t("sigWhich"), choices: cands.map((c) => ({ value: String(c.bit), label: tf("sigPick", { n: c.bit }) })) });
+    return v == null ? null : cands.find((c) => String(c.bit) === v);
+  };
+  const out = {};
+  if (!res.length) {
+    if (!(await ask({ title, body: t("sigNone"), okLabel: t("sigNoneSave") }))) return;
+    roles.forEach((r) => (out[r] = { bit: null, level: 1, kind, name: step === "custom" ? name : null }));
+  } else if (step === "door") {
+    const moved = res.filter((r) => r.final !== r.base).sort((x, y) => x.first - y.first);
+    if (moved.length === 2) {
+      const [op, cl] = moved;
+      const travel = Math.round((cl.first - op.first) / 10) / 100;
+      out.door_open = { bit: op.bit, level: op.base, kind };
+      out.door_closed = { bit: cl.bit, level: cl.final, kind, travel_s: travel > 0 && travel <= 60 ? travel : null };
+    } else if (moved.length === 1) {
+      const c = moved[0];
+      const when = await ask({ title, body: tf("sigDoorOne", { n: c.bit }),
+        choices: [{ value: "start", label: t("sigDoorStart") }, { value: "end", label: t("sigDoorEnd") }] });
+      if (!when) return;
+      if (when === "start") out.door_open = { bit: c.bit, level: c.base, kind };
+      else out.door_closed = { bit: c.bit, level: c.final, kind };
+    } else {
+      await ask({ title, body: tf("sigUnclear", { list: list(moved.length ? moved : res) }) });
+      return;
+    }
+  } else if (kind === "button") {
+    const cands = res.filter((r) => r.final === r.base && r.changes >= 2);
+    if (!cands.length) {
+      if (await ask({ title, body: tf("sigStayed", { n: list(res) }), okLabel: t("sigAssign") })) return learnSignal(step);
+      return;
+    }
+    const c = await pick(cands);
+    if (!c) return;
+    out[roles[0]] = { bit: c.bit, level: 1 - c.base, kind, name: step === "custom" ? name : null };
+  } else {
+    const cands = res.filter((r) => r.final !== r.base);
+    if (!cands.length) {
+      if (await ask({ title, body: tf("sigWentBack", { n: list(res) }), okLabel: t("sigAssign") })) return learnSignal(step);
+      return;
+    }
+    const c = await pick(cands);
+    if (!c) return;
+    let normal = null;
+    if (step === "safety") normal = false;  // active = pressed / circuit open
+    else if (step === "auto_door") {
+      const v = await ask({ title, body: tf("sigNormalQ", { name }),
+        choices: [{ value: "on", label: t("sigNormalOn") }, { value: "off", label: t("sigNormalOff") }] });
+      if (!v) return;
+      normal = v === "on";
+    } else {
+      const v = await ask({ title, body: tf("sigNormalQ", { name }),
+        choices: [{ value: "now", label: t("sigNormalNow") }, { value: "before", label: t("sigNormalBefore") }, { value: "any", label: t("sigNormalAny") }] });
+      if (!v) return;
+      normal = v === "any" ? null : v === "now";
+    }
+    out[roles[0]] = { bit: c.bit, level: c.final, kind, normal_active: normal, name: step === "custom" ? name : null };
+  }
+  const what = Object.entries(out).map(([r, s]) => `${step === "custom" ? name : t("sig." + r)} = ${s.bit == null ? t("sigNotOnBoard") : t("sigInput") + " " + s.bit}`).join("; ");
+  if (!(await ask({ title, body: tf("sigConfirm", { what }), okLabel: t("save") }))) return;
+  await saveSignals({ ...sigMap(agent), ...out });
+}
+
 async function saveSettings(changes) {
   await api("PUT", "/api/settings", { changes });
   toast(t("savedRestart"), 8000);
@@ -2562,12 +3809,15 @@ async function viewStation() {
         <div><h3>${t("testJob")}</h3><p class="muted small-text">${t("testJobHint")}</p>
           <button id="testJob" ${station ? "" : "disabled"}>${t("testJob")}</button>${station ? "" : ` <span class="muted small-text">${t("onlyStationHere")}</span>`}</div>
         <div><h3>${t("door")}</h3><div id="doorBox"></div></div>
+        <div><h3>${t("sigTitle")}</h3><p class="muted small-text">${t("sigHint")}</p><div id="sigBox"></div></div>
         <div><h3>${t("inputs")}</h3><p class="muted small-text">${t("inputsHint")}</p><div id="bitsBox"></div></div>
         ${isAdmin() ? `<div><h3>${t("outputs")}</h3><p class="muted small-text">${t("outputsHint")}</p>
           <div class="row"><label>${t("outputBit")} <select id="outBit">${[...Array(16).keys()].map((i) => `<option>${i}</option>`).join("")}</select></label>
           <label>${t("duration")} <select id="outMs">${[300, 500, 1000, 2000].map((m) => `<option value="${m}" ${m === 500 ? "selected" : ""}>${m} ms</option>`).join("")}</select></label>
-          <button id="outGo" ${station ? "" : "disabled"}>${t("pulse")}</button></div></div>` : ""}
+          <button id="outGo" ${station ? "" : "disabled"}>${t("pulse")}</button></div>
+          <div id="outNow" style="margin-top:10px"></div></div>` : ""}
       </div></div></div>
+    <div class="card" id="camBox"></div>
     <div class="grid2"><div class="card" id="boardBox"></div>${isAdmin() ? `<div class="card" id="burnBox"></div>` : ""}</div>
     <div class="card"><details><summary>${t("details")}</summary><div id="techBox" style="margin-top:12px"></div></details></div>
     ${isAdmin() ? `<div class="card"><h2>${t("users")}</h2><table><thead><tr><th>${t("user")}</th><th>${t("role")}</th><th></th></tr></thead><tbody>
@@ -2575,6 +3825,8 @@ async function viewStation() {
       <form id="nu" class="row" style="margin-top:12px"><input name="u" placeholder="${t("user")}" aria-label="${t("user")}" required>
       <input name="p" type="password" placeholder="${t("password")}" aria-label="${t("password")}" minlength="8" required>
       <select name="r" aria-label="${t("role")}"><option>viewer</option><option selected>operator</option><option>admin</option></select><button>${t("create")}</button></form></div>` : ""}`;
+
+  camStationCard(station);
 
   const drawLaser = (a) => {
     const state = a ? a.state : "unreachable";
@@ -2596,11 +3848,25 @@ async function viewStation() {
   const drawDoor = (a) => {
     const door = a ? a.door_open : null;
     $("#doorBox").innerHTML = `<div class="doorstate"><i class="dot ${door === false ? "go" : door ? "stop" : ""}"></i>
-        ${door == null ? t("doorUnknown") : door ? t("door_open") : t("door_closed")}</div>
-      ${a && a.door_open == null ? `<p class="muted small-text">${t("doorNoInput")}</p>` : ""}
+        ${esc(doorText(a))}</div>
+      ${a && !a.door_seen ? `<p class="muted small-text">${t("doorNoInput")}</p>` : ""}
       ${a && a.door_close_supported ? `<button id="sDoor" ${station && ["Idle", "Loaded", "Preview"].includes(a.state) ? "" : "disabled"}>${t("closeDoor")}</button>`
         : `<p class="muted small-text">${t("noDoorOut")}</p>`}`;
     if ($("#sDoor")) $("#sDoor").onclick = run(() => api("POST", "/api/door/close"));
+  };
+
+  const drawOutputs = (a) => {
+    if (!$("#outNow")) return;
+    const v = a ? a.outputs : null;
+    const ok = station && a && ["Idle", "Loaded", "Preview"].includes(a.state);
+    $("#outNow").innerHTML = `<div class="row"><span>${t("outputsNow")}: <span class="val">${v == null ? "—" : v.toString(2).padStart(16, "0")}</span></span>
+        <button id="outOff" class="danger" ${ok ? "" : "disabled"}>${t("outputsOff")}</button></div>
+      <p class="muted small-text">${t("outputsOffHint")}</p>`;
+    $("#outOff").onclick = run(async () => {
+      if (!(await ask({ title: t("outputsOff"), body: t("outputsOffConfirm"), okLabel: t("outputsOff"), danger: true }))) return;
+      const r = await api("POST", "/api/station/outputs/off");
+      toast(tf("outputsOffDone", { v: r.outputs == null ? "—" : r.outputs.toString(2).padStart(16, "0") }));
+    });
   };
 
   const drawBits = (a) => {
@@ -2675,8 +3941,10 @@ async function viewStation() {
   const drawBurn = (a) => {
     if (!$("#burnBox")) return;
     const kinds = ((a && a.burn_kinds) || Object.keys(BURNS)).filter((k) => BURNS[k]);
-    const ok = station && a && ["Idle", "Loaded"].includes(a.state);
+    const door = a ? a.door_open : null;  // null: no door input set, the agent refuses
+    const ok = station && a && ["Idle", "Loaded"].includes(a.state) && door === false;
     $("#burnBox").innerHTML = `<h2>${t("burnTitle")}</h2><p class="muted small-text">${t("burnHint")}</p>
+      ${a && !a.door_seen ? `<div class="warn">${t("burnNoDoor")}</div>` : a && door !== false ? `<div class="warn bad">${esc(t("burnDoorOpen") + " " + doorText(a))}</div>` : ""}
       <div class="row"><label>${t("burnKind")} <select id="burnKind">${kinds.map((k) => `<option value="${k}" ${k === burnKind ? "selected" : ""}>${t("burn." + k)}</option>`).join("")}</select></label></div>
       <p class="muted small-text">${t("burnHint." + burnKind)}</p>
       <div class="row">${BURNS[burnKind].map(([k, dflt]) => `<label>${t("bp." + k)} <input class="bval" data-k="${k}" type="number" step="any"
@@ -2696,10 +3964,11 @@ async function viewStation() {
     });
   };
 
-  const burnKey = (a) => (a ? [a.state, (a.burn_kinds || []).join(",")].join("|") : "-");
+  const burnKey = (a) => (a ? [a.state, a.door_open, a.door_seen, a.door_state, (a.burn_kinds || []).join(",")].join("|") : "-");
   let lastBurn = null;
   current.onAgent = (a) => {
-    drawLaser(a); drawDoor(a); drawBits(a); drawTech(a); drawBoard(a);
+    if (sigRec && a && a.inputs != null) { sigRec.hist.push({ t: performance.now(), v: a.inputs }); if (sigRec.onEvent) sigRec.onEvent(); }
+    drawLaser(a); drawDoor(a); drawSignals(a, station); drawBits(a); drawOutputs(a); drawTech(a); drawBoard(a);
     if (burnKey(a) !== lastBurn) { lastBurn = burnKey(a); drawBurn(a); }  // not on every input change: typing would be lost
   };
   current.onAgent(agent);
@@ -2741,6 +4010,8 @@ Object.assign(T.de, {
   "bp.x1": "x1", "bp.y1": "y1", "bp.x2": "x2", "bp.y2": "y2", "bp.x": "x", "bp.y": "y", "bp.ms": "Zeit ms", "bp.pen": "Stift",
   "bp.n": "je Reihe", "bp.pitch": "Abstand mm", "bp.half": "Arm mm",
   burnGo: "Testbrand starten", burnConfirm: "{what} jetzt lasern? Ausschuss eingelegt, Tür zu?", burnDone: "Testbrand fertig.", burnStopped: "Testbrand gestoppt.",
+  burnNoDoor: "Testbrand gesperrt: kein Tür-Eingang eingestellt. Erst oben bei „Eingänge“ die Tür finden und speichern.",
+  burnDoorOpen: "Testbrand gesperrt: die Tür ist offen.",
 });
 Object.assign(T.en, {
   yes: "yes", no: "no",
@@ -2760,6 +4031,8 @@ Object.assign(T.en, {
   "bp.x1": "x1", "bp.y1": "y1", "bp.x2": "x2", "bp.y2": "y2", "bp.x": "x", "bp.y": "y", "bp.ms": "time ms", "bp.pen": "pen",
   "bp.n": "per row", "bp.pitch": "pitch mm", "bp.half": "arm mm",
   burnGo: "Start test burn", burnConfirm: "Mark {what} now? Scrap in place, door shut?", burnDone: "Test burn done.", burnStopped: "Test burn stopped.",
+  burnNoDoor: "Test burn locked: no door input set. First find the door under Inputs above and save it.",
+  burnDoorOpen: "Test burn locked: the door is open.",
 });
 
 /* ------------------------------------------------------------ logs (admins: debugging) */
@@ -3083,6 +4356,7 @@ setInterval(async () => {
 
 const route = run(async () => {
   if (!me) return renderLogin();
+  stopAllCams();  // the live pictures of the page left
   current = {};
   $("#main").oninput = null;
   applyChrome();
@@ -3092,6 +4366,7 @@ const route = run(async () => {
   else if (view === "orders" && isOperator()) await viewOrders();
   else if (view === "history") await viewHistory(arg);
   else if (view === "templates" && isAdmin() && arg === "dxf") await viewDxf(arg2);
+  else if (view === "templates" && isAdmin() && arg === "edit") await viewTplEdit(arg2);
   else if (view === "templates" && isAdmin()) await (arg ? viewTemplate(arg) : viewTemplates());
   else if (view === "station" && isAdmin()) await viewStation();
   else if (view === "settings" && isAdmin()) await viewSettings();
@@ -3107,6 +4382,7 @@ async function boot() {
   if (!localStorage.getItem("lang")) lang = me.language || "de";
   startEvents();
   try { agent = (await api("GET", "/api/station")).agent; } catch (e) { agent = null; }
+  await loadCam();
   route();
 }
 

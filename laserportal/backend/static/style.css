@@ -264,6 +264,44 @@ dialog .dlgscroll { max-height:65vh; overflow:auto; }
 .pad button { min-height:64px; font-size:22px; padding:0; }
 .readout { font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; }
 
+/* ---------------------------------------------------------------- camera */
+.camview { min-width:0; }
+.camframe { position:relative; background:#16191c; border-radius:4px; overflow:hidden; line-height:0; min-height:120px; }
+.camframe .camimg { width:100%; height:auto; display:block; }
+.camframe .camimg:not([src]) { visibility:hidden; }
+.camov { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.camov polygon { fill:none; vector-effect:non-scaling-stroke; stroke-width:2; }
+.camov .pl { stroke:#35d07f; }
+.camov .tg { stroke:#fff; stroke-dasharray:6 5; }
+.camov .ol { stroke:#ff5a4f; stroke-width:1.5; }
+.camnote { margin-top:6px; min-height:1.3em; }
+.camnote.err { color:#9c2318; }
+details.camdock > summary { cursor:pointer; }
+details.camdock > summary h2 { display:inline; margin:0; }
+details.camdock[open] > summary { margin-bottom:12px; }
+.alcols { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:24px; align-items:start; }
+@media (max-width: 900px) { .alcols { grid-template-columns:minmax(0, 1fr); } }
+dialog .row.camrow { justify-content:flex-start; margin-top:12px; }
+.camresult { min-height:1.4em; font-weight:600; }
+.camresult.good { color:#1b6e3c; }
+.camresult.warnish { color:#8a5a00; }
+.camcols { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:20px; align-items:start; }
+.camcols #camLive:empty { display:none; }
+.camov .fd { fill:none; stroke:#ffd23f; stroke-width:2; vector-effect:non-scaling-stroke; }
+.camov .fd.ok { stroke:#35d07f; }
+.camov .fx { fill:none; stroke:#fff; stroke-width:1; vector-effect:non-scaling-stroke; opacity:.8; }
+.camteach { margin-top:14px; border-top:1px solid var(--line, #d5d9dd); padding-top:10px; }
+.camteach > summary { cursor:pointer; font-weight:600; }
+.camteach ol { padding-left:22px; margin:8px 0; }
+.camteach li { margin:8px 0; }
+.demohand { margin-top:10px; padding:8px 10px; border:1px dashed #9aa3ab; border-radius:4px; align-items:center; }
+.foccols { grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); }
+@media (max-width: 900px) { .foccols { grid-template-columns:minmax(0, 1fr); } }
+.focread { font-size:34px; line-height:1.15; font-weight:700; font-variant-numeric:tabular-nums; min-height:1.2em; }
+.focread.good { color:#1b6e3c; }
+.focread.warnish { color:#8a5a00; }
+@media (max-width: 980px) { .camcols { grid-template-columns:minmax(0, 1fr); } }
+
 /* ---------------------------------------------------------------- station */
 .state-big { display:flex; gap:16px; align-items:center; margin-bottom:12px; }
 .state-big .tower i { width:22px; height:16px; }
@@ -278,6 +316,10 @@ dialog .dlgscroll { max-height:65vh; overflow:auto; }
 .test-steps > div:first-child { border-top:0; padding-top:0; }
 .doorstate { font-size:26px; font-weight:700; display:flex; gap:10px; align-items:center; }
 .doorstate .dot { width:18px; height:18px; }
+.sigs td { vertical-align:middle; }
+.sigs td .row { gap:6px; flex-wrap:nowrap; }
+.sigs td.sigNow { white-space:nowrap; }
+.sigs .dot { display:inline-block; vertical-align:middle; }
 details > summary { cursor:pointer; font-weight:600; }
 
 /* ---------------------------------------------------------------- toast, dialog, login */
@@ -385,3 +427,44 @@ dialog .pickpath { word-break:break-all; }
 .logview > div { padding:2px 6px; border-bottom:1px solid var(--hover); }
 .logview .lwarn { background:var(--amber-soft); }
 .logview .lerr { background:var(--stop-soft); color:var(--stop); }
+
+/* Template editor: the advanced part (layout, pens, field details, DXF/export) only when opened. */
+.tpledit:not(.adv-on) .adv { display:none; }
+.advtoggle { display:flex; gap:8px; align-items:center; margin:4px 0 16px; background:none; border:none; padding:6px 0;
+  font-weight:600; cursor:pointer; }
+.warn.ok { border-left-color:var(--go); background:var(--go-soft); }
+details.more > summary { cursor:pointer; list-style:none; }
+details.more > summary::-webkit-details-marker { display:none; }
+details.more > summary h2 { display:inline; }
+details.more > summary h2::before { content:"▸ "; }
+details.more[open] > summary h2::before { content:"▾ "; }
+details.more h3 { margin:16px 0 4px; }
+
+/* ---------------------------------------------------------------- preview zoom */
+.pz { position:relative; overflow:hidden; background:var(--white); border:1px solid var(--rule); border-radius:4px;
+  touch-action:pan-y; cursor:zoom-in; user-select:none; }
+.pz.zoomed { cursor:grab; }
+.pz.zoomed:active { cursor:grabbing; }
+.pz img.preview, .pz img { border:0; border-radius:0; transform-origin:0 0; will-change:transform; pointer-events:none; }
+.pzbar { position:absolute; right:6px; bottom:6px; display:flex; gap:4px; opacity:.85; }
+.pzbar button { min-width:40px; min-height:40px; padding:0 8px; font-size:20px; line-height:1; background:var(--white); }
+.pz:hover .pzbar, .pzbar:focus-within { opacity:1; }
+dialog.pzdlg { width:96vw; max-width:96vw; height:94vh; max-height:94vh; padding:12px; display:flex; flex-direction:column; gap:8px; }
+dialog.pzdlg:not([open]) { display:none; }
+.pzhead { display:flex; gap:12px; align-items:center; }
+.pz.pzlarge { flex:1; min-height:0; cursor:grab; touch-action:none; }
+.pz.pzlarge img { display:block; width:100%; height:100%; object-fit:contain; }
+
+/* ---------------------------------------------------------------- template editor */
+.scrollx { overflow-x:auto; }
+.edtable td, .edtable th { padding:6px 6px; white-space:nowrap; vertical-align:top; }
+.edtable input:disabled { background:var(--soft, #f3f4f5); color:var(--muted); }
+.edtable tr.del td { opacity:.5; text-decoration:line-through; }
+.edtable tr.del td:last-child { opacity:1; text-decoration:none; }
+.edtable tr.added td { background:var(--go-soft, #e8f5ec); }
+.edtable input { min-height:40px; padding:6px 8px; }
+.edtable input.eX, .edtable input.eY, .edtable input.eW, .edtable input.eH, .edtable input.eA { width:68px !important; }
+.edtable input.ePen { width:56px !important; }
+.edtable input.eName { width:112px !important; }
+.edtable input.eText { width:150px !important; }
+.edtable input[type=checkbox] { min-height:0; width:24px; height:24px; }

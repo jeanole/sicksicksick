@@ -6,7 +6,7 @@ import asyncio
 import hmac
 import json
 import queue
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -64,6 +64,10 @@ class PensOffModel(BaseModel):
     pens: List[int] = []
 
 
+class IoSignalsModel(BaseModel):
+    signals: Dict[str, Any] = {}  # laser.io_signals (common/io_signals.py)
+
+
 class RedLightModel(BaseModel):
     mode: Optional[str] = None    # "frame" or "contour"; None keeps the current one
     entity: Optional[str] = None  # one named object; "" the whole layout; None keeps what is shown
@@ -85,6 +89,12 @@ class ImportModel(BaseModel):
     ratio: float = 1.0
     pen: int = 0
     hatch: bool = False
+
+
+class EditModel(BaseModel):
+    """The template editor's changes (common/ezd_edit.py) to a template, saved as OUT."""
+    out: str
+    ops: List[Dict[str, Any]]
 
 
 def create_app(controller: Controller, api_key: str) -> FastAPI:
@@ -118,6 +128,14 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     def reset():
         return c.reset()
 
+    @app.post("/inputs/watch", dependencies=auth)
+    def watch_inputs(seconds: float = 120.0):
+        return c.watch_inputs(seconds)
+
+    @app.put("/io-signals", dependencies=auth)
+    def set_io_signals(body: IoSignalsModel):
+        return c.set_io_signals(body.signals)
+
     @app.post("/door/close", dependencies=auth)
     def close_door():
         return c.close_door()
@@ -133,6 +151,10 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     @app.post("/test-burn", dependencies=auth)
     def test_burn(body: BurnModel):
         return c.test_burn(body.kind, body.params)
+
+    @app.post("/outputs/off", dependencies=auth)
+    def outputs_off():
+        return c.outputs_off()
 
     @app.post("/outputs/{bit}/pulse", dependencies=auth)
     def pulse_output(bit: int, ms: int = 500):
@@ -158,6 +180,10 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     def import_file(template: str, body: ImportModel):
         return c.import_file(template, body.source, body.out, body.name, body.x, body.y, body.align, body.ratio,
                              body.pen, body.hatch)
+
+    @app.post("/templates/{template}/edit", dependencies=auth)
+    def edit_template(template: str, body: EditModel):
+        return c.edit_template(template, body.out, body.ops)
 
     @app.post("/templates/{template}/test", dependencies=auth)
     def make_test_template(template: str):

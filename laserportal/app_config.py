@@ -17,6 +17,7 @@ import secrets
 from typing import Dict, List, Tuple
 
 from .agent.config import AgentConfig
+from .common import io_signals
 from .backend.config import PortalConfig
 
 # Each entry: value, and a comment shown in the generated file.
@@ -48,6 +49,11 @@ DEFAULTS: Dict = {
         "_start_input_bit": "UNCLEAR: input bit of a start button / foot switch, if one is wired. When set, "
                             "pressing it marks the job loaded on the station screen. null = off.",
         "start_active_level": 1,
+        "io_signals": {},
+        "_io_signals": "Which input of the controller board is which button, switch or end switch on the machine "
+                       "(door closed/open, Start, Stop, auto door, ...). Set at the machine: Station → Laser testen "
+                       "→ Tasten und Schalter zuordnen. Replaces door_input_bit / start_input_bit where it names "
+                       "the same signal.",
         "door_close_output_bit": None,
         "_door_close_output_bit": "UNCLEAR: output bit that closes the motorized door (Station → Laser testen → "
                                   "Ausgang finden). null = no 'Close door' button.",
@@ -70,9 +76,71 @@ DEFAULTS: Dict = {
         "_pen_adjust": "UNCLEAR: true = power, speed, frequency and loops may be changed for a run at the station, "
                        "within the ranges set per template, and pens switched off for a run. Only after the smoke "
                        "test's pen step reported 'the pen signatures are right'.",
+        "inputs_while_marking": False,
+        "_inputs_while_marking": "UNCLEAR: true = the inputs are also read while a mark runs: the Stop button "
+                                 "(io_signals) stops the laser, and a door opened meanwhile ends the mark as failed. "
+                                 "Reading the board during a mark is not confirmed on this laser: try on scrap and "
+                                 "read the agent log's 'input watch ended' line.",
+        "start_ack_after_fault": True,
+        "_start_ack_after_fault": "true = after a fault the agent saw (door stuck, emergency stop, a mark cut off or "
+                                  "failed) the next press of START is taken as the acknowledgement of that fault on "
+                                  "the button box (flashing mode lamp) and marks nothing; the press after it marks. "
+                                  "false = every press is a start. Not confirmed on the machine whether the box "
+                                  "passes its acknowledge press on: the agent log says what each press was taken as.",
+        "cycle_output_bit": None,
+        "_cycle_output_bit": "UNCLEAR: output bit wired to the button box's 'cycle in progress' input (XL-Box J14 "
+                             "pins 18/19). On while a mark runs, off at its end, so that the box re-opens the door "
+                             "in auto mode. null = not wired, nothing is switched. Find the bit with Station → "
+                             "Laser testen → Ausgang finden; the agent log shows the outputs before and after "
+                             "every mark.",
+        "cycle_output_level": 1,
+        "_cycle_output_level": "Level of that output while a mark runs (1 or 0).",
+        "mark_input_condition": None,
+        "_mark_input_condition": "UNCLEAR: inputs that must match before a mark, as the template's 'IO Input' object "
+                                 "in SIC Laser PC demands ('Wait IO input'; lmc1_Mark runs that object and does not "
+                                 "return until the inputs match). 16 characters, input 15 first, input 0 last, as in "
+                                 "the agent log: 1 = must be on, 0 = must be off, x = not checked (greyed tick); spaces "
+                                 "allowed. From '30x Griffschild 180°.ezd' (8 Dec 2026), if the grey ticks mean 'not "
+                                 "checked': \"00xx xx00 xxx0 0000\". The mark waits up to mark_input_wait_s for it, "
+                                 "then is refused instead of hanging. null = no check.",
+        "mark_input_wait_s": 5.0,
+        "_mark_input_wait_s": "How long a mark waits for mark_input_condition (start pulse ending, door closing), in s.",
         "require_laser_ready": False,
         "_require_laser_ready": "UNCLEAR: true = no mark while the DLL reports the laser source not ready. Only after "
                                 "the smoke test's extras step showed 'laser ready' right on this laser.",
+    },
+    "camera": {
+        "source": "off",
+        "_source": "off = no camera; usb = a USB camera in the laser compartment (live view, and with a "
+                   "calibration: finding the part and putting the layout on it); mock = a drawn picture, for trying.",
+        "device": 0,
+        "_device": "Which USB camera: 0 = the first one Windows knows, 1 = the second, ... "
+                   "(Station → Kamera → Kameras suchen lists them).",
+        "width": 1280,
+        "height": 720,
+        "fps": 15,
+        "_size": "Picture size and pictures per second asked of the camera; it gives the nearest it has. A change "
+                 "of size needs a new calibration.",
+        "rotate": 0,
+        "_rotate": "Turn the picture: 0, 90, 180 or 270 degrees clockwise, so that it shows the table as the "
+                   "operator stands in front of it. A change needs a new calibration.",
+        "mirror": False,
+        "exposure": None,
+        "_exposure": "null = the camera sets its exposure itself. A number fixes it (the camera driver's scale; on "
+                     "Windows a power of two in seconds: -6 = 1/64 s, -4 = 1/16 s): steadier measurements, because "
+                     "the red light then does not darken the rest of the picture.",
+        "settle_ms": 600,
+        "_settle_ms": "How long the camera waits after the red light was switched or moved before it takes its "
+                      "pictures: at least the time of one pass of the red-light frame.",
+        "tolerance_mm": 0.15,
+        "tolerance_deg": 0.2,
+        "_tolerance": "The layout counts as on the part when the red-light frame is no further than this from its "
+                      "place (mm and degrees). Not finer than about one camera pixel (Station → Kamera shows mm per pixel).",
+        "focus_tolerance_mm": 0.5,
+        "_focus_tolerance_mm": "Focus check (the two red pointer dots): the surface counts as in focus when it is no "
+                               "further than this from the focus distance (mm). About half the depth of focus of the "
+                               "lens: 0.5 for a 160 mm lens, more for a longer one. The portal only tells; the column "
+                               "is moved by its switch.",
     },
     "station": {
         "port": 80,
@@ -124,6 +192,9 @@ UNCLEAR: List[Tuple[str, str]] = [
     ("backup.dir", "empty: no nightly backup"),
     ("laser.pen_adjust", "false: no pen changes at the station"),
     ("laser.require_laser_ready", "false: marks even when the DLL says the laser source is not ready"),
+    ("laser.inputs_while_marking", "false: Stop button and door are not read while a mark runs"),
+    ("laser.cycle_output_bit", "null: the button box is not told that a mark runs"),
+    ("laser.mark_input_condition", "null: a template that waits for inputs makes the mark hang with the door open"),
 ]
 
 COMMON_EZCAD_DIRS = [
@@ -228,6 +299,15 @@ class AppConfig:
             portal, agent = self.portal(), self.agent()
         except (TypeError, ValueError, KeyError, AttributeError) as e:
             raise ValueError("%s: a setting has a value of the wrong kind (%s)" % (self.path, e))
+        try:
+            io_signals.parse_condition(agent.mark_input_condition)
+        except ValueError as e:
+            raise ValueError("%s: %s" % (self.path, e))
+        cam = self.v["camera"]
+        if cam["source"] not in ("off", "usb", "mock"):
+            raise ValueError("%s: camera.source must be off, usb or mock, not %r" % (self.path, cam["source"]))
+        if cam["rotate"] not in (0, 90, 180, 270):
+            raise ValueError("%s: camera.rotate must be 0, 90, 180 or 270, not %r" % (self.path, cam["rotate"]))
         for key, port in (("station.port", portal.port), ("station.agent_port", agent.port)):
             if not 1 <= port <= 65535:
                 raise ValueError("%s: %s must be 1..65535, not %d" % (self.path, key, port))
@@ -296,6 +376,7 @@ class AppConfig:
         c.start_input_bit = laser["start_input_bit"]
         c.start_active_level = int(laser["start_active_level"])
         c.door_close_output_bit = laser["door_close_output_bit"]
+        c.io_signals = io_signals.normalize(laser.get("io_signals") or {})
         c.door_close_pulse_ms = int(laser["door_close_pulse_ms"])
         c.board_owner_processes = list(laser["board_owner_processes"])
         c.auto_connect = bool(laser["auto_connect"])
@@ -304,6 +385,12 @@ class AppConfig:
         c.isolate_driver = bool(laser["isolate_driver"])
         c.pen_adjust = bool(laser.get("pen_adjust", False))
         c.require_laser_ready = bool(laser.get("require_laser_ready", False))
+        c.inputs_while_marking = bool(laser.get("inputs_while_marking", False))
+        c.start_ack_after_fault = bool(laser.get("start_ack_after_fault", True))
+        c.cycle_output_bit = laser.get("cycle_output_bit")
+        c.cycle_output_level = int(laser.get("cycle_output_level", 1))
+        c.mark_input_condition = laser.get("mark_input_condition") or None
+        c.mark_input_wait = float(laser.get("mark_input_wait_s", 5.0))
         return c
 
     def portal(self) -> PortalConfig:
@@ -325,6 +412,7 @@ class AppConfig:
         c.field_width_mm = float(laser["field_width_mm"])
         c.field_height_mm = float(laser["field_height_mm"])
         c.backup_dir = self.v["backup"]["dir"]
+        c.camera = dict(self.v["camera"])
         if src["type"] == "sql":
             c.source = "sql:" + src["sql_connection"]
             c.source_driver = src["sql_driver"]

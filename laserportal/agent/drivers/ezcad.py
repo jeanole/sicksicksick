@@ -133,6 +133,15 @@ C_SIGS = {
     "lmc1_MarkPoint": ("int", ["double", "double", "double", "int"]),
     "lmc1_MarkCrossLines": ("int", ["int", "double*", "double"]),
     "lmc1_MarkStdCheckLines": ("int", []),
+    # The template editor (2018 manual p. 9-12, 24): move by (dx, dy); scale and rotate about a centre
+    # (RotateEnt's angle is in degrees: the DLL multiplies it by pi/180); delete; rename; pen of an
+    # object and all inside it.
+    "lmc1_MoveEnt": ("int", ["TCHAR*", "double", "double"]),
+    "lmc1_ScaleEnt": ("int", ["TCHAR*", "double", "double", "double", "double"]),
+    "lmc1_RotateEnt": ("int", ["TCHAR*", "double", "double", "double"]),
+    "lmc1_DeleteEnt": ("int", ["TCHAR*"]),
+    "lmc1_ChangeEntName": ("int", ["TCHAR*", "TCHAR*"]),
+    "lmc1_SetEntAllChildPen": ("int", ["TCHAR*", "int"]),
 }
 # Not in every SDK version (see tools/smoke_test.py).
 OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam",
@@ -153,6 +162,10 @@ EXTRA_CALLS = ("lmc1_GetPenColor", "lmc1_GetPenParam2", "lmc1_SetPenDisableState
                "lmc1_GetBoardType", "lmc1_GetCardSN", "lmc1_IsDemoState", "lmc1_MarkLine", "lmc1_MarkPoint",
                "lmc1_MarkCrossLines", "lmc1_MarkStdCheckLines")
 OPTIONAL |= set(EXTRA_CALLS)
+# The template editor; each one optional (the editor says which change this DLL cannot make).
+EDITOR_CALLS = ("lmc1_MoveEnt", "lmc1_ScaleEnt", "lmc1_RotateEnt", "lmc1_DeleteEnt", "lmc1_ChangeEntName",
+                "lmc1_SetEntAllChildPen")
+OPTIONAL |= set(EDITOR_CALLS)
 # lmc1_GetPenName copies the name from a 256-character field of the pen.
 PEN_NAME_BUFFER = 256
 # lmc1_GetTextEntParam2 copies the font name with wcscpy (no length): far more room than any name.
@@ -192,6 +205,7 @@ class EzCadDriver(Driver):
         self.cdecl = calling_convention == "cdecl"
         self.ansi = string_encoding == "ansi"
         self._dll = None
+        self._last_port = None  # last inputs traced (see _read_port)
         self._lock = threading.Lock()  # guards nothing but stop vs. close races
         self.stop_supported = True
         self.layout_supported = True
@@ -451,6 +465,48 @@ class EzCadDriver(Driver):
         self._call("lmc1_AddFileToLib", self._s(os.path.abspath(path)), self._s(name), float(x), float(y), 0.0,
                    int(align), float(ratio), int(pen), bool(hatch))
 
+    def move_entity(self, name: str, dx: float, dy: float) -> None:
+        self._need("lmc1_MoveEnt")
+        self._call("lmc1_MoveEnt", self._s(name), float(dx), float(dy))
+
+    def rotate_entity(self, name: str, cx: float, cy: float, angle_deg: float) -> None:
+        self._need("lmc1_RotateEnt")  # degrees (the DLL converts with pi/180)
+        self._call("lmc1_RotateEnt", self._s(name), float(cx), float(cy), float(angle_deg))
+
+    def scale_entity(self, name: str, cx: float, cy: float, sx: float, sy: float) -> None:
+        self._need("lmc1_ScaleEnt")
+        self._call("lmc1_ScaleEnt", self._s(name), float(cx), float(cy), float(sx), float(sy))
+
+    def entity_box(self, name: str) -> Optional[List[float]]:
+        if not hasattr(self._load(), "lmc1_GetEntSize"):
+            return None
+        v = [ctypes.c_double() for _ in range(5)]
+        if self._raw("lmc1_GetEntSize", self._s(name), *[ctypes.byref(x) for x in v]) != 0:
+            return None
+        return [x.value for x in v[:4]]
+
+    def delete_entity(self, name: str) -> None:
+        self._need("lmc1_DeleteEnt")
+        self._call("lmc1_DeleteEnt", self._s(name))
+
+    def rename_entity(self, name: str, new: str) -> None:
+        self._need("lmc1_ChangeEntName")
+        self._call("lmc1_ChangeEntName", self._s(name), self._s(new))
+
+    def name_entity(self, index: int, new: str) -> None:
+        self._need("lmc1_SetEntityName")
+        self._call("lmc1_SetEntityName", int(index), self._s(new))
+
+    def set_entity_pen(self, name: str, pen: int) -> None:
+        self._need("lmc1_SetEntAllChildPen")
+        self._call("lmc1_SetEntAllChildPen", self._s(name), int(pen))
+
+    def add_text(self, name: str, text: str, x: float, y: float, align: int = 8, pen: int = 0) -> None:
+        self._need("lmc1_AddTextToLib")
+        # Upright (angle 0): a turned text is turned afterwards with rotate_entity, whose unit is known.
+        self._call("lmc1_AddTextToLib", self._s(text), self._s(name), float(x), float(y), 0.0, int(align),
+                   0.0, int(pen), False)
+
     def pen(self, no: int) -> Pen:
         """lmc1_GetPenParam into one cell per setting, of exactly the C type the DLL writes."""
         from ctypes import wintypes
@@ -646,8 +702,25 @@ class EzCadDriver(Driver):
             self._raw("lmc1_StopMark")
 
     def read_inputs(self) -> int:
+        return self._read_port()
+
+    def read_inputs_live(self) -> int:
+        # From a second thread while lmc1_Mark blocks, like lmc1_StopMark, but without stop_mark's
+        # lock: if the DLL holds this call back until the mark ends, Stop must still get through.
+        # Not verified on hardware (only used with laser.inputs_while_marking).
+        return self._read_port()
+
+    def _read_port(self) -> int:
+        # Not traced unless the value changed: with a start or stop button the port is read 20
+        # times a second. A hang is still named by the agent's own error (read_inputs).
         data = ctypes.c_ushort(0)
-        self._call("lmc1_ReadPort", ctypes.byref(data))
+        code = getattr(self._load(), "lmc1_ReadPort")(ctypes.byref(data))
+        if code != 0:
+            self._trace("<- lmc1_ReadPort = %r" % code)
+            raise DriverError("lmc1_ReadPort", code, ERROR_NAMES.get(code, ""))
+        if data.value != self._last_port:
+            self._last_port = data.value
+            self._trace("<- lmc1_ReadPort = 0, inputs %s" % format(data.value, "016b"))
         return data.value
 
     def _need(self, fname: str):

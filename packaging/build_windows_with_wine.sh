@@ -26,7 +26,7 @@ if [ ! -f "$WINEPREFIX/drive_c/Python38/python.exe" ]; then
 fi
 
 echo "== dependencies"
-wpy -m pip install -q "$WROOT[backend]" pyinstaller | grep -v "not on PATH\|Consider adding" || true
+wpy -m pip install -q "$WROOT[backend,camera]" pyinstaller "frida==17.15.5" | grep -v "not on PATH\|Consider adding" || true
 VERSION=$(wpy -c "import laserportal; print(laserportal.__version__)" | tr -d '\r' | grep -E '^[0-9]+(\.[0-9]+)+$' | tail -1)
 [ -n "$VERSION" ] || { echo "could not read the version"; exit 1; }   # Wine may print warnings first
 

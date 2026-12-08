@@ -33,6 +33,20 @@ def build(cfg: PortalConfig, agent: AgentClient = None):
     return db, auth, portal
 
 
+def build_camera(cfg: PortalConfig, portal: Portal, scene=None):
+    """The camera station from the "camera" settings; with source "off" it exists and says so."""
+    from .camera import Camera
+    from .camera_station import CameraStation
+
+    c = dict(cfg.camera or {})
+    cam = Camera(source=c.get("source", "off"), device=c.get("device", 0), width=c.get("width", 1280),
+                 height=c.get("height", 720), fps=c.get("fps", 15), rotate=c.get("rotate", 0),
+                 mirror=c.get("mirror", False), exposure=c.get("exposure"), scene=scene)
+    return CameraStation(portal, cam, settle_s=float(c.get("settle_ms", 600)) / 1000.0,
+                         tol_mm=float(c.get("tolerance_mm", 0.15)), tol_deg=float(c.get("tolerance_deg", 0.2)),
+                         focus_tol_mm=float(c.get("focus_tolerance_mm", 0.5)))
+
+
 def cmd_serve(cfg: PortalConfig) -> None:
     import uvicorn
 
@@ -42,7 +56,8 @@ def cmd_serve(cfg: PortalConfig) -> None:
         sys.exit("LP_AGENT_API_KEY (agent_api_key) must be set")
     _db, auth, portal = build(cfg)
     portal.start_background()
-    app = create_app(portal, auth, cfg.station_hosts, secure_cookie=bool(cfg.ssl_certfile))
+    app = create_app(portal, auth, cfg.station_hosts, secure_cookie=bool(cfg.ssl_certfile),
+                     camera=build_camera(cfg, portal))
     uvicorn.run(app, host=cfg.host, port=cfg.port, ssl_certfile=cfg.ssl_certfile, ssl_keyfile=cfg.ssl_keyfile)
 
 

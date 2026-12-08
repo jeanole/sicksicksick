@@ -11,6 +11,7 @@ data/
 *.log
 demo-data/
 release/
-# vendor files (Beijing JCZ): not ours to publish, keep local copies out of git
+node_modules/
+# vendor files (Beijing JCZ, SIC Marking): not ours to publish, keep local copies out of git
 vendor/ezcad/*.dll
 docs/sdk/

@@ -161,7 +161,7 @@ class MockDriver(Driver):
             data = json.loads(raw.decode("utf-8"))
             ents = [{"name": str(o.get("name") or ""), "kind": o.get("kind") or "text", "text": o.get("text", ""),
                      "variable": bool(o.get("variable", False)), "box": o.get("box"), "pen": o.get("pen", 0),
-                     "barcode": bool(o.get("barcode", False)), "font": o.get("font")}
+                     "barcode": bool(o.get("barcode", False)), "font": o.get("font"), "angle": o.get("angle", 0.0)}
                     for o in data.get("objects", [])]
             self.field_mm = float(data.get("field_mm") or self.field_mm)
             box = data.get("box")  # [minx, miny, maxx, maxy] of the layout, optional
@@ -231,6 +231,8 @@ class MockDriver(Driver):
                 o["box"] = e["box"]
             if e["pen"]:
                 o["pen"] = e["pen"]
+            if e.get("angle"):
+                o["angle"] = e["angle"]
             objs.append(o)
         data = {"objects": objs}
         if self._box:
@@ -259,6 +261,84 @@ class MockDriver(Driver):
         self._ents.append({"name": name, "kind": "file", "text": "", "variable": False, "box": box, "pen": int(pen)})
         self.added_files.append({"path": path, "name": name, "x": x, "y": y, "align": align, "ratio": ratio,
                                  "pen": pen, "hatch": bool(hatch)})
+
+    # -- the template editor -------------------------------------------------------------
+
+    def _ent(self, call: str, name: str) -> Dict:
+        self._check(call)
+        hits = [e for e in self._ents if e["name"] == name and name]
+        if not hits:
+            raise DriverError(call, 18, "NOFINDENT (object not found)")
+        return hits[0]
+
+    def move_entity(self, name: str, dx: float, dy: float) -> None:
+        e = self._ent("move_entity", name)
+        if e["box"]:
+            b = e["box"]
+            e["box"] = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy]
+
+    def rotate_entity(self, name: str, cx: float, cy: float, angle_deg: float) -> None:
+        import math
+
+        e = self._ent("rotate_entity", name)
+        if e["box"]:  # the box of the turned box (a rectangle object)
+            b, a = e["box"], math.radians(angle_deg)
+            pts = [(x, y) for x in (b[0], b[2]) for y in (b[1], b[3])]
+            rot = [(cx + (x - cx) * math.cos(a) - (y - cy) * math.sin(a),
+                    cy + (x - cx) * math.sin(a) + (y - cy) * math.cos(a)) for x, y in pts]
+            e["box"] = [min(p[0] for p in rot), min(p[1] for p in rot), max(p[0] for p in rot), max(p[1] for p in rot)]
+        e["angle"] = (e.get("angle", 0.0) + angle_deg) % 360
+
+    def scale_entity(self, name: str, cx: float, cy: float, sx: float, sy: float) -> None:
+        e = self._ent("scale_entity", name)
+        if e["box"]:
+            b = e["box"]
+            xs = sorted([cx + (b[0] - cx) * sx, cx + (b[2] - cx) * sx])
+            ys = sorted([cy + (b[1] - cy) * sy, cy + (b[3] - cy) * sy])
+            e["box"] = [xs[0], ys[0], xs[1], ys[1]]
+
+    def entity_box(self, name: str) -> Optional[List[float]]:
+        e = self._ent("entity_box", name)
+        return list(e["box"]) if e["box"] else None
+
+    def delete_entity(self, name: str) -> None:
+        self._ent("delete_entity", name)
+        self._ents = [e for e in self._ents if e["name"] != name]
+        self._texts.pop(name, None)
+
+    def rename_entity(self, name: str, new: str) -> None:
+        self._ent("rename_entity", name)
+        for e in self._ents:
+            if e["name"] == name:  # like the DLL: every object of that name
+                e["name"] = new
+        if name in self._texts:
+            self._texts[new] = self._texts.pop(name)
+
+    def name_entity(self, index: int, new: str) -> None:
+        self._check("name_entity")
+        if not 0 <= int(index) < len(self._ents):
+            raise DriverError("name_entity", 18, "NOFINDENT (object not found)")
+        e = self._ents[int(index)]
+        old, e["name"] = e["name"], new
+        if e["kind"] == "text":
+            self._texts[new] = self._texts.pop(old, None) if old else (e["text"] or "")
+
+    def set_entity_pen(self, name: str, pen: int) -> None:
+        e = self._ent("set_entity_pen", name)
+        if not 0 <= int(pen) <= 255:
+            raise DriverError("set_entity_pen", 15, "invalid pen number")
+        e["pen"] = int(pen)
+
+    def add_text(self, name: str, text: str, x: float, y: float, align: int = 8, pen: int = 0) -> None:
+        self._check("add_text")
+        if not 0 <= int(pen) <= 255:
+            raise DriverError("add_text", 15, "invalid pen number")
+        h = DEFAULT_FONT["height"]
+        w = max(1, len(text)) * DEFAULT_FONT["width"]
+        self._ents.append({"name": name, "kind": "text", "text": text, "variable": False,
+                           "box": placed_box(float(x), float(y), w, h, int(align)), "pen": int(pen),
+                           "barcode": False, "font": None})
+        self._texts[name] = text
 
     def pen(self, no: int) -> Pen:
         self._check("pen")
@@ -390,6 +470,10 @@ class MockDriver(Driver):
 
     def read_inputs(self) -> int:
         self._check("read_inputs")
+        return self.inputs
+
+    def read_inputs_live(self) -> int:
+        self._check("read_inputs_live")
         return self.inputs
 
     # Demo: switching output door_output_bit on closes the simulated door (input door_bit -> 0).

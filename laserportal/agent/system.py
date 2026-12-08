@@ -46,6 +46,10 @@ def setup_call_log(log_dir: str) -> logging.Logger:
     return logger
 
 
+# Calls the agent repeats on a timer: their answer is logged only when it changes (errors always).
+POLLED = ("read_inputs", "read_inputs_live", "read_outputs", "board_info")
+_UNSET = object()
+
 class LoggingDriver(Driver):
     """Wraps a driver and logs every call, its duration and its outcome."""
 
@@ -53,6 +57,7 @@ class LoggingDriver(Driver):
         self._inner = inner
         self._log = logger
         self.name = inner.name
+        self._polled = {}  # last answer of each POLLED call
 
     def __getattr__(self, item):  # attributes such as test hooks pass through
         return getattr(self._inner, item)
@@ -86,6 +91,11 @@ class LoggingDriver(Driver):
         except Exception as e:
             self._log.info("%s(%s) -> ERROR %s [%.0f ms]", name, shown, e, (time.perf_counter() - t0) * 1000)
             raise
+        if name in POLLED:
+            # Read every poll (up to 20 times a second): logged only when the answer changes.
+            if self._polled.get(name, _UNSET) == out:
+                return out
+            self._polled[name] = out
         summary = "%d bytes" % len(out[0]) if name == "preview_image" and out else repr(out)
         if name == "text_objects":
             summary = "%d objects" % len(out)
@@ -113,6 +123,7 @@ class LoggingDriver(Driver):
     def mark_check_lines(self): return self._wrap("mark_check_lines")
     def stop_mark(self): return self._wrap("stop_mark")
     def read_inputs(self): return self._wrap("read_inputs")
+    def read_inputs_live(self): return self._wrap("read_inputs_live")
     def read_outputs(self): return self._wrap("read_outputs")
     def write_outputs(self, value): return self._wrap("write_outputs", value)
     # Every Driver method must be here: the base class's fallbacks ("this driver cannot ...") would
@@ -123,5 +134,14 @@ class LoggingDriver(Driver):
     def save_ezd(self, path): return self._wrap("save_ezd", path)
     def add_file(self, path, name, x, y, align, ratio, pen, hatch):
         return self._wrap("add_file", path, name, x, y, align, ratio, pen, hatch)
+    def move_entity(self, name, dx, dy): return self._wrap("move_entity", name, dx, dy)
+    def rotate_entity(self, name, cx, cy, angle_deg): return self._wrap("rotate_entity", name, cx, cy, angle_deg)
+    def scale_entity(self, name, cx, cy, sx, sy): return self._wrap("scale_entity", name, cx, cy, sx, sy)
+    def entity_box(self, name): return self._wrap("entity_box", name)
+    def delete_entity(self, name): return self._wrap("delete_entity", name)
+    def rename_entity(self, name, new): return self._wrap("rename_entity", name, new)
+    def name_entity(self, index, new): return self._wrap("name_entity", index, new)
+    def set_entity_pen(self, name, pen): return self._wrap("set_entity_pen", name, pen)
+    def add_text(self, name, text, x, y, align=8, pen=0): return self._wrap("add_text", name, text, x, y, align, pen)
     def pen(self, no): return self._wrap("pen", no)
     def set_pen(self, no, params): return self._wrap("set_pen", no, params)

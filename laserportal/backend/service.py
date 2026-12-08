@@ -19,6 +19,8 @@ import zipfile
 from typing import Dict, List, Optional
 
 from .. import __version__
+from ..common import ezd_edit
+from ..common import io_signals
 from ..common import states as S
 from ..common import fill as fill_rules
 from ..common import pens as pen_rules
@@ -40,6 +42,10 @@ JOB_STATUS_FOR_RESULT = {S.RESULT_MARKED: "Marked", S.RESULT_FAILED: "Failed", S
 # Status of a whole order. Only ready and progress are in the Warteschlange.
 ORDER_STATUSES = ("review", "hold", "ready", "progress", "done")
 ORDER_IN_QUEUE = ("ready", "progress")
+# The order status (In Prüfung, Zurückgestellt, Bereit, In Arbeit, Erledigt) is taken out for now (Dec 2026):
+# every open order is in the queue, and new orders start "ready". The status is still stored and kept up
+# to date by marking, so turning this on again (here and ORDER_STATUS_ON in static/app.js) brings it back.
+ORDER_STATUS_ON = False
 
 
 class PortalError(Exception):
@@ -274,7 +280,7 @@ class Portal:
     def _register_template(self, name: str, version: int, filename: str, prev: Optional[Dict], user: Dict,
                            objects: Optional[List[Dict]], found: Optional[Dict] = None,
                            copy_from: Optional[Dict] = None, action: Optional[str] = None,
-                           note: str = "") -> Dict:
+                           note: str = "", field_renames: Optional[Dict[str, str]] = None) -> Dict:
         """objects None: fields not read yet (laser not connected). found: the agent's whole answer
         (sizes, names given). copy_from: the version whose mapping, plate size and alignment the new
         one takes; default the newest version of the name."""
@@ -293,7 +299,13 @@ class Portal:
             )
             tid = cur.lastrowid
             if objects is not None:
-                self._store_fields(conn, tid, objects, base["id"] if base else None)
+                prev_fields = None
+                if field_renames and base:  # the editor renamed objects: their mapping goes with them
+                    old_fields = {f["object_name"]: f for f in self._fields(conn, base["id"])}
+                    prev_fields = {k: v for k, v in old_fields.items() if k not in field_renames.values()}
+                    prev_fields.update({new: old_fields[old] for new, old in field_renames.items()
+                                        if old in old_fields})
+                self._store_fields(conn, tid, objects, base["id"] if base else None, prev_fields)
             pens = self._pen_note(conn, tid)
             log_change(conn, _uname(user), "template", name, action or ("new version" if prev else "upload"),
                        ("v%d" % prev["version"]) if prev else None, "v%d" % version,
@@ -748,8 +760,8 @@ class Portal:
                                   "(object name) and upload the file again")
         for f in t["fields"]:
             if not f["source_column"]:
-                problems[f["object_name"]] = "needs a source column or a =composed value"
-            elif fill_rules.check(f["source_column"]):
+                continue  # fixed text: marked as it is in the .ezd, nothing to fill or confirm
+            if fill_rules.check(f["source_column"]):
                 problems[f["object_name"]] = fill_rules.check(f["source_column"])
             elif f["variable"] is None:
                 problems[f["object_name"]] = "confirm this is not a serial/date object filled by SIC Laser PC"
@@ -849,14 +861,20 @@ class Portal:
         return self._template(conn, r["id"]) if r else None
 
     @staticmethod
-    def fill_values(fields: List[Dict], record: Dict[str, str]) -> Dict[str, str]:
-        """Template field values from one source record (common/fill.py: column or =composed)."""
-        return {f["object_name"]: fill_rules.fill(f["source_column"], record)[0] for f in fields}
+    def filled(fields: List[Dict]) -> List[Dict]:
+        """The fields the portal fills. A text object without a source is fixed text: it is marked
+        as designed in the .ezd, gets no value and is not asked for with an order."""
+        return [f for f in fields if f.get("source_column")]
 
-    @staticmethod
-    def _specs(fields: List[Dict]) -> List[FieldSpec]:
+    @classmethod
+    def fill_values(cls, fields: List[Dict], record: Dict[str, str]) -> Dict[str, str]:
+        """Template field values from one source record (common/fill.py: column or =composed)."""
+        return {f["object_name"]: fill_rules.fill(f["source_column"], record)[0] for f in cls.filled(fields)}
+
+    @classmethod
+    def _specs(cls, fields: List[Dict]) -> List[FieldSpec]:
         return [FieldSpec(f["object_name"], f["max_length"], bool(f["required"]), f["kind"], f["charset"])
-                for f in fields]
+                for f in cls.filled(fields)]
 
     # ================================================================ queue and jobs
 
@@ -953,7 +971,7 @@ class Portal:
             usable = [t for t in (self._template(conn, i) for i in ids)
                       if t["fields"] and not t["file_missing"] and not t["changed_on_disk"]]
         t = usable[0] if usable else self.create_test_template(user)
-        values = {f["object_name"]: self.TEST_VALUES.get(f["object_name"], "TEST") for f in t["fields"]}
+        values = {f["object_name"]: self.TEST_VALUES.get(f["object_name"], "TEST") for f in self.filled(t["fields"])}
         with self.db.connect() as conn:
             job_id = conn.execute(
                 "INSERT INTO job (source_ref, order_no, position, part_type, template_id, field_values, status,"
@@ -1339,7 +1357,7 @@ class Portal:
                           "bad": (e.get("index"), e.get("name") or None) in bad})
         boxes += extra or []
         whole = [min(b["box"][0] for b in boxes), min(b["box"][1] for b in boxes),
-                 max(b["box"][2] for b in boxes), max(b["box"][3] for b in boxes)]
+                 max(b["box"][2] for b in boxes), max(b["box"][3] for b in boxes)] if boxes else [0.0, 0.0, 0.0, 0.0]
         plates, ghosts = [], []
         if t.get("plate_width_mm") and t.get("plate_height_mm"):
             cx, cy = (whole[0] + whole[2]) / 2, (whole[1] + whole[3]) / 2  # where the plate is: unknown, so around the layout
@@ -1495,6 +1513,84 @@ class Portal:
             out = self._register_template(name, version, filename, prev, user, found["objects"], found,
                                           copy_from=t, action="dxf import", note=note)
         out["dxf_warnings"] = plan["warnings"]
+        return out
+
+    # -- the template editor ---------------------------------------------------------------
+
+    def _edit_plan(self, base_id: int, ops: List[Dict]) -> Dict:
+        with self.db.connect() as conn:
+            t = self._template(conn, base_id)
+        ents = (t.get("inspection") or {}).get("entities")
+        if not ents:
+            raise PortalError(409, "the objects of this version have not been measured: connect the laser and "
+                                   "read its fields again (Felder neu lesen)")
+        texts = {f["object_name"]: f.get("example") or "" for f in t["fields"]}
+        try:
+            ops = ezd_edit.normalise(ops)
+            expected = ezd_edit.expect(ents, texts, ops, estimate=True)
+        except ezd_edit.EditError as e:
+            raise PortalError(422, str(e))
+        return {"template": t, "ops": ops, "expected": expected, "texts": texts}
+
+    def edit_check(self, base_id: int, ops: List[Dict], lang: str = "de") -> Dict:
+        """What the editor's changes would give, drawn in the lens field; nothing is saved, no laser needed."""
+        plan = self._edit_plan(base_id, ops)
+        t, exp = plan["template"], plan["expected"]
+        de = lang != "en"
+        try:
+            layout = self._layout(t)
+        except PortalError:
+            layout = None
+        plate = {"w": t["plate_width_mm"], "h": t["plate_height_mm"]} if t.get("plate_width_mm") else None
+        drawn = [{"name": x["name"], "box": x["box"], "text": x["is_text"], "index": x["index"]} for x in exp if x["box"]]
+        warnings = dxf_tools.layout_warnings(drawn, self._field(), plate, layout)
+        for w in warnings:
+            w["message"] = dxf_tools.message(w)
+        bad = {w.get("object") for w in warnings if w["code"] == "outside_field"}
+        samples = [{x["name"]: x["text"] if x["text"] is not None else plan["texts"].get(x["was"], "")
+                    for x in exp if x["name"]}]
+        caption = "%s v%d %s" % (t["name"], t["version"], "bearbeitet" if de else "edited")
+        untouched = [{"name": x["name"], "box": x["box"], "text": x["is_text"], "index": x["index"]}
+                     for x in exp if x["box"] and not x["touched"]]
+        svg = self._boxes_svg(dict(t, layout_warnings=warnings), untouched, layout, samples, caption, de,
+                              extra=[{"box": x["box"], "label": x["name"] or "-", "kind": "new",
+                                      "value": samples[0].get(x["name"]) if x["is_text"] else None,
+                                      "bad": x["name"] in bad} for x in exp if x["box"] and x["touched"]])
+        objects = [{k: x[k] for k in ("name", "box", "pen", "is_text", "text", "was", "touched", "new", "approx",
+                                      "index")} for x in exp]
+        return {"base": {k: t[k] for k in ("id", "name", "version", "ezd_file")}, "ops": plan["ops"],
+                "objects": objects, "warnings": warnings, "summary": ezd_edit.summary(plan["ops"]),
+                "svg": svg.decode("utf-8")}
+
+    def edit_template(self, base_id: int, ops: List[Dict], user: Dict) -> Dict:
+        """New template version = base version with the editor's changes (the agent: lmc1_MoveEnt & co.,
+        then the saved file is checked against the base). Mapping, plate size and alignment are taken
+        over (a renamed object keeps its mapping). Inactive until activated, like any upload."""
+        plan = self._edit_plan(base_id, ops)
+        t, ops = plan["template"], plan["ops"]
+        if t["file_missing"] or t["changed_on_disk"]:
+            raise PortalError(409, "the base template's .ezd is missing or was changed outside the portal")
+        with self._template_lock:  # see upload_template
+            name, prev, version, filename = self._next_version(t["name"])
+            out_path = os.path.join(self.template_dir, filename)
+            if os.path.exists(out_path):
+                log.warning("removing %s, left behind by a failed edit", filename)
+                self._remove_quietly(out_path)
+            try:
+                found = self.agent.edit_template(t["ezd_file"], filename, ops)
+            except AgentUnavailable as e:
+                raise PortalError(503, "the agent is not running", str(e))
+            except AgentRefused as e:
+                msg = e.body.get("error") if isinstance(e.body, dict) else None
+                if e.status_code == 409 and "not allowed in state" in (msg or ""):
+                    raise PortalError(409, "the laser must be connected and Idle (Station → Verbinden): "
+                                           "the DLL changes the template", msg)
+                raise PortalError(e.status_code if e.status_code < 500 else 502, msg or str(e),
+                                  e.body.get("detail") if isinstance(e.body, dict) else None)
+            note = "edited from %s v%d: %s" % (t["name"], t["version"], ezd_edit.summary(ops))
+            out = self._register_template(name, version, filename, prev, user, found["objects"], found,
+                                          copy_from=t, action="edit", note=note,
+                                          field_renames=ezd_edit.renames(ops))
         return out
 
     def create_batches(self, refs: List[str], template_id: int, user: Dict) -> Dict:
@@ -1830,7 +1926,10 @@ class Portal:
         except SourceUnavailable:
             cols = []
         with self.db.connect() as conn:
-            for r in conn.execute("SELECT DISTINCT source_column FROM template_field WHERE source_column IS NOT NULL"):
+            # The test template's {tag} / DN{dn} PN{pn} are the program's own example, not columns of
+            # this site: they must not be suggested for every template.
+            for r in conn.execute("SELECT DISTINCT f.source_column FROM template_field f JOIN template t"
+                                  " ON t.id = f.template_id WHERE f.source_column IS NOT NULL AND t.name != 'test'"):
                 for n in fill_rules.names_used(r["source_column"]):
                     if n not in cols and n not in fill_rules.DATE_KEYS:
                         cols.append(n)
@@ -1957,7 +2056,8 @@ class Portal:
         if new_order:
             # Status only for a new order: the form always sends one, and adding positions to an
             # existing order must not set it back (e.g. "In Arbeit" to "In Prüfung", out of the queue).
-            changes["status"] = status or "review"  # someone releases it to "Bereit zum Lasern"
+            # someone releases it to "Bereit zum Lasern"; without the status every order is ready
+            changes["status"] = status or ("review" if ORDER_STATUS_ON else "ready")
         with self.db.connect() as conn:
             if changes:
                 self._set_plan_fields(conn, order_no, changes, user)
@@ -2169,7 +2269,7 @@ class Portal:
                     new.append((out["ref"], str(row.get("order_no") or "").strip()))
             self._queue_add(conn, new, user, note="CSV import")
             # New orders start "In Prüfung", like those entered on the Orders screen.
-            for order_no in sorted({o for _r, o in new} - known):
+            for order_no in sorted({o for _r, o in new} - known) if ORDER_STATUS_ON else ():
                 self._set_plan_fields(conn, order_no, {"status": "review"}, user, note="CSV import")
             log_change(conn, _uname(user), "order", "import", "import", None, report, note="CSV import")
         return report
@@ -2228,7 +2328,7 @@ class Portal:
             if j is not None and j["status"] == "Marked":
                 continue  # marked: leaves the queue
             op = ops.get(rec.order_no) or {}
-            if (op.get("status") or "ready") not in ORDER_IN_QUEUE:
+            if ORDER_STATUS_ON and (op.get("status") or "ready") not in ORDER_IN_QUEUE:
                 continue  # In Prüfung, Zurückgestellt (or Erledigt): not planned yet
             b = P.effective_template(None, q["template_name"], op.get("template_name"), only.get(rec.part_type))
             items.append({
@@ -2596,3 +2696,35 @@ class Portal:
 
     def pulse_output(self, bit: int, ms: int) -> Dict:
         return self._agent(self.agent.pulse_output, bit, ms)
+
+    def watch_inputs(self, seconds: float) -> Dict:
+        return self._agent(self.agent.watch_inputs, seconds)
+
+    def set_io_signals(self, signals: Dict, user: Dict, save=None) -> Dict:
+        """New assignment of the machine's buttons and switches: checked, saved in the settings
+        (SAVE, when the portal has a settings file), noted in the change log, and taken over by the
+        agent at once."""
+        try:
+            signals = io_signals.normalize(signals)
+        except ValueError as e:
+            raise PortalError(422, str(e))
+        before = None
+        try:
+            before = (self._agent(self.agent.status).get("signals") or None)
+        except PortalError:
+            pass
+        if save is not None:
+            save(signals)
+        out = self._agent(self.agent.set_io_signals, signals)
+        with self.db.connect() as conn:
+            log_change(conn, _uname(user), "laser", "buttons and switches", "io_signals",
+                       None if before is None else {s["role"]: s["bit"] for s in before},
+                       {k: v["bit"] for k, v in signals.items()})
+        return out
+
+    def outputs_off(self, user: Dict) -> Dict:
+        out = self._agent(self.agent.outputs_off)
+        with self.db.connect() as conn:
+            log_change(conn, _uname(user), "laser", "outputs", "all off", None,
+                       None if out.get("outputs") is None else format(out["outputs"], "016b"))
+        return out

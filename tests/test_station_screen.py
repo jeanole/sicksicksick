@@ -1,0 +1,211 @@
+"""The station screen in a real browser: what it does with a press of START on the button box.
+
+Needs node with the playwright package and its Chromium; skipped where they are missing.
+The agent and the portal run as real servers here, since the screen hears of a press over the
+live event stream.
+"""
+
+import json
+import os
+import shutil
+import socket
+import sqlite3
+import subprocess
+import threading
+import time
+
+import pytest
+import uvicorn
+
+from laserportal.agent.api import create_app as create_agent_app
+from laserportal.agent.controller import Controller
+from laserportal.agent.drivers.mock import MockDriver
+from laserportal.backend.agent_client import AgentClient
+from laserportal.backend.app import create_app
+from laserportal.backend.auth import Auth
+from laserportal.backend.db import Database
+from laserportal.backend.service import Portal
+from laserportal.backend.source import SqliteSource
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+KEY = "k"
+DOOR, START = 0, 1
+PLATE = json.dumps({"objects": [{"name": "SERIAL"}, {"name": "TAG"}]}).encode()
+
+
+def _browser_there():
+    node = shutil.which("node")
+    if not node:
+        return False
+    try:
+        return subprocess.run([node, "-e", "require('playwright')"], cwd=HERE, capture_output=True,
+                              timeout=30).returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _browser_there(), reason="node with playwright is not installed")
+
+
+def serve(app):
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True).start()
+    end = time.time() + 10
+    while not server.started:
+        assert time.time() < end, "server did not start"
+        time.sleep(0.02)
+    return server, "http://127.0.0.1:%d" % port
+
+
+class Page:
+    def __init__(self):
+        self.p = subprocess.Popen(["node", os.path.join(HERE, "browser", "drive.js")], cwd=HERE, text=True,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        assert json.loads(self.p.stdout.readline())["ready"]
+
+    def do(self, **cmd):
+        self.p.stdin.write(json.dumps(cmd) + "\n")
+        self.p.stdin.flush()
+        out = json.loads(self.p.stdout.readline())
+        assert out["ok"], out
+        return out.get("value")
+
+    def close(self):
+        try:
+            self.p.stdin.write('{"quit": true}\n')
+            self.p.stdin.flush()
+            self.p.wait(10)
+        except Exception:  # noqa: BLE001
+            self.p.kill()
+
+
+@pytest.fixture
+def env(tmp_path):
+    tdir = tmp_path / "templates"
+    tdir.mkdir()
+    src = tmp_path / "source.sqlite"
+    c = sqlite3.connect(str(src))
+    c.execute("CREATE TABLE marking_queue (ref TEXT, order_no TEXT, position TEXT, part_type TEXT,"
+              " serial TEXT, tag TEXT, open INTEGER)")
+    c.execute("INSERT INTO marking_queue VALUES ('V26-1/10','V26-1','10','PLATE','SN0001','FT-101',1)")
+    c.commit()
+    c.close()
+    driver = MockDriver(mark_seconds=0.2, red_light_seconds=0.05)
+    ctl = Controller(driver, str(tdir), door_input_bit=DOOR, start_input_bit=START, input_poll_seconds=1.0,
+                     call_timeout=5)
+    agent_server, agent_url = serve(create_agent_app(ctl, KEY))
+    db = Database(str(tmp_path / "portal.sqlite"))
+    auth = Auth(db, 12)
+    auth.create_user("admin", "admin-pass", "admin")
+    portal = Portal(db, AgentClient(base_url=agent_url, api_key=KEY), SqliteSource(str(src)), str(tdir))
+    portal_server, url = serve(create_app(portal, auth, ["127.0.0.1"]))  # the browser here is the station
+    ctl.connect()
+    page = Page()
+    yield {"ctl": ctl, "driver": driver, "page": page, "url": url}
+    page.close()
+    portal_server.should_exit = agent_server.should_exit = True
+    portal.stop_background()
+    ctl.shutdown()
+
+
+API = """async (a) => {
+  const r = await fetch(a.path, {method: a.method, headers: a.body ? {"Content-Type": "application/json"} : {},
+                                 body: a.body ? JSON.stringify(a.body) : undefined});
+  return {status: r.status, body: await r.json().catch(() => null)};
+}"""
+
+
+def api(page, method, path, body=None):
+    out = page.do(eval="(%s)(%s)" % (API, json.dumps({"method": method, "path": path, "body": body})))
+    assert out["status"] == 200, out
+    return out["body"]
+
+
+def loaded_job(env):
+    """Signed in at the station with one job made and loaded; returns its id."""
+    page = env["page"]
+    page.do(goto=env["url"] + "/")
+    api(page, "POST", "/api/login", {"username": "admin", "password": "admin-pass"})
+    form = """async () => {
+      const f = new FormData();
+      f.append("name", "plate");
+      f.append("file", new File([%s], "plate.ezd"));
+      return (await (await fetch("/api/templates", {method: "POST", body: f})).json()).id;
+    }""" % json.dumps(PLATE.decode())
+    tid = page.do(eval="(%s)()" % form)
+    api(page, "PUT", "/api/templates/%d/fields" % tid, [
+        {"object_name": "SERIAL", "source_column": "serial", "max_length": 12},
+        {"object_name": "TAG", "source_column": "tag", "max_length": 12}])
+    api(page, "POST", "/api/templates/%d/activate" % tid)
+    api(page, "PUT", "/api/part-types/PLATE", {"template_name": "plate"})
+    jid = api(page, "POST", "/api/jobs/from-source", {"ref": "V26-1/10"})["id"]
+    assert api(page, "POST", "/api/jobs/%d/load" % jid)["state"] == "Loaded"
+    return jid
+
+
+def open_page(env, hash_, ready):
+    page = env["page"]
+    page.do(goto=env["url"] + "/" + hash_)
+    page.do(eval="location.reload()")
+    page.do(wait=ready)
+    page.do(wait="typeof events !== 'undefined' && events && events.readyState === 1")  # live stream open
+    time.sleep(0.3)
+
+
+def press_start(env, ms=200):
+    d = env["driver"]
+    d.inputs |= 1 << START
+    time.sleep(ms / 1000.0)
+    d.inputs &= ~(1 << START)
+
+
+def status(env, jid):
+    return api(env["page"], "GET", "/api/jobs/%d" % jid)["status"]
+
+
+TOAST = "(() => { const e = document.querySelector('#toast'); return e && !e.hidden ? e.textContent : ''; })()"
+
+
+def test_start_marks_the_job_open_on_the_station_screen(env, caplog):
+    jid = loaded_job(env)
+    open_page(env, "#/job/%d" % jid, "(() => { const b = document.querySelector('#bMark'); return b && !b.disabled; })()")
+    with caplog.at_level("INFO", logger="laserportal.backend"):
+        press_start(env)
+        end = time.time() + 8
+        while status(env, jid) != "Marked":
+            assert time.time() < end, "the job was not marked"
+            time.sleep(0.1)
+    assert env["driver"].marks[-1] == {"SERIAL": "SN0001", "TAG": "FT-101"}
+    assert "press #1 at the station screen" in caplog.text and "marking the job on the screen" in caplog.text
+
+
+def test_start_with_the_job_not_open_marks_nothing_and_says_why(env, caplog):
+    jid = loaded_job(env)
+    open_page(env, "#/queue", "!document.querySelector('#bMark') && !!document.querySelector('#main').children.length")
+    with caplog.at_level("INFO", logger="laserportal.backend"):
+        press_start(env)
+        env["page"].do(wait="%s !== ''" % TOAST)
+    toast = env["page"].do(eval=TOAST)
+    assert toast == env["page"].do(eval='t("btnStart") + " " + t("btnStartNoPage")')
+    time.sleep(0.5)
+    assert status(env, jid) != "Marked" and env["driver"].marks == []
+    assert "NOT marked" in caplog.text
+
+
+def test_start_as_acknowledgement_of_a_fault_marks_nothing_and_the_next_press_marks(env):
+    jid = loaded_job(env)
+    open_page(env, "#/job/%d" % jid, "(() => { const b = document.querySelector('#bMark'); return b && !b.disabled; })()")
+    env["ctl"]._need_ack("door stuck between open and closed")
+    press_start(env)
+    env["page"].do(wait="%s !== ''" % TOAST)
+    assert env["page"].do(eval=TOAST) == env["page"].do(eval='t("btnStart") + " " + t("btnStartAck")')
+    time.sleep(0.5)
+    assert status(env, jid) != "Marked" and env["driver"].marks == []
+    press_start(env)
+    end = time.time() + 8
+    while status(env, jid) != "Marked":
+        assert time.time() < end, "the second press did not mark"
+        time.sleep(0.1)

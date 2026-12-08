@@ -178,6 +178,15 @@ CREATE TABLE IF NOT EXISTS change_log (
 CREATE INDEX IF NOT EXISTS change_log_ts ON change_log(ts);
 CREATE INDEX IF NOT EXISTS change_log_subject ON change_log(subject);
 
+-- What the camera at the station has learnt: "calibration" (pixel -> field mm), "target:<template>"
+-- (where the red-light frame sits on a part of that template). JSON values.
+CREATE TABLE IF NOT EXISTS camera_data (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    updated_by TEXT
+);
+
 CREATE TRIGGER IF NOT EXISTS mark_log_no_update BEFORE UPDATE ON mark_log
 BEGIN SELECT RAISE(ABORT, 'mark_log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS mark_log_no_delete BEFORE DELETE ON mark_log

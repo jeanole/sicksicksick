@@ -1,0 +1,782 @@
+"""Camera in the laser compartment: the vision maths, the capture service, and the station flow
+(calibrate with the red light, find the part, put the layout on it) against the simulated laser and a
+drawn compartment that knows where the part really lies."""
+
+import json
+import math
+import threading
+import time
+
+import pytest
+
+cv2 = pytest.importorskip("cv2")
+np = pytest.importorskip("numpy")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from laserportal.agent.api import create_app as create_agent_app  # noqa: E402
+from laserportal.agent.controller import Controller  # noqa: E402
+from laserportal.agent.drivers.mock import MockDriver  # noqa: E402
+from laserportal.backend import vision as V  # noqa: E402
+from laserportal.backend.agent_client import AgentClient  # noqa: E402
+from laserportal.backend.app import create_app  # noqa: E402
+from laserportal.backend.auth import Auth  # noqa: E402
+from laserportal.backend.camera import Camera, CameraError, mjpeg_part  # noqa: E402
+from laserportal.backend.camera_scene import (Scene, camera_matrix, frame_corners, shape_flange,  # noqa: E402
+                                              shape_pipe, shape_ring, shape_vessel)
+from laserportal.backend.camera_station import CameraStation  # noqa: E402
+from laserportal.backend.db import Database  # noqa: E402
+from laserportal.backend.service import Portal  # noqa: E402
+from laserportal.backend.source import LocalSource  # noqa: E402
+
+FIELD = (120.0, 80.0)
+BOX = [-20.0, -7.0, 20.0, 7.0]     # the layout's frame
+PLATE = (50.0, 20.0)
+
+
+# ------------------------------------------------------------------------------ vision
+
+def scene_with(state, **plate):
+    sc = Scene(lambda: state, field=FIELD, seed=1)
+    sc.place_plate(PLATE[0], PLATE[1], **plate)
+    return sc
+
+
+def calibrate(sc, state):
+    state.update(red=False, frames=[])
+    off = sc.render()
+    px, mm = [], []
+    for dx in (-30, 0, 30):
+        for dy in (-20, 0, 20):
+            state.update(red=True, frames=[frame_corners(BOX, {"dx": dx, "dy": dy})])
+            o = V.find_outline([sc.render(), sc.render()], off)
+            px.append([o["cx"], o["cy"]])
+            mm.append([dx, dy])
+    state.update(red=False, frames=[])
+    return V.fit_calibration(px, mm)
+
+
+def test_calibration_from_the_red_light_matches_the_real_camera():
+    state = {"job": 1, "plate": PLATE}
+    sc = scene_with(state, cx=8, cy=-5, angle=7)
+    cal = calibrate(sc, state)
+    assert cal["rms_mm"] < 0.3
+    h = np.array(cal["h"])
+    # Against the truth the scene was drawn with: inside the area the red light visited, to a few
+    # tenths of a mm (further out it is extrapolated and gets worse: the alignment measures again).
+    truth = np.linalg.inv(camera_matrix(sc.size, FIELD))
+    pts = [[480, 360], [800, 600], [300, 500], [620, 250]]
+    assert np.abs(V.to_mm(h, pts) - V.to_mm(truth, pts)).max() < 0.5
+    assert 0.1 < V.mm_per_px(h) < 0.3
+    assert np.allclose(V.to_px(h, V.to_mm(h, pts)), pts, atol=1e-6)
+
+
+def test_calibration_refuses_too_few_points_and_points_on_a_line():
+    with pytest.raises(V.VisionError) as e:
+        V.fit_calibration([[0, 0], [1, 0], [0, 1]], [[0, 0], [1, 0], [0, 1]])
+    assert e.value.code == "few_points"
+    with pytest.raises(V.VisionError) as e:
+        V.fit_calibration([[0, 0], [1, 1], [2, 2], [3, 3]], [[0, 0], [1, 1], [2, 2], [3, 3]])
+    assert e.value.code == "degenerate"
+
+
+def test_red_light_is_found_on_the_dark_table_and_on_the_bright_plate():
+    state = {"job": 1, "plate": PLATE}
+    sc = scene_with(state, cx=0, cy=0, angle=0)   # the frame lies fully on the plate (little red headroom)
+    off = sc.render()
+    state.update(red=True, frames=[frame_corners(BOX, {})])
+    o = V.find_outline([sc.render()], off)
+    want = V.to_px(np.linalg.inv(camera_matrix(sc.size, FIELD)), [[0, 0]])[0]
+    assert math.hypot(o["cx"] - want[0], o["cy"] - want[1]) < 2.0
+
+
+def test_no_red_light_and_a_change_of_room_light_are_told_apart():
+    state = {"job": 1, "plate": PLATE}
+    sc = scene_with(state)
+    off = sc.render()
+    with pytest.raises(V.VisionError) as e:
+        V.find_outline([sc.render()], off)
+    assert e.value.code == "no_red"
+    with pytest.raises(V.VisionError) as e:
+        V.find_outline([cv2.add(off, np.full_like(off, 90))], off)
+    assert e.value.code == "light_changed"
+
+
+@pytest.mark.parametrize("cx,cy,angle", [(8, -5, 7), (-12, 6, -15), (0, 0, 0), (5, 9, 30)])
+def test_the_plate_is_found_where_it_lies(cx, cy, angle):
+    state = {"job": 1, "plate": PLATE}
+    sc = scene_with(state, cx=cx, cy=cy, angle=angle)
+    h = np.array(calibrate(sc, state)["h"])
+    plates = V.find_plates(sc.render(), h, PLATE, FIELD)
+    assert len(plates) == 1
+    p = plates[0]
+    assert math.hypot(p["cx"] - cx, p["cy"] - cy) < 0.5
+    assert abs(p["angle"] - angle) < 0.6
+    assert abs(p["w"] - 50) < 1.5 and abs(p["h"] - 20) < 1.5
+
+
+def test_a_part_of_another_size_is_not_taken_for_the_plate():
+    state = {"job": 1, "plate": PLATE}
+    sc = scene_with(state, cx=0, cy=0, angle=0)
+    h = np.array(calibrate(sc, state)["h"])
+    assert V.find_plates(sc.render(), h, (70.0, 20.0), FIELD) == []
+    with pytest.raises(V.VisionError) as e:
+        V.pick_plate([], (0, 0))
+    assert e.value.code == "no_plate"
+
+
+def test_upright_plate_angle_is_about_its_own_x_axis():
+    # A plate taller than wide in the layout: its long side stands, its own x axis lies.
+    state = {"job": 1, "plate": (20.0, 50.0)}
+    sc = Scene(lambda: state, field=FIELD, seed=1)
+    sc.place_plate(20.0, 50.0, cx=3, cy=2, angle=5)
+    h = np.array(calibrate(sc, state)["h"])
+    p = V.find_plates(sc.render(), h, (20.0, 50.0), FIELD)[0]
+    assert abs(p["angle"] - 5) < 0.6 and abs(p["w"] - 20) < 1.5 and abs(p["h"] - 50) < 1.5
+
+
+def test_correction_converges_onto_the_plate():
+    state = {"job": 1, "plate": PLATE}
+    sc = scene_with(state, cx=8, cy=-5, angle=7)
+    h = np.array(calibrate(sc, state)["h"])
+    off = sc.render()
+    plates = V.find_plates(off, h, PLATE, FIELD)
+    align = {"dx": 0.0, "dy": 0.0, "angle": 0.0}
+    for _ in range(3):
+        state.update(red=True, frames=[frame_corners(BOX, align)])
+        o = V.find_outline([sc.render(), sc.render()], off, h)
+        c = V.correction(o, V.pick_plate(plates, (o["cx"], o["cy"])), align["angle"])
+        align = {k: align[k] + c[k] for k in align}
+    assert c["off"]["mm"] < 0.15 and c["off"]["deg"] < 0.2
+    assert math.hypot(align["dx"] - 8, align["dy"] + 5) < 0.5 and abs(align["angle"] - 7) < 0.6
+
+
+def test_a_taught_target_is_reproduced_on_a_part_lying_elsewhere():
+    outline = {"cx": 3.0, "cy": 4.0, "angle": 0.0}
+    plate = {"cx": 0.0, "cy": 0.0, "angle": 0.0}
+    target = V.placement(outline, plate, 0.0)
+    assert (round(target["ox"], 6), round(target["oy"], 6), round(target["angle"], 6)) == (3.0, 4.0, 0.0)
+    # The next part lies at (10, 0), turned by 90 degrees: the frame belongs 3 along and 4 across its axes.
+    c = V.correction({"cx": 0.0, "cy": 0.0, "angle": 0.0}, {"cx": 10.0, "cy": 0.0, "angle": 90.0}, 0.0,
+                     {"ox": 3.0, "oy": 4.0, "angle": 0.0})
+    # The plate's direction is read as the one nearest the outline's: 90 could be -90 for a rectangle.
+    assert abs(abs(c["angle"]) - 90.0) < 1e-6
+    x, y = V.rotate(3.0, 4.0, c["plate_angle"])
+    assert abs(c["dx"] - (10.0 + x)) < 1e-6 and abs(c["dy"] - y) < 1e-6
+
+
+def test_angles_of_rectangles():
+    assert V.norm180(190) == 10 and V.norm180(-90) == 90 and V.norm180(90) == 90
+    assert V.nearest_turn(85, 0, 90) == -5 and V.nearest_turn(-170, 5, 180) == 10
+    # A frame taller than wide: its long side is not its x axis; the commanded angle says which.
+    assert V.outline_angle({"angle": 88.0}, 0.0) == pytest.approx(-2.0)
+
+
+def empty_and_ref(sc, shape):
+    """The empty field, and the outline of SHAPE lying straight in the middle."""
+    sc.place_part(shape, 0, 0, 0)
+    sc.part_in = False
+    empty = sc.render()
+    sc.part_in = True
+    h = np.linalg.inv(camera_matrix(sc.size, FIELD))
+    return empty, h, V.part_outline(sc.render(), empty, h, FIELD)
+
+
+@pytest.mark.parametrize("make", [shape_vessel, shape_flange])
+def test_a_part_of_any_shape_is_found_by_its_outline(make):
+    sc = Scene(lambda: {"job": 1}, field=FIELD, seed=1)
+    empty, h, ref = empty_and_ref(sc, make())
+    assert ref["area_mm2"] > 400 and not ref["clipped"] and len(ref["points"]) <= V.PART_MAX_POINTS
+    for cx, cy, ang in ((6, -4, 12), (-8, 5, -25), (3, 3, 170)):
+        sc.place_part(make(), cx, cy, ang)
+        r = V.lay_over(ref, V.part_outline(sc.render(), empty, h, FIELD))
+        # A taught point p is now at turn(p, angle) + t: the part's own origin went to (cx, cy).
+        assert abs(r["angle"] - ang) < 0.6 and math.hypot(r["tx"] - cx, r["ty"] - cy) < 0.4
+        assert r["rms_mm"] < 0.4 and not r["turn_unsure"]
+
+
+def test_a_pipe_looks_the_same_turned_round_and_a_ring_at_any_angle():
+    sc = Scene(lambda: {"job": 1}, field=FIELD, seed=1)
+    empty, h, ref = empty_and_ref(sc, shape_pipe())
+    sc.place_part(shape_pipe(), 3, 3, 170)
+    r = V.lay_over(ref, V.part_outline(sc.render(), empty, h, FIELD))
+    assert abs(r["angle"] + 10) < 0.6 and r["turn_unsure"]          # the turn nearest to how it was taught
+    assert math.hypot(r["tx"] - 3, r["ty"] - 3) < 0.4
+    empty, h, ref = empty_and_ref(sc, shape_ring())
+    sc.place_part(shape_ring(), -8, 5, 40)
+    r = V.lay_over(ref, V.part_outline(sc.render(), empty, h, FIELD))
+    assert abs(r["angle"]) < 1.0 and r["turn_unsure"]               # a ring gives the place, not the angle
+    assert math.hypot(r["tx"] + 8, r["ty"] - 5) < 0.4
+
+
+def test_part_outline_says_when_there_is_no_part_or_the_light_changed():
+    sc = Scene(lambda: {"job": 1}, field=FIELD, seed=1)
+    empty, h, _ref = empty_and_ref(sc, shape_vessel())
+    sc.part_in = False
+    with pytest.raises(V.VisionError) as e:
+        V.part_outline(sc.render(), empty, h, FIELD)
+    assert e.value.code == "no_part"
+    with pytest.raises(V.VisionError) as e:
+        V.part_outline(np.full_like(empty, 250), empty, h, FIELD)
+    assert e.value.code == "light_changed"
+    with pytest.raises(V.VisionError) as e:
+        V.part_outline(empty[:100], empty, h, FIELD)
+    assert e.value.code == "size"
+
+
+def focus_scene():
+    sc = scene_with({"job": 1, "plate": PLATE}, cx=0, cy=0, angle=0)
+    at_focus = V.find_red_dots(sc.render())
+    sc.height_mm = 5.0
+    cal = V.fit_focus(at_focus, V.find_red_dots(sc.render()), 5.0)
+    return sc, cal
+
+
+def test_the_two_focus_dots_give_the_height_and_its_direction():
+    sc, cal = focus_scene()
+    assert cal["split_px_per_mm"] == pytest.approx(math.hypot(12, 1), abs=0.1)   # as the scene moves them
+    for mm in (-6, -2.4, -0.5, 0, 0.2, 1.0, 1.5, 3.3, 8):
+        sc.height_mm = mm
+        f = V.focus_height(V.find_red_dots(sc.render()), cal)
+        assert f["mm"] == pytest.approx(mm, abs=0.1) and f["sure"], (mm, f)
+        assert f["dots"] == (2 if abs(mm) >= 1.5 else 1)   # near focus they run into one
+
+
+def test_focus_dots_are_found_finer_than_a_pixel_and_a_red_part_is_no_dot():
+    sc, _cal = focus_scene()
+    sc.height_mm = 4.0
+    dots = sorted(V.find_red_dots(sc.render()), key=lambda d: d["x"])
+    truth = sorted(sc.dots_px())
+    assert len(dots) == 2 and all(math.hypot(d["x"] - t[0], d["y"] - t[1]) < 0.3 for d, t in zip(dots, truth))
+    img = np.full((300, 400, 3), 40, np.uint8)
+    img[50:250, 50:350] = (40, 40, 230)     # a red part fills the picture: not a pointer
+    assert V.find_red_dots(img) == []
+
+
+def test_focus_from_dots_that_do_not_fit_the_calibration_gives_the_amount_only():
+    sc, cal = focus_scene()
+    sc.height_mm = 3.0
+    dots = [{"x": d["x"] + 60, "y": d["y"] + 40} for d in V.find_red_dots(sc.render())]   # the camera was knocked
+    f = V.focus_height(dots, cal)
+    assert f["mm"] == pytest.approx(3.0, abs=0.1) and not f["sure"]
+    with pytest.raises(V.VisionError):
+        V.focus_height([], cal)
+    # A gauge too thin to part the dots is no calibration.
+    one = [{"x": 10.0, "y": 10.0}]
+    with pytest.raises(V.VisionError) as e:
+        V.fit_focus(one, one, 5.0)
+    assert e.value.code == "dots_touch"
+
+
+# ------------------------------------------------------------------------------ capture service
+
+class FlakySource:
+    """Fails to open the first time; then gives numbered pictures."""
+    opens = 0
+
+    def __init__(self):
+        self.n = 0
+        self.closed = False
+
+    def open(self):
+        FlakySource.opens += 1
+        if FlakySource.opens == 1:
+            raise CameraError("camera 0 cannot be opened")
+
+    def read(self):
+        time.sleep(0.01)
+        self.n += 1
+        return np.full((48, 64, 3), self.n % 250, np.uint8)
+
+    def close(self):
+        self.closed = True
+
+
+def test_camera_off_and_unknown_sources():
+    cam = Camera(source="off")
+    assert not cam.enabled and "camera.source" in cam.problem
+    with pytest.raises(CameraError):
+        cam.frame()
+    with pytest.raises(ValueError):
+        Camera(source="webcam")
+    with pytest.raises(ValueError):
+        Camera(source="usb", rotate=45)
+    assert not Camera(source="mock").enabled   # the drawn camera needs a scene (the demo has one)
+
+
+def test_camera_gives_fresh_pictures_recovers_and_closes_when_nobody_looks(monkeypatch):
+    import laserportal.backend.camera as C
+
+    monkeypatch.setattr(C, "RETRY_S", 0.05)
+    monkeypatch.setattr(C, "IDLE_CLOSE_S", 0.3)
+    FlakySource.opens = 0
+    made = []
+
+    def make():
+        made.append(FlakySource())
+        return made[-1]
+
+    cam = Camera(source="usb", make_source=make)
+    try:
+        seq, f = cam.frame(timeout=3)          # the first open fails, the second gives pictures
+        assert f.shape == (48, 64, 3) and FlakySource.opens == 2
+        frames = cam.fresh(3, skip=1, timeout=3)
+        vals = [int(x[0, 0, 0]) for x in frames]
+        assert vals == sorted(vals) and len(set(vals)) == 3 and vals[0] > int(f[0, 0, 0])
+        s1, j1 = cam.jpeg(timeout=3)
+        assert j1[:2] == b"\xff\xd8" and mjpeg_part(j1).startswith(b"--frame\r\nContent-Type: image/jpeg")
+        st = cam.status()
+        assert st["running"] and st["size"] == [64, 48] and st["error"] is None
+        # A live view keeps it open past the idle time; without one it closes.
+        cam.viewer(True)
+        time.sleep(0.6)
+        assert cam.status()["running"]
+        cam.viewer(False)
+        end = time.time() + 5
+        while cam.status()["running"] and time.time() < end:
+            time.sleep(0.05)
+        assert not cam.status()["running"] and made[-1].closed
+        # And opens again when asked.
+        cam.frame(timeout=3)
+        assert cam.status()["running"]
+    finally:
+        cam.close()
+    assert not cam.status()["running"]
+
+
+def test_camera_turns_and_mirrors_the_picture():
+    class One:
+        def open(self): pass
+        def close(self): pass
+
+        def read(self):
+            time.sleep(0.01)
+            img = np.zeros((40, 60, 3), np.uint8)
+            img[0, 0] = 255      # top left
+            return img
+
+    cam = Camera(source="usb", make_source=One, rotate=90)
+    try:
+        _s, f = cam.frame(timeout=3)
+        assert f.shape == (60, 40, 3) and f[0, 39, 0] == 255   # clockwise: top left goes top right
+    finally:
+        cam.close()
+    cam = Camera(source="usb", make_source=One, mirror=True)
+    try:
+        _s, f = cam.frame(timeout=3)
+        assert f[0, 59, 0] == 255
+    finally:
+        cam.close()
+
+
+# ------------------------------------------------------------------------------ station flow
+
+KEY = "k"
+EZD = json.dumps({"objects": [{"name": "TAG", "text": "FT-000", "box": [-20, 1, 20, 7], "pen": 1},
+                              {"name": "RATING", "text": "DN50", "box": [-20, -7, 20, -2], "pen": 1}]}).encode()
+
+
+@pytest.fixture
+def env(tmp_path):
+    tdir = tmp_path / "templates"
+    tdir.mkdir()
+    driver = MockDriver(mark_seconds=0.2, red_light_seconds=0.02)
+    ctl = Controller(driver, str(tdir), door_input_bit=0, input_poll_seconds=0, call_timeout=5)
+    db = Database(str(tmp_path / "portal.sqlite"))
+    auth = Auth(db, 12)
+    source = LocalSource(db)
+    portal = Portal(db, AgentClient(api_key=KEY, http=TestClient(create_agent_app(ctl, KEY))), source, str(tdir),
+                    field_width_mm=FIELD[0], field_height_mm=FIELD[1])
+    auth.create_user("admin", "admin-pass", "admin")
+    auth.create_user("op", "operator-pass", "operator")
+    ctl.connect()
+    admin = {"username": "admin"}
+    t = portal.upload_template("tag", EZD, admin)
+    portal.update_fields(t["id"], [{"object_name": "TAG", "source_column": "tag", "max_length": 16},
+                                   {"object_name": "RATING", "source_column": "=DN{dn}", "max_length": 16}])
+    portal.update_layout(t["id"], {"plate_width_mm": PLATE[0], "plate_height_mm": PLATE[1]})
+    portal.activate_template(t["id"])
+    portal.assign_part_type("TAG", "tag")
+    for i in (1, 2, 3):
+        source.upsert("V1", "%d0" % i, "TAG", {"tag": "FT-%d" % i, "dn": "50"}, "test")
+
+    def state():
+        st = ctl.status()
+        job = st.get("job")
+        if not job:
+            return {"job": None}
+        return {"job": job["job_id"], "red": st["state"] == "Preview", "marking": st["state"] == "Marking",
+                "frames": [frame_corners(BOX, job["align"], (sl["dx"], sl["dy"])) for sl in job["slots"]],
+                "plate": PLATE}
+
+    scene = Scene(state, field=FIELD, seed=5)
+    cam = Camera(source="mock", fps=60, scene=scene)
+    station = CameraStation(portal, cam, settle_s=0.08, frames=3)
+    app = create_app(portal, auth, ["testclient"], camera=station)
+    client = TestClient(app)
+    office = TestClient(create_app(portal, auth, [], camera=station))
+    yield {"ctl": ctl, "portal": portal, "scene": scene, "cam": cam, "station": station, "client": client,
+           "office": office, "template": t, "db": db}
+    cam.close()
+    portal.stop_background()
+    ctl.shutdown()
+
+
+def login(client, user="admin", pw="admin-pass"):
+    assert client.post("/api/login", json={"username": user, "password": pw}).status_code == 200
+    return client
+
+
+def load_first(env, client):
+    r = client.post("/api/jobs/from-source", json={"ref": "V1/10"})
+    assert r.status_code == 200, r.text
+    job = r.json()
+    assert client.post("/api/jobs/%d/load" % job["id"]).status_code == 200
+    return job
+
+
+def test_calibrate_then_auto_align_puts_the_frame_on_the_part(env):
+    c = login(env["client"])
+    env["scene"].place_plate(PLATE[0], PLATE[1], cx=9, cy=-6, angle=8)
+    job = load_first(env, c)
+
+    r = c.post("/api/camera/measure")
+    assert r.status_code == 409 and "not calibrated" in r.json()["error"]
+
+    r = c.post("/api/camera/calibrate")
+    assert r.status_code == 200, r.text
+    cal = r.json()["calibration"]
+    assert cal["points_used"] == 9 and cal["rms_mm"] < 0.4 and cal["by"] == "admin" and cal["template"] == "tag"
+    assert r.json()["calibration_fits"] is True
+    st = env["ctl"].status()
+    assert st["state"] == "Loaded" and st["job"]["align"]["dx"] == 0 and st["job"]["align"]["dy"] == 0  # as before
+
+    r = c.post("/api/camera/measure")
+    assert r.status_code == 200, r.text
+    m = r.json()
+    assert math.hypot(m["plate"]["cx"] - 9, m["plate"]["cy"] + 6) < 0.6 and abs(m["plate"]["angle"] - 8) < 0.7
+    assert not m["ok"] and m["off"]["mm"] > 8 and len(m["px"]["plate"]) == 4 and len(m["px"]["target"]) == 4
+    assert env["ctl"].status()["state"] == "Loaded"   # measuring leaves the red light as it was: off
+
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200, r.text
+    m = r.json()
+    assert m["converged"] and m["ok"] and 1 <= m["steps"] <= 4
+    a = env["ctl"].status()["job"]["align"]
+    assert math.hypot(a["dx"] - 9, a["dy"] + 6) < 0.6 and abs(a["angle"] - 8) < 0.7
+    assert env["ctl"].status()["state"] == "Preview"   # the red light stays on: the operator sees the result
+    assert c.get("/api/camera").json()["last"]["job_id"] == str(job["id"])
+
+    # In the change log: who calibrated, without the matrix.
+    rows = c.get("/api/changes").json()
+    rows = rows["rows"] if isinstance(rows, dict) else rows
+    cam_rows = [x for x in rows if x["area"] == "camera"]
+    assert cam_rows and "rms" in (cam_rows[0]["note"] or "") and '"h"' not in (cam_rows[0]["new_value"] or "")
+
+
+def test_teach_keeps_where_the_operator_put_the_frame(env):
+    c = login(env["client"])
+    env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    # By hand: the frame 4 mm to the right of the plate's middle, 2 mm up.
+    assert c.post("/api/align", json={"dx": 4.0, "dy": 2.0, "angle": 0.0}).status_code == 200
+    r = c.post("/api/camera/teach")
+    assert r.status_code == 200, r.text
+    tg = r.json()["target"]
+    assert abs(tg["ox"] - 4) < 0.5 and abs(tg["oy"] - 2) < 0.5 and abs(tg["angle"]) < 0.6
+
+    # The next part lies elsewhere: the frame goes to the same place on it.
+    env["scene"].place_plate(PLATE[0], PLATE[1], cx=-10, cy=5, angle=-6)
+    assert c.post("/api/align", json={"dx": 0.0, "dy": 0.0, "angle": 0.0}).status_code == 200
+    m = c.post("/api/camera/auto-align").json()
+    assert m["converged"] and m["taught"]
+    a = env["ctl"].status()["job"]["align"]
+    wx, wy = V.rotate(4, 2, -6)
+    assert math.hypot(a["dx"] - (-10 + wx), a["dy"] - (5 + wy)) < 0.7 and abs(a["angle"] + 6) < 0.8
+
+    assert c.delete("/api/camera/target", params={"template": "tag"}).status_code == 200
+    assert env["station"].target("tag") is None
+
+
+def test_camera_refusals(env):
+    c = login(env["client"])
+    # Nothing loaded.
+    r = c.post("/api/camera/calibrate")
+    assert r.status_code == 409 and "load a job" in r.json()["error"]
+    env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    # A part too far off for the alignment: nothing is moved.
+    env["scene"].place_plate(PLATE[0], PLATE[1], cx=20, cy=-12, angle=50)
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 409 and "too far off" in r.json()["error"]
+    a = env["ctl"].status()["job"]["align"]
+    assert a["dx"] == 0 and a["dy"] == 0 and a["angle"] == 0
+    # No part at all.
+    with env["scene"]._lock:
+        env["scene"].plate = None
+    env["scene"].state = lambda: {"job": "x", "frames": []}
+    r = c.post("/api/camera/measure")
+    assert r.status_code == 409 and "no part" in r.json()["error"]
+
+
+def test_who_may_do_what_with_the_camera(env):
+    off = login(env["office"])
+    assert off.get("/api/camera").json()["is_station"] is False
+    assert off.get("/api/camera/snapshot.jpg").status_code == 200       # office PCs may look
+    for path in ("/api/camera/calibrate", "/api/camera/measure", "/api/camera/auto-align", "/api/camera/teach"):
+        assert off.post(path).status_code == 403                        # ... but only the station moves the layout
+    op = login(env["client"], "op", "operator-pass")
+    assert op.post("/api/camera/calibrate").status_code == 403          # calibrating is for admins
+    anon = TestClient(env["client"].app)
+    assert anon.get("/api/camera/snapshot.jpg").status_code == 401
+    assert anon.get("/api/camera/stream").status_code == 401
+
+
+def test_snapshot_is_a_jpeg_and_a_portal_without_camera_says_so(env):
+    c = login(env["client"])
+    r = c.get("/api/camera/snapshot.jpg")
+    assert r.status_code == 200 and r.content[:2] == b"\xff\xd8" and r.headers["content-type"] == "image/jpeg"
+    img = cv2.imdecode(np.frombuffer(r.content, np.uint8), cv2.IMREAD_COLOR)
+    assert img.shape[:2] == (720, 960)
+    bare = login(TestClient(create_app(env["portal"], Auth(env["db"], 12), ["testclient"])))
+    st = bare.get("/api/camera").json()
+    assert st["camera"]["enabled"] is False and st["calibration"] is None
+    assert bare.get("/api/camera/snapshot.jpg").status_code == 503
+    assert bare.post("/api/camera/auto-align").status_code == 503
+    # ... and none of the camera's functions exist: the portal is as it was without one.
+    assert bare.get("/api/camera/focus").status_code == 503 and bare.post("/api/camera/empty").status_code == 503
+    assert bare.get("/api/camera/teaching").json()["target"] is None
+
+
+def test_live_view_stream_sends_pictures_and_counts_its_viewer(env):
+    """The stream's generator, driven directly (a test client would wait for its end)."""
+    import anyio
+
+    login(env["client"])
+    app = env["client"].app
+    route = next(r for r in app.routes if getattr(r, "path", "") == "/api/camera/stream")
+
+    class Req:
+        async def is_disconnected(self):
+            return False
+
+    async def go():
+        resp = await route.endpoint(Req(), {"username": "admin"})
+        assert resp.media_type.startswith("multipart/x-mixed-replace")
+        parts = []
+        it = resp.body_iterator
+        async for chunk in it:
+            parts.append(chunk)
+            assert env["cam"].status()["viewers"] == 1
+            if len(parts) == 3:
+                break
+        await it.aclose()
+        return parts
+
+    parts = anyio.run(go)
+    assert all(p.startswith(b"--frame\r\n") and b"\xff\xd8" in p for p in parts)
+    assert env["cam"].status()["viewers"] == 0
+
+
+def test_several_plates_in_one_run_are_refused_for_now(env):
+    c = login(env["client"])
+    r = c.post("/api/batches", json={"refs": ["V1/10", "V1/20"], "template_id": env["template"]["id"]})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    bid = body["batches"][0]
+    assert c.post("/api/batches/%d/load" % bid).status_code == 200
+    r = c.post("/api/camera/measure")
+    assert r.status_code == 409 and "one plate per run" in r.json()["error"]
+
+
+# ------------------------------------------------------------------------------ parts of any shape
+
+def test_a_part_taught_by_example_is_found_by_its_outline(env):
+    c = login(env["client"])
+    sc = env["scene"]
+    sc.place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    assert c.get("/api/camera/teaching").json() == {"template": "tag", "target": None, "empty": None, "plate": list(PLATE)}
+
+    # A condensate pot instead of a plate: the plate finder does not know it.
+    sc.place_part(shape_vessel(), cx=2, cy=1, angle=0)
+    assert c.post("/api/camera/measure").status_code == 409
+    r = c.post("/api/camera/teach", json={"shape": True})
+    assert r.status_code == 409 and "empty field" in r.json()["error"]
+
+    # Step 1: the field without the part. Step 2: the part, the frame put on its neck by hand.
+    sc.part_in = False
+    r = c.post("/api/camera/empty")
+    assert r.status_code == 200, r.text
+    assert r.json()["empty"]["by"] == "admin" and r.json()["empty"]["size"] == [960, 720]
+    assert c.get("/api/camera/empty.jpg", params={"template": "tag"}).content[:2] == b"\xff\xd8"
+    sc.part_in = True
+    assert c.post("/api/align", json={"dx": 5.0, "dy": 1.0, "angle": 0.0}).status_code == 200
+    r = c.post("/api/camera/teach", json={"shape": True})
+    assert r.status_code == 200, r.text
+    tg = r.json()["target"]
+    assert tg["kind"] == "shape" and tg["points"] > 50 and "ref" not in tg and abs(tg["f"][0] - 5) < 0.5
+    assert c.get("/api/camera/teaching").json()["target"]["kind"] == "shape"
+
+    # The next pot lies elsewhere and turned: the frame goes to the same place on it.
+    sc.place_part(shape_vessel(), cx=-7, cy=6, angle=14)
+    assert c.post("/api/align", json={"dx": 0.0, "dy": 0.0, "angle": 0.0}).status_code == 200
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200, r.text
+    m = r.json()
+    assert m["converged"] and m["mode"] == "shape" and m["taught"] and not m["plate"]["turn_unsure"]
+    assert len(m["px"]["plate"]) > 20
+    # Where the frame was on the taught part (5, 1 with the part at 2, 1), carried along with the part.
+    wx, wy = V.rotate(5 - 2, 1 - 1, 14)
+    a = env["ctl"].status()["job"]["align"]
+    assert math.hypot(a["dx"] - (-7 + wx), a["dy"] - (6 + wy)) < 0.8 and abs(a["angle"] - 14) < 0.9
+
+    # Another part altogether is not taken for it.
+    sc.place_part(shape_ring(), cx=0, cy=0, angle=0)
+    r = c.post("/api/camera/measure")
+    assert r.status_code == 409 and "does not look like the part taught" in r.json()["error"]
+
+    # "Keep this position" again keeps teaching by outline; the change log holds no outline or picture.
+    sc.place_part(shape_vessel(), cx=0, cy=0, angle=0)
+    assert c.post("/api/camera/teach").json()["target"]["kind"] == "shape"
+    rows = c.get("/api/changes").json()
+    rows = rows["rows"] if isinstance(rows, dict) else rows
+    assert not any("jpg" in (x["new_value"] or "") or '"ref"' in (x["new_value"] or "") for x in rows if x["area"] == "camera")
+
+    # Forgetting it: the template is a plate of its size again.
+    r = c.delete("/api/camera/target", params={"template": "tag"})
+    assert r.status_code == 200 and r.json()["target"] is None and r.json()["empty"] is None
+    sc.place_plate(PLATE[0], PLATE[1], cx=3, cy=2, angle=4)
+    assert c.post("/api/camera/measure").json()["mode"] == "plate"
+
+
+# ------------------------------------------------------------------------------ focus check
+
+def test_focus_check_is_taught_with_a_gauge_and_tells_how_far_off(env):
+    c = login(env["client"])
+    sc = env["scene"]
+    sc.place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    sc.height_mm = 3.0
+
+    f = c.get("/api/camera/focus").json()
+    assert f["problem"] == "not_calibrated" and len(f["dots"]) == 2 and f["apart_px"] > 20 and f["mm"] is None
+
+    # Teaching wants the dots together first.
+    r = c.post("/api/camera/focus/teach", json={"step": "focus"})
+    assert r.status_code == 409 and "far apart" in r.json()["error"]
+    r = c.post("/api/camera/focus/teach", json={"step": "gauge", "gauge_mm": 5})
+    assert r.status_code == 409 and "step 1" in r.json()["error"]
+    sc.height_mm = 0.0
+    r = c.post("/api/camera/focus/teach", json={"step": "focus"})
+    assert r.status_code == 200 and r.json()["problem"] == "half_calibrated"
+    r = c.post("/api/camera/focus/teach", json={"step": "gauge", "gauge_mm": 5})
+    assert r.status_code == 409 and "thicker gauge" in r.json()["error"]     # nothing was laid on
+    sc.gauge_mm = 5.0
+    r = c.post("/api/camera/focus/teach", json={"step": "gauge", "gauge_mm": 5})
+    assert r.status_code == 200, r.text
+    f = r.json()
+    assert f["problem"] is None and f["mm"] == pytest.approx(5.0, abs=0.1) and f["move"] == "up" and not f["ok"]
+    sc.gauge_mm = 0.0
+    st = c.get("/api/camera").json()
+    assert st["focus"]["ready"] and st["focus"]["gauge_mm"] == 5 and st["tolerance"]["focus_mm"] == 0.5
+
+    # The operator moves the column and reads the number.
+    for mm, move, ok in ((2.4, "up", False), (-1.8, "down", False), (0.3, None, True), (0.0, None, True)):
+        sc.height_mm = mm
+        f = c.get("/api/camera/focus").json()
+        assert f["mm"] == pytest.approx(mm, abs=0.1) and f["move"] == move and f["ok"] is ok and f["sure"], (mm, f)
+
+    # With the red light on its frame would be taken for dots: the check says so and reads nothing.
+    load_first(env, c)
+    assert c.post("/api/preview/start", json={}).status_code == 200
+    f = c.get("/api/camera/focus").json()
+    assert f["problem"] == "red_light" and f["mm"] is None
+    assert env["ctl"].status()["state"] == "Preview"          # ... and switches nothing
+    assert c.post("/api/preview/stop").status_code == 200
+
+    # No pointers in the picture.
+    sc.focus_lights = False
+    assert c.get("/api/camera/focus").json()["problem"] == "no_dots"
+    sc.focus_lights = True
+
+    # The focus check never touches the alignment, and the alignment never the focus.
+    a = env["ctl"].status()["job"]["align"]
+    assert a["dx"] == 0 and a["dy"] == 0 and a["angle"] == 0
+
+    assert c.delete("/api/camera/focus").json()["problem"] == "not_calibrated"
+
+
+def test_alignment_works_with_the_focus_dots_apart_on_the_part(env):
+    c = login(env["client"])
+    env["scene"].place_plate(PLATE[0], PLATE[1], cx=6, cy=-4, angle=-5)
+    env["scene"].height_mm = 2.0
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    m = c.post("/api/camera/auto-align").json()
+    assert m["converged"]
+    a = env["ctl"].status()["job"]["align"]
+    assert math.hypot(a["dx"] - 6, a["dy"] + 4) < 0.6 and abs(a["angle"] + 5) < 0.7
+
+
+def test_who_may_teach_focus_and_parts_and_the_demo_controls(env):
+    off = login(env["office"])
+    assert off.get("/api/camera/focus").status_code == 200                 # reading is for everyone signed in
+    for path, body in (("/api/camera/focus/teach", {"step": "focus"}), ("/api/camera/empty", None),
+                       ("/api/camera/mock", {"action": "up"})):
+        assert off.post(path, json=body).status_code == 403
+    assert off.delete("/api/camera/focus").status_code == 403
+    op = login(env["client"], "op", "operator-pass")
+    assert op.post("/api/camera/focus/teach", json={"step": "focus"}).status_code == 403   # admins teach the focus
+    # The drawn camera's hand: part out and in, column, gauge, another kind of part.
+    assert c_json(op.post("/api/camera/mock", json={"action": "part_out"}))["part_in"] is False
+    assert c_json(op.post("/api/camera/mock", json={"action": "part_in"}))["part_in"] is True
+    assert c_json(op.post("/api/camera/mock", json={"action": "down"}))["height_mm"] == 0.5
+    assert c_json(op.post("/api/camera/mock", json={"action": "up"}))["height_mm"] == 0.0
+    assert c_json(op.post("/api/camera/mock", json={"action": "gauge"}))["gauge"] is True
+    assert c_json(op.post("/api/camera/mock", json={"action": "next_shape"}))["shape"] == "pipe"
+    assert op.post("/api/camera/mock", json={"action": "fly"}).status_code == 400
+    assert op.get("/api/camera").json()["mock"]["shape"] == "pipe"
+
+
+def c_json(r):
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_aligning_out_of_focus_says_so_but_still_aligns(env):
+    c = login(env["client"])
+    sc = env["scene"]
+    sc.place_plate(PLATE[0], PLATE[1], cx=6, cy=-4, angle=-5)
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    # Focus not taught: the alignment has nothing to say about it.
+    assert c.post("/api/camera/measure").json()["focus"] is None
+
+    assert c.post("/api/camera/focus/teach", json={"step": "focus"}).status_code == 200
+    sc.gauge_mm = 5.0
+    assert c.post("/api/camera/focus/teach", json={"step": "gauge", "gauge_mm": 5}).status_code == 200
+    sc.gauge_mm = 0.0
+    m = c.post("/api/camera/measure").json()
+    assert m["focus"]["ok"] and abs(m["focus"]["mm"]) < 0.1
+
+    # The head stands 2.4 mm too low: the note says which way; the layout is put on the part all the same.
+    sc.height_mm = 2.4
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200, r.text
+    m = r.json()
+    assert m["converged"] and m["focus"]["ok"] is False and m["focus"]["move"] == "up"
+    assert m["focus"]["mm"] == pytest.approx(2.4, abs=0.1) and m["focus"]["tolerance_mm"] == 0.5
+    a = env["ctl"].status()["job"]["align"]
+    assert math.hypot(a["dx"] - 6, a["dy"] + 4) < 0.6 and abs(a["angle"] + 5) < 0.7
+    assert c.get("/api/camera").json()["last"]["focus"]["move"] == "up"
+
+    # A part that is not found while out of focus: the refusal names the focus as a likely reason.
+    sc.part_in = False
+    r = c.post("/api/camera/measure")
+    assert r.status_code == 409 and "no part" in r.json()["error"] and "(focus: 2.4 mm off, set the focus first)" in r.json()["error"]
+    sc.height_mm = 0.0
+    r = c.post("/api/camera/measure")
+    assert r.status_code == 409 and "focus" not in r.json()["error"]

@@ -164,6 +164,48 @@ class Driver(abc.ABC):
         (ALIGN_POINTS) on (x, y) mm, scaled by RATIO, marked with pen PEN, hatched or not."""
         raise DriverError("add_file", -3, "this driver cannot import files")
 
+    # -- the template editor (in memory; save_ezd writes them). Objects by name, field mm. --
+
+    def move_entity(self, name: str, dx: float, dy: float) -> None:
+        """Shift object NAME by (dx, dy) mm."""
+        raise DriverError("move_entity", -3, "this driver cannot move objects")
+
+    def rotate_entity(self, name: str, cx: float, cy: float, angle_deg: float) -> None:
+        """Turn object NAME about (cx, cy) by ANGLE_DEG degrees, counter-clockwise."""
+        raise DriverError("rotate_entity", -3, "this driver cannot turn objects")
+
+    def scale_entity(self, name: str, cx: float, cy: float, sx: float, sy: float) -> None:
+        """Scale object NAME about (cx, cy) by sx, sy."""
+        raise DriverError("scale_entity", -3, "this driver cannot scale objects")
+
+    def entity_box(self, name: str) -> Optional[List[float]]:
+        """[min x, min y, max x, max y] of object NAME in field mm, or None if unknown. Lends no
+        names (unlike entities()), so it is safe between edits."""
+        for e in self.entities():
+            if e.name == name:
+                return e.box
+        return None
+
+    def delete_entity(self, name: str) -> None:
+        raise DriverError("delete_entity", -3, "this driver cannot delete objects")
+
+    def rename_entity(self, name: str, new: str) -> None:
+        """Rename the object NAME to NEW."""
+        raise DriverError("rename_entity", -3, "this driver cannot rename objects")
+
+    def name_entity(self, index: int, new: str) -> None:
+        """Give the object at INDEX (unnamed ones too) the name NEW."""
+        raise DriverError("name_entity", -3, "this driver cannot name objects")
+
+    def set_entity_pen(self, name: str, pen: int) -> None:
+        """Mark object NAME (and everything inside it) with pen PEN."""
+        raise DriverError("set_entity_pen", -3, "this driver cannot change an object's pen")
+
+    def add_text(self, name: str, text: str, x: float, y: float, align: int = 8, pen: int = 0) -> None:
+        """Add a text object NAME: its ALIGN point (ALIGN_POINTS) on (x, y) mm, in the font and
+        height set in SIC Laser PC for new text."""
+        raise DriverError("add_text", -3, "this driver cannot add text")
+
     def pen(self, no: int) -> Pen:
         """Settings of pen NO (0..255) in the loaded file."""
         raise DriverError("pen", -3, "this driver cannot read pens")
@@ -251,3 +293,8 @@ class Driver(abc.ABC):
     @abc.abstractmethod
     def read_inputs(self) -> int:
         """Bit field of the controller's input ports."""
+
+    def read_inputs_live(self) -> int:
+        """The same, called from a second thread while mark() blocks on the worker (like stop_mark):
+        for a stop button and the door during a mark. It must never hold up stop_mark()."""
+        raise DriverError("read_inputs_live", -3, "this driver cannot read inputs while marking")

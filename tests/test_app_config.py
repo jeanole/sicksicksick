@@ -24,16 +24,34 @@ def test_default_file_maps_to_both_processes(tmp_path):
 def test_values_set_on_site_are_no_longer_unclear(tmp_path):
     p = tmp_path / "laserportal.json"
     raw = AppConfig.write_default(str(p))
-    raw["laser"].update({"door_input_bit": 3, "start_input_bit": 5, "field_width_mm": 110, "field_height_mm": 110,
-                         "door_close_output_bit": 2, "pen_adjust": True, "require_laser_ready": True})
+    raw["laser"].update({"door_input_bit": 3, "start_input_bit": 5, "inputs_while_marking": True, "cycle_output_bit": 6, "start_ack_after_fault": False, "field_width_mm": 110, "field_height_mm": 110,
+                         "door_close_output_bit": 2, "pen_adjust": True, "require_laser_ready": True,
+                         "mark_input_condition": "00xx xx00 xxx0 0000"})
     raw["backup"]["dir"] = r"\\srv\backup"
     p.write_text(json.dumps(raw), encoding="utf-8")
     cfg = AppConfig.load(str(p))
     left = [k for k, _v, _w in cfg.unclear()]
     assert left == ["laser.ezcad_dir", "laser.board_owner_processes"]
     a, pc = cfg.agent(), cfg.portal()
+    assert a.inputs_while_marking is True
+    assert a.cycle_output_bit == 6 and a.cycle_output_level == 1 and a.start_ack_after_fault is False
     assert (a.door_input_bit, a.start_input_bit) == (3, 5) and pc.field_width_mm == 110.0
     assert a.pen_adjust is True and AppConfig.load(str(p)).agent().pen_adjust is True
+    assert pc.camera["source"] == "off" and pc.camera["device"] == 0   # no camera is a final answer, not "unclear"
+
+
+def test_camera_settings_are_checked(tmp_path):
+    p = tmp_path / "laserportal.json"
+    raw = AppConfig.write_default(str(p))
+    raw["camera"].update({"source": "usb", "device": 1, "rotate": 180})
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    cam = AppConfig.load(str(p)).portal().camera
+    assert (cam["source"], cam["device"], cam["rotate"], cam["settle_ms"]) == ("usb", 1, 180, 600)
+    for bad in ({"source": "webcam"}, {"rotate": 45}):
+        raw["camera"].update({"source": "usb", "rotate": 0, **bad})
+        p.write_text(json.dumps(raw), encoding="utf-8")
+        with pytest.raises(ValueError, match="camera\\."):
+            AppConfig.load(str(p))
 
 
 def test_typos_are_refused(tmp_path):

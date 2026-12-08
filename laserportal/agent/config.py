@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field, fields
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 
 @dataclass
@@ -31,8 +31,21 @@ class AgentConfig:
     # Input bit of a start button / foot switch, if one is wired. None = no start button.
     start_input_bit: Optional[int] = None
     start_active_level: int = 1
+    # Read the inputs from a second thread while a mark runs (Stop button, door). Only after a try on scrap.
+    inputs_while_marking: bool = False
+    # After a fault the next START press is the acknowledgement on the button box and marks nothing.
+    start_ack_after_fault: bool = True
+    # Output that is on while a mark runs ("cycle in progress" for the button box). None = not wired.
+    cycle_output_bit: Optional[int] = None
+    cycle_output_level: int = 1
+    # Inputs that must match before lmc1_Mark is called (the template's IO Input object), 16 characters
+    # 1/0/x, input 15 first. None = no check. Waited for up to mark_input_wait seconds, then refused.
+    mark_input_condition: Optional[str] = None
+    mark_input_wait: float = 5.0
     # Output bit that closes the motorized door, and how long it is switched on (0 = left on).
     door_close_output_bit: Optional[int] = None
+    # Named buttons, switches and end switches (common/io_signals.py), assigned at the station.
+    io_signals: Dict = field(default_factory=dict)
     door_close_pulse_ms: int = 500
     # Image names of SIC Laser PC. TODO: confirm the real .exe name on site.
     board_owner_processes: List[str] = field(default_factory=lambda: ["SIC Laser PC.exe", "EzCad2.exe", "EzCad.exe"])
@@ -69,7 +82,9 @@ class AgentConfig:
             current = getattr(cfg, f_.name)
             if isinstance(current, bool):
                 value = env.lower() in ("1", "true", "yes")
-            elif isinstance(current, int) or f_.name in ("door_input_bit", "start_input_bit", "door_close_output_bit"):
+            elif f_.name == "mark_input_condition":
+                value = env or None
+            elif isinstance(current, int) or f_.name in ("door_input_bit", "start_input_bit", "door_close_output_bit", "cycle_output_bit"):
                 value = int(env) if env != "" else None
             elif isinstance(current, float):
                 value = float(env)

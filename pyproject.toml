@@ -25,11 +25,18 @@ backend = [
     # Reads DXF files before they go to the laser DLL (template import). 1.1 still runs on Python 3.8.
     "ezdxf>=1.1",
 ]
+# Camera in the laser compartment (live view, finding the part): optional, the portal runs without.
+# OpenCV brings numpy. Not confirmed on Windows 7: if it does not load there, the portal says so
+# on the Station screen and runs on without a camera.
+camera = [
+    "opencv-python-headless>=4.5",
+]
 dev = [
     "httpx>=0.24",
     "python-multipart>=0.0.6",
     "ezdxf>=1.1",
     "pytest>=7",
+    "opencv-python-headless>=4.5",
 ]
 
 [tool.setuptools.dynamic]

@@ -26,14 +26,17 @@ from .app_config import COMMON_EZCAD_DIRS, DEFAULTS, UNCLEAR, AppConfig, _strip_
 
 # Not changed from a browser: secrets, who may fire the laser, where the data lives, nested queries.
 READ_ONLY = {"security.api_key", "station.station_hosts", "data_dir", "source.sql_queries"}
-NULLABLE = {"laser.door_input_bit": int, "laser.start_input_bit": int, "laser.door_close_output_bit": int,
-            "station.ssl_certfile": str, "station.ssl_keyfile": str}
+NULLABLE = {"laser.door_input_bit": int, "laser.start_input_bit": int, "laser.door_close_output_bit": int, "laser.cycle_output_bit": int,
+            "laser.mark_input_condition": str,
+            "station.ssl_certfile": str, "station.ssl_keyfile": str, "camera.exposure": float}
 HELP_ALIAS = {"laser.field_width_mm": "_field_mm", "laser.field_height_mm": "_field_mm",
               "laser.call_timeout_s": "_timeouts", "laser.mark_timeout_s": "_timeouts",
-              "source.sql_connection": "_sql", "source.sql_driver": "_sql"}
+              "source.sql_connection": "_sql", "source.sql_driver": "_sql",
+              "camera.width": "_size", "camera.height": "_size", "camera.fps": "_size",
+              "camera.tolerance_mm": "_tolerance", "camera.tolerance_deg": "_tolerance"}
 CHOICES = {"laser.driver": ["ezcad", "mock"], "laser.calling_convention": ["cdecl", "stdcall"],
            "laser.string_encoding": ["unicode", "ansi"], "laser.owner_window": ["desktop", "none"],
-           "source.type": ["local", "sql"]}
+           "source.type": ["local", "sql"], "camera.source": ["off", "usb", "mock"]}
 
 
 # ------------------------------------------------------------------------------ small helpers
@@ -296,6 +299,13 @@ def checks(cfg: AppConfig, running: bool = False) -> List[Dict]:
         users, admins, "" if admins else ": run 'sickshitserver.exe init'"))
     line("Station", bool(cfg.v["security"]["api_key"]), "API key %s" % (
         "set" if cfg.v["security"]["api_key"] else "missing: run 'sickshitserver.exe init' or set security.api_key"))
+    cam = cfg.v["camera"]
+    if cam["source"] != "off":
+        from .backend.camera import opencv_problem
+
+        problem = opencv_problem()
+        line("Camera", problem is None, "camera: %s, device %s%s" % (
+            cam["source"], cam["device"], "" if problem is None else ": " + problem), "camera.source")
     from .launcher import lan_urls  # noqa: PLC0415 - avoids an import cycle at module load
 
     lan = lan_urls(pc.host, pc.port, pc.mdns_name)
@@ -463,6 +473,10 @@ def _coerce(key: str, value: Any, default: Any) -> Any:
         if not isinstance(value, str):
             raise ValueError("%s must be text" % key)
         return value.strip()
+    if key == "laser.io_signals":
+        from .common import io_signals
+
+        return io_signals.normalize(value)
     raise ValueError("%s cannot be changed here" % key)
 
 

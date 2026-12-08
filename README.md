@@ -129,18 +129,23 @@ The values to mark come from a **source**. By default it is the portal's own ord
 (`source: "local"`): orders and positions are entered on the **Orders** screen or imported
 from CSV (`order_no;position;part_type;<value columns>`, also `Auftrag;Pos;Teiletyp`).
 
-Each named text object of a template maps to a value column (`tag`) or to a composed value
-(`=DN{dn} PN{pn} {material}`, with `{today} {date} {year} {yy} {month} {day} {week}`).
+A text object of a template either maps to a value column (`serialno`) or a composed value
+(`=Batch {batch}/{year}`, with `{today} {date} {year} {yy} {month} {day} {week}`), or it has no
+source and is **fixed text**: marked as designed in the `.ezd`, never filled, and an order asks
+nothing for it (0.7.8; before, every object needed a source before the template could be
+activated). The portal knows no column names of its own: the columns are whatever the templates
+read. (The test template's `tag` / `dn` / `pn` are not suggested for other templates.)
 
 **Orders** (screen *Aufträge*): an order has an order number, an optional part, a template, a
-laser date and a **status**: *In Prüfung* (new orders), *Zurückgestellt*, *Bereit zum Lasern*,
-*In Arbeit* (set when its first position is marked), *Erledigt* (set when no position is open).
-Each position may have its own template ("wie Auftrag" = the order's). Each order shows the
+laser date. (The order **status** – *In Prüfung*, *Zurückgestellt*, *Bereit zum Lasern*, *In Arbeit*,
+*Erledigt* – is **taken out for now** (0.7.7): not shown, and every open order is in the queue. It is
+still stored and kept up to date by marking; `ORDER_STATUS_ON` in `backend/service.py` and
+`static/app.js` brings it back.) Each position may have its own template ("wie Auftrag" = the order's). Each order shows the
 columns its templates read; values, part and template are edited in place. Parts and templates
-are many-to-many (Templates, step 4).
+are many-to-many (Templates, *Teiletypen*).
 
-**Queue** (screen *Warteschlange*): the planning board. It holds the positions of orders that are
-*Bereit zum Lasern* or *In Arbeit*, cut into **runs**: one template per run, as many plates as the
+**Queue** (screen *Warteschlange*): the planning board. It holds the open positions of all orders,
+cut into **runs**: one template per run, as many plates as the
 template's plate size and gap fit in the laser field (`field_width_mm`, `field_height_mm`) and
 its maximum columns and rows. Runs are listed from top to bottom in the order they are wanted
 across all templates: by hand first, then by laser date (overdue red, today yellow). Drag a run
@@ -173,14 +178,52 @@ settings) is written to the append-only `change_log` with time, user, old and ne
   object chosen, *Mark this object only* marks just that object. The job stays loaded and does not
   count as marked. The mark log notes the object. *Switch pens off …* leaves out the objects of
   chosen pens for this run, e.g. a logo already on the part (needs `laser.pen_adjust`).
-- **Templates:** an overview (active and newest version, state, part types) and an editor per
-  version: 1 file (*Read fields again* keeps the mapping), 2 field mapping, 3 plates per run,
-  4 part types, 5 what still stops activation. New versions are uploaded from the editor.
+- **Templates** (simplified in 0.7.7): an overview (newest version and its state, the active one when
+  it is older, part types; test template and DXF under *Mehr*) and an editor per version with
+  1 file (*Read fields again* keeps the mapping), 2 field mapping (object → source column),
+  3 part types. *Erweitert* (closed by default, remembered per browser, with the number of hints on it)
+  holds max. length / required / kind per field, plates per run, pens, DXF and export. **One
+  *Speichern*:** a version that is not active becomes active when nothing stops it; what still does is
+  listed at the top. New versions are uploaded from the editor.
+- **Template editor** (0.7.9, *Bearbeiten …* at step 1): rename or name objects, change a text,
+  move / scale / turn by numbers (mm, degrees), change the pen, delete, add a text. The changes
+  (`common/ezd_edit.py`) are drawn without the laser (`POST /api/templates/{id}/edit/check`) and
+  saved as a **new, inactive version** through the DLL (`lmc1_MoveEnt`, `lmc1_ScaleEnt`,
+  `lmc1_RotateEnt`, `lmc1_DeleteEnt`, `lmc1_ChangeEntName`, `lmc1_SetEntAllChildPen`,
+  `lmc1_AddTextToLib`, `lmc1_ChangeTextByName`, `lmc1_SetEntityName`). The agent then loads the
+  saved file again and compares it with the base: every object, text, font and pen that was not
+  changed must be as it was, else the file is removed and the differences are shown. Mapping,
+  plate size and alignment are taken over; a renamed object keeps its mapping.
+  **Not yet tried on the laser:** run the smoke test (it now checks the editor calls in memory)
+  and try the first edits on scrap.
 - **Station → Test the laser:** open a logged test job (template `test`, made by the DLL), live
   door state and *Close door*, the 16 inputs (the one that changes when the door moves can be
   saved as `door_input_bit`), and *Find an output*: switches one output briefly (confirmation
-  first) and saves it as `door_close_output_bit` if it closed the door. Saved settings take effect
-  after a restart.
+  first) and saves it as `door_close_output_bit` if it closed the door. *All outputs off* writes 0
+  to all 16 outputs at once (`lmc1_WritePort(0)`, e.g. a relay that keeps clicking; logged in the
+  change log). Saved settings take effect after a restart.
+- **Station → Test the laser → Buttons and switches** (`laser.io_signals`, `common/io_signals.py`):
+  assign which input is the door's closed/open end switch, Start, Stop, the auto door switch, the
+  emergency-stop circuit, focus up/down or a custom signal, by pressing it while the inputs are
+  polled every 0.05 s. Buttons (pressed and released), switches (stay) and the door's two end
+  switches (one closing motion; the travel time is measured) are told apart; the level that means
+  "active" is recorded per input (NO contacts to GND usually read 0 when actuated). A signal that
+  does not change any input is noted as "not on the controller" (the FIBER-M board has only 6
+  inputs). Applies at once (`PUT /io-signals`) and is saved in the settings. Then: door state
+  closed / open / moving / stuck (between the end switches for 3× the travel time, at least 3 s) /
+  fault (both active); "closed" only from the closed end switch, never from "not open"; Start and
+  Stop count after two equal reads (0.05 s polling, so a 0.1 s tap counts); Stop ends the red light; a switch outside its
+  working position and a stuck door are shown at the top. With a door output set
+  (`door_close_output_bit`), Mark closes the door first and waits for the closed end switch.
+  Display and lock-out only: the machine's safety circuits stay hard-wired.
+  **XL-BOX4 (manual NOTXLBOX4US-R05, "autonomous workstation" mode):** the button box (J16) and the
+  door sensors belong to the XL-BOX's UC board, which runs the cycle (Start → door closes → start
+  signal to the laser → door opens after marking; manual door mode after power-on; a flashing mode
+  lamp is a fault that START acknowledges). The laser board normally sees only that start signal,
+  plus the user inputs IN1–IN10 / outputs OUT2–OUT7 on J15. Door sensor contacts are reachable only
+  on J21 in "laser independent" mode. How the XL-BOX learns that marking has ended: most likely
+  output 0, which SIC Laser PC holds high while marking (Port tab, 8 Dec 2026; `laser.cycle_output_bit`);
+  to confirm by watching whether the door re-opens after a portal mark.
 - **Station → Laser and controller board:** laser source ready, lens field size read from the board
   (with a note when it differs from `laser.field_width_mm` / `field_height_mm`), board type and
   number, demo mode (no licence), fonts SIC Laser PC knows. `laser.require_laser_ready` blocks
@@ -206,9 +249,10 @@ settings) is written to the append-only `change_log` with time, user, old and ne
   centred on the field origin, in the font, height and pen 0 set in SIC Laser PC. It becomes a
   new version of the template `test`. Needs the laser connected and Idle.
 - **Placeholders in the design:** in SIC Laser PC, name a text object and write its text as a
-  placeholder, e.g. `{tag}` or `DN{dn} PN{pn}`. Uploading the `.ezd` turns that into the
-  mapping (`tag`, or the composed value `=DN{dn} PN{pn}`); a placeholder in a new version wins
-  over the mapping copied from the previous one. Objects without one are mapped by hand.
+  placeholder, e.g. `{serialno}` or `Batch {batch}`. Uploading the `.ezd` turns that into the
+  mapping (`serialno`, or the composed value `=Batch {batch}`); a placeholder in a new version wins
+  over the mapping copied from the previous one. Objects without one stay fixed text unless
+  mapped by hand.
   (Needs `lmc1_GetTextByName`, missing from the 2009 SDK.)
 - **Save / load:** *Export* on the Templates screen saves a template as one `.zip`
   (`template.ezd` + `template.json` with mapping, plate layout and part types). Uploading such a
@@ -250,16 +294,223 @@ table names. Use a read-only database user.
 | Local order database, CSV import/export | `backend/source.py` (`LocalSource`) |
 | Alignment with the red light: shift/rotate live, saved per template, logged per attempt | `Controller.set_align`, `Portal.save_align`, `app.js` (`alignHtml`) |
 | One object marked alone: logged (`mark_log.entity`), the plate stays unmarked | `Controller.mark`, `Portal._record_result` |
-| Test burns only for admins at the machine, door check, Stop works | `Controller.test_burn`, `backend/app.py` (`station_admin`) |
+| Test burns only for admins at the machine, only with the door seen closed (refused without `door_input_bit`), Stop works | `Controller.test_burn`, `backend/app.py` (`station_admin`) |
+| Driver process gone (killed, crashed): the input poll puts the agent in Error at once, so *Reconnect* is offered | `Controller._poll_failed` |
+| Named buttons, switches and door end switches: door state, Start/Stop, warnings, close-then-mark | `common/io_signals.py`, `Controller.door_state`, `learnSignal` in `app.js` |
 
 ## Not done yet
 
+- Camera: there is no camera yet, so nothing of it has run on the machine. The check after marking,
+  several plates per run and moving the height by software are not built (design note, parts 4 and 5).
 - The real source database: connection and queries (open question 1).
 - Serial/date objects, barcodes, fonts, board status, field size and test burns use DLL calls
   that have not run on the board yet (`docs/sdk-notes.md`, "Station extras"): the smoke test's
   extras step checks them. EzCad functions kept for later: `docs/ezcad-future-features.md`.
 - Stop for SDK versions without `lmc1_StopMark` (owner-window messages; which message is unknown).
 - A layout preview from the DLL; the preview shows the values only.
+- Buttons and switches have not been assigned on the real machine yet. A press shorter than the poll
+  interval can still be missed: the board's input latch (`lmc1_EnableLockInputPort`,
+  `lmc1_ReadLockPort`, `lmc1_ClearLockInputPort`) would catch it, but its behaviour is undocumented
+  and must be tried on the board first. During a mark the input port is not read (the DLL call
+  blocks), so the panel's Stop button acts through the machine itself then, not through the portal.
+
+## What the software does with the button box and the safety circuit (0.6.1, 0.6.2)
+
+- **START** (assigned at the station, or the older `laser.start_input_bit`): the agent detects the
+  press (inputs sampled every 50 ms, also after each red-light pass; a button held when the agent
+  connects is not a press) and sends a numbered `button` event. The station screen marks the job it
+  has open or shows why it cannot. A mark needs the signed-in operator, so no screen means no mark.
+- **STOP** (assigned at the station): ends the red light. It stops a mark only with
+  `laser.inputs_while_marking`, which reads the inputs from a second thread while `lmc1_Mark` runs,
+  over a path that cannot hold up Stop. **Not confirmed on hardware**: try on scrap first.
+- **Door, emergency stop**: they power the laser source off while the DLL still ends the mark
+  normally. After every plate the agent reads the door again (and the laser-ready flag with
+  `laser.require_laser_ready`); a mark that was cut off is logged as failed, the agent stays Idle.
+  A door opened and closed again during a mark is only noticed with `laser.inputs_while_marking`.
+- **START as acknowledgement** (0.6.2): the box flashes its mode lamp on a fault and START then
+  acknowledges it. After a fault the agent saw (door stuck, both door end switches active, safety
+  circuit open, a mark that failed, was cut off, or was stopped while the door switch is not on
+  manual) the next START press is taken as that acknowledgement and marks nothing; the screen says
+  "press START again". The press after it marks, and so does Mark on the screen.
+  `laser.start_ack_after_fault: false` makes every press a start again. **Not confirmed on
+  hardware** whether the box passes its acknowledge press on to the board at all.
+- **Automatic door** (0.6.2): a Mark within 3 s of a START press waits for the box to close the door
+  (1.5 s to leave the open end switch, then until closed or stuck) instead of refusing "door open";
+  a door that is already moving is always waited for. With the door switch on manual, or for Mark
+  on the screen with the door open, the mark is refused at once as before.
+- **Cycle in progress** (0.6.2, XL-Box J14 pins 18/19): with `laser.cycle_output_bit` set, that
+  output is switched to `laser.cycle_output_level` before the first plate and back after the last,
+  also when the mark fails or is stopped; other outputs are left as they are. Without it nothing is
+  switched, but the outputs are still read and logged before and after every mark. If the door is
+  still closed after a mark with the door switch on auto, the screen and the log say that the box
+  did not re-open it. **Not confirmed on hardware**: which output it is, its level, and whether the
+  box needs the signal in workstation mode at all.
+
+- **Start condition of the template** (0.7.6, `laser.mark_input_condition`): SIC Laser PC's templates
+  can hold an *IO Input* object ("Wait IO input"), and `lmc1_Mark` runs it: with the inputs not as it
+  wants, the mark waits inside the DLL and does not return (the hanging marks of 3 and 8 Dec). The
+  setting is that condition as 16 characters, input 15 first as in the log: `1` on, `0` off, `x` not
+  checked (the greyed tick in SIC Laser PC). Before a mark the agent waits up to
+  `laser.mark_input_wait_s` (5 s) for it, e.g. for the start pulse to end or the door to finish closing,
+  and otherwise refuses: *"inputs not ready to mark (laser.mark_input_condition): must be off: 2, 3"*,
+  on the screen in German. Nothing is fired and the job stays loaded. Before every further plate of a
+  run it is read again without waiting; a plate that would hang is not fired and the run ends as
+  failed. It also applies to *Mark this object only*. For `30x Griffschild 180°.ezd`:
+  `"00xx xx00 xxx0 0000"` (docs/sdk-notes.md, "Found on site, 8 Dec 2026"). null = no check.
+- **What SIC Laser PC uses** (F3 → Port, 8 Dec 2026): start = **input 9** (pulse, the box's start signal
+  after it closed the door), Stop = **input 4**, **output 0** high while marking; door, laser ready and
+  red-light I/O are not used. So for the portal: START = input 9, Stopp = input 4,
+  `laser.cycle_output_bit: 0` with `cycle_output_level: 1`. **To try on scrap.**
+
+Every change of the inputs is written to the agent's log with the bits, which input moved and what it
+is assigned to, what the agent read it as (door state, buttons, switches), the state and the thread
+that read it; so is the assignment itself, every button press and every press not acted on, the
+readings before and after each mark with the verdict, and (in the portal's log) what the station
+screen did with a START press, under the same press number.
+
+## Camera in the laser compartment (0.7.2)
+
+A USB camera in the compartment gives a **live view**, once calibrated **puts the layout on the
+part** (x, y and angle), and as a separate function **checks the focus**. Design, limits, where to fix
+the camera and what is still open: [`docs/superpowers/specs/2026-12-05-camera-design.md`](docs/superpowers/specs/2026-12-05-camera-design.md).
+**The camera is optional and does not exist yet**: with `camera.source: "off"` (the default) the
+portal is as before and shows none of this. Built and tested against the simulated laser and a drawn
+camera picture (`sickshitserver.exe demo` shows it), not on the machine.
+
+- **Set up:** `camera.source: "usb"` in the settings (`device` 0 = first camera; *Station → Kamera →
+  Kameras suchen* lists them), restart. Needs OpenCV (`pip install ".[camera]"`; the build scripts put
+  it into the exe). Without it, or where it does not load, the portal runs as before and says so.
+- **Live view:** on the job and run pages (card *Kamera*), in the *Ausrichten* window and on the
+  Station screen; office PCs see it too. The camera is opened while somebody looks and closed 6 s
+  after.
+- **Calibrate** (*Station → Kamera → Einmessen*, admin at the machine, once): the red-light frame of
+  the loaded job moves to nine places of the field and the camera notes where it sees it. Nothing is
+  lasered. Again after the camera was moved or its picture size changed.
+- **Align automatically** (*Ausrichten* window, operator at the machine): red light off, the camera
+  finds a rectangle of the template's plate size; red light on, it finds the frame; the alignment is
+  moved by what is missing and measured again until it is within `camera.tolerance_mm` /
+  `tolerance_deg`. The red light stays on; the picture shows part (green), target (dashed) and frame
+  (red). *Nur messen* moves nothing. *Lage als Soll merken* keeps where the frame sits on a part
+  aligned by hand as the template's target (default: centred and parallel).
+- **Parts of any shape** (pipes, vessels, round parts): *Ausrichten → Teil einlernen*. Step 1, the part
+  out: *Leeres Feld aufnehmen*. Step 2, one part in and the frame aligned by hand: *Teil einlernen*.
+  From then on the camera finds every part of that template by its outline and puts the frame where
+  it sat on the taught one. A part that looks the same turned round (pipe, ring) is read in the turn
+  nearest to the taught position. Without teaching, the camera looks for a plate of the template's
+  size.
+- **Focus check** (*Fokus prüfen* on the camera card and on Station; its own window, never part of
+  aligning): the camera reads the machine's two red focus pointers, which meet on the surface at the
+  focus distance, and says twice a second *Kopf 2,4 mm ▲ hoch*, *▼ runter* or *Im Fokus* (within
+  `camera.focus_tolerance_mm`). The operator moves the column with its switch; **the portal moves
+  nothing**. Taught once by an admin with a gauge block (*Fokus einlernen*: dots at focus, then the
+  gauge on). Not while the red light is on: its frame is as red as the dots.
+- **Alignment and focus are separate.** Aligning does not change or need the height; the focus check
+  does not touch the alignment. The camera sits on the laser head, so its picture is only as
+  calibrated when the head is at focus height: **focus first, then align**. When the focus was
+  taught, the *Ausrichten* window adds a yellow note to a measurement taken out of focus (*Achtung,
+  nicht im Fokus: Kopf 2,4 mm ▲ hoch*), and a part that is not found then names the focus as a likely
+  reason. It is a note: the layout is aligned all the same, and without focus teaching nothing is said.
+- Limits for now: one part per run; the part needs contrast to the table; a part turned by 180° is
+  not noticed unless its outline shows it; the height is not moved by software (that needs relays
+  across the column's switch).
+
+| Rule | Where |
+| --- | --- |
+| One capture thread for all viewers; closes when nobody looks; a camera pulled out is retried | `backend/camera.py` |
+| Red light found by comparing with the picture without it; a bright part counts against its headroom | `backend/vision.py` (`red_rise`) |
+| Pixel → mm from the red light at nine places; a fit worse than 1 mm is refused | `CameraStation.calibrate`, `vision.fit_calibration` |
+| Frame and part compared in one picture; moved, then measured again | `CameraStation.auto_align`, `vision.correction` |
+| A part beyond the alignment's limits: refused, nothing moved | `CameraStation.auto_align` |
+| Only the station moves the layout; calibrating is for admins; looking is for everyone signed in | `backend/app.py` (`/api/camera/*`) |
+| A part of any shape: what differs from the empty field, laid over the taught outline; another part is refused | `vision.part_outline`, `vision.lay_over`, `CameraStation._prepare` |
+| Focus from one picture of the two red dots; tells only, switches nothing; refuses while the red light is on | `vision.find_red_dots`, `vision.focus_height`, `CameraStation.focus` |
+| Focus taught with a gauge: dots at focus, dots with the surface a known amount higher | `CameraStation.focus_teach`, `vision.fit_focus` |
+| Teaching parts is for the operator at the station, teaching the focus for admins; reading the focus for everyone | `backend/app.py` |
+| Aligning out of focus: a note from the dots in the picture it takes anyway, never a condition | `CameraStation._focus_note`, `_prepare` |
+| Demo buttons for what is done by hand exist only with the drawn camera | `CameraStation.mock`, `camera_scene.Scene.demo` |
+| Calibration, targets and pictures in the database (in the backup), changes in the change log (without outlines and pictures) | `camera_data`, `CameraStation._put` |
+
+## sic-sniffer: what SIC Laser PC does with the board (0.6.3)
+
+Found on site (3 Dec 2026): in "autonomous workstation" mode the XL-BOX closes the door on START
+**only while SIC Laser PC runs**; with SickShitServer instead, START does nothing, and Mark on the
+screen calls `lmc1_Mark` with the door open, which then does not return. So SIC Laser PC gives the box
+something the portal does not (an output held on, most likely, or a link of its own). On 8 Dec its Port tab
+and the template showed two such things: output 0 high while marking, and an *IO Input* object in the
+.ezd that `lmc1_Mark` waits in until the inputs match (see "Start condition of the template" above).
+
+`SickShitServer\sic-sniffer\sic-sniffer.exe` (source `tools/sic_sniffer.py`, built only when Frida is
+installed) attaches to the running SIC Laser PC with [Frida](https://frida.re) and logs, with
+timestamps and thread, its calls into `Lmc1.dll`, `MarkEzd.dll` and `LMCMIO.dll`: every output written
+(`CLmcDev::WritePort`, `lmc1_WritePort`) and input read (`CLmcDev::ReadPort`, `lmc1_ReadPort`, only
+when the value changes) as 16 bits, the mark and red-light calls with their duration, any COM port it
+opens with the bytes written and read, and the device paths it opens. Identical repeated calls are
+folded into one line with a count. At the end a summary: calls per function, the output and input
+values seen, the bits ever on and the bits that changed. It writes no file except its log
+(`sic-sniff-<date>-<time>.log` next to the exe) and changes nothing in SIC Laser PC's folder.
+
+1. End SickShitServer (tray icon > End) and SIC Laser PC.
+2. Double-click `sniff-from-start.cmd` in the `sic-sniffer` folder (0.7.3, `sic-sniffer.exe --spawn`):
+   it starts SIC Laser PC itself, suspended until the hooks are in place, so the log also has what
+   SIC Laser PC does while it starts: the board initialisation and any output it switches on once and
+   then holds (a "ready" signal for the XL-BOX would be one). Without a path it takes `SIC Laser PC.exe`
+   (or `EzCad2.exe`) from `laser.ezcad_dir` in `sickshitserver.json`, else from the usual folders;
+   `--spawn "C:\...\SIC Laser PC.exe"` names it. It refuses while SIC Laser PC already runs
+   (or SickShitServer holds the board): a second SIC Laser PC next to the first takes the board from it.
+   Or attach to a running SIC Laser PC: double-click `sic-sniffer.exe` (it finds the program that has
+   the laser DLLs loaded, or waits for it; `--pid <n>` picks one). That misses the start-up.
+   "Access denied": right-click > Run as administrator.
+3. Load a file. Selector on Automatik, START on the box, door closes, mark, door opens. Then Enter in
+   the window. SIC Laser PC keeps running.
+4. Send the log.
+
+**SIC Laser PC closes when the sniffer attaches** (on site, 7 Dec 2026: double-clicked
+`sic-sniffer.exe` while SIC Laser PC ran; SIC Laser PC closed without a message and the sniffer's
+window hardly showed). Both vanishing at once points to an antivirus that stops the injection of
+Frida's agent DLL and ends both programs; a crash of the agent in SIC Laser PC is the other
+possibility. Since 0.7.5 the sniffer says how far it got:
+
+- The log is opened first and each step is on the disk before it is taken (Windows version, as
+  administrator or not, Frida loaded, *step 1/4 connecting* = injecting the agent, *2/4* loading the
+  script and only looking, *3/4* hooking the DLLs, *4/4* COM ports). The log's last line is the step
+  it died in.
+- Exceptions in SIC Laser PC while the sniffer is in it (module + offset, address read or written) go
+  straight into `sic-sniff-<…>-exceptions.txt`, written by the agent itself, so they are there even if
+  the process dies before the sniffer hears of it. They are passed on to SIC Laser PC unchanged.
+- `--hooks none` connects and looks only; `--hooks ports` hooks only the port reads and writes.
+  `test-1-connect-only.cmd` and `test-2-ports-only.cmd` in the `sic-sniffer` folder run them; like
+  `sniff-from-start.cmd` they keep their window open if the sniffer was killed.
+
+What to collect on site is in LIESMICH.txt: the log, the exceptions file, Windows Security's
+protection history, the Application event log entry, and the two test runs. Note that on Windows
+Frida writes its hooks without pausing the program's other threads (checked in frida-gum's source), so
+a hook placed while a thread is just running that function's first bytes can crash it; `--hooks ports`
+keeps the number of hooked functions small.
+
+Fixed in 0.7.4: `sniff-from-start.cmd` could start a second SIC Laser PC next to the running one, which
+takes the board from it. Its check did not see the running one when that ran as administrator and the
+sniffer did not: Windows does not let a normal program read an administrator's program's modules, and
+Frida's process list leaves out every process it cannot open. The sniffer now takes the program names
+from the Toolhelp process list, which has every process, so `--spawn` refuses and a plain
+`sic-sniffer.exe` finds it (and, not elevated itself, says to run as administrator instead of waiting
+for ever). Attached to a running SIC Laser PC, the sniffer also leaves `WriteFile`, `ReadFile` and
+`CloseHandle` alone until the program opens a COM port: every thread calls them, the board's USB
+traffic too, and a port opened before the sniffer attached cannot be followed anyway. A failed attach
+detaches again, taking out any hook already placed.
+
+Fixed in 0.7.3: on 64-bit Windows the (32-bit) sniffer's search by loaded DLL used the 32-bit
+`tasklist`, whose `/m` hangs there; each of the three lookups ran into its 30 s time-out and the
+search fell back to the program name. The 64-bit `tasklist` does not list a 32-bit program's 32-bit
+DLLs either, so the sniffer now reads every process's modules itself (Toolhelp API). It sees all
+32-bit programs, which is what SIC Laser PC is.
+The agent hooks a laser DLL the moment it is loaded (Frida's module observer), not by checking once a
+second. Options: `--seconds N` (stop by itself), `--all` (every export of the DLLs, not only I/O and
+mark calls), `--module X.dll` (other DLLs). `--spawn` goes last: what follows it is the program and its
+arguments. The build makes it with the exe; `py -3.8-32 packaging/ci_sniffer_test.py <dist> <fake dll dir>`
+checks it against the stand-in DLL, attached and with `--spawn` (run it with a real `python.exe`,
+not a venv's launcher). Frida is pinned to 17.15.5: later versions' Python bindings need
+Python 3.9 (`list["Device"]` at import) although they claim 3.7. Frida's Windows 7 support is not
+confirmed: if it does not start there, try an older Frida (`"frida<17"`).
 
 ## Licence
 

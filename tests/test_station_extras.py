@@ -281,11 +281,100 @@ def test_pens_off_through_the_portal_and_in_the_log(portal):
 def test_test_burn_and_board_through_the_portal(portal):
     c, ctl = portal
     r = c.post("/api/station/test-burn", json={"kind": "line", "params": {"x1": 0, "y1": 0, "x2": 10, "y2": 0}})
+    assert r.status_code == 409 and "door input" in r.json()["error"]  # no door input set: refused
+    assert ctl.driver.burns == []
+    ctl.door_input_bit = 0  # mock inputs 0: door closed
+    r = c.post("/api/station/test-burn", json={"kind": "line", "params": {"x1": 0, "y1": 0, "x2": 10, "y2": 0}})
     assert r.status_code == 200 and r.json()["result"] == "done"
     assert c.post("/api/station/test-burn", json={"kind": "line", "params": {"x1": 0}}).status_code == 422
     burns = [x for x in c.get("/api/changes").json() if x["subject"] == "test burn"]  # newest first
-    assert [b["note"] for b in burns] == ["refused or failed: y1 must be a number", "done"]
+    assert [b["note"] for b in burns][:2] == ["refused or failed: y1 must be a number", "done"]
     assert c.post("/api/station/board").json()["board"]["field_mm"] == 110.0
     st = c.get("/api/station").json()
     assert st["field"] == {"w": 100.0, "h": 100.0} and st["agent"]["board"]["laser_ready"] is True
     assert len(c.post("/api/station/fonts").json()["fonts"]) == 4
+
+
+# ---------------------------------------------------------------- door, outputs, driver gone
+
+def test_a_test_burn_needs_the_door_seen_closed(tmp_path):
+    (tmp_path / "plate.ezd").write_text(json.dumps(PLATE))
+    c = Controller(MockDriver(), str(tmp_path), input_poll_seconds=0, call_timeout=5)  # no door input
+    try:
+        c.connect()
+        with pytest.raises(AgentError) as e:
+            c.test_burn("point", {})
+        assert e.value.status_code == 409 and "door input" in e.value.message
+        assert c.driver.burns == [] and c.state == S.IDLE
+    finally:
+        c.shutdown()
+
+
+def test_all_outputs_off(ctl):
+    ctl.driver.outputs = 0b1000000000000101
+    st = ctl.outputs_off()
+    assert st["outputs"] == 0 and ctl.driver.outputs == 0 and ctl.state == S.IDLE
+    load(ctl)
+    ctl.preview_start()
+    ctl.driver.outputs = 0b10
+    st = ctl.outputs_off()  # ends the red light and leaves it off
+    assert st["outputs"] == 0 and ctl.state == S.LOADED
+    ctl.disconnect()
+    with pytest.raises(AgentError) as e:
+        ctl.outputs_off()
+    assert e.value.status_code == 409
+
+
+def test_all_outputs_off_through_the_portal(portal):
+    c, ctl = portal
+    ctl.driver.outputs = 0b11
+    r = c.post("/api/station/outputs/off")
+    assert r.status_code == 200 and r.json()["outputs"] == 0 and ctl.driver.outputs == 0
+    rows = [x for x in c.get("/api/changes").json() if x["subject"] == "outputs"]
+    assert rows and rows[0]["field"] == "all off" and rows[0]["new_value"] == "0" * 16
+
+
+def test_a_dead_driver_process_puts_the_agent_in_error(tmp_path):
+    from laserportal.agent.driver_host import NOT_RUNNING
+    from laserportal.agent.drivers.base import DriverError
+
+    drv = MockDriver()
+    c = Controller(drv, str(tmp_path), input_poll_seconds=0.05, call_timeout=5)
+    try:
+        c.connect()
+        calls = []
+
+        def gone():
+            calls.append(1)
+            raise DriverError("read_inputs", NOT_RUNNING, "driver process not running; reset and connect")
+
+        drv.read_inputs = gone
+        wait_state(c, S.ERROR)
+        assert c.last_error["code"] == NOT_RUNNING
+        n = len(calls)
+        time.sleep(0.3)
+        assert len(calls) == n  # no more asking every poll once in Error
+        drv.read_inputs = lambda: 0
+        c.reset()
+        c.connect()
+        assert c.state == S.IDLE
+    finally:
+        c.shutdown()
+
+
+def test_other_poll_errors_stay_best_effort(tmp_path):
+    from laserportal.agent.drivers.base import DriverError
+
+    drv = MockDriver()
+    c = Controller(drv, str(tmp_path), input_poll_seconds=0.05, call_timeout=5)
+    try:
+        c.connect()
+
+        def flaky():
+            raise DriverError("lmc1_ReadPort", 7, "some board error")
+
+        drv.read_inputs = flaky
+        time.sleep(0.3)
+        assert c.state == S.IDLE
+    finally:
+        c.shutdown()

@@ -28,6 +28,26 @@ api-ms-win-*.dll, dieses Update installieren.
 
 Anleitung für Bediener: docs\operator-guide.md
 
+sic-sniffer\sic-sniffer.exe: nur zur Fehlersuche. Protokolliert, welche Ausgänge und Eingänge
+SIC Laser PC an der Steuerkarte schaltet und liest. SickShitServer beenden, SIC Laser PC starten,
+sic-sniffer.exe doppelklicken, einen ganzen Zyklus fahren (Automatik, START, markieren), Enter.
+Die Datei sic-sniff-....log aus dem Ordner sic-sniffer schicken.
+Besser, weil es auch den Start von SIC Laser PC mitschreibt: SIC Laser PC NICHT starten, sondern
+sniff-from-start.cmd im Ordner sic-sniffer doppelklicken; es startet SIC Laser PC selbst.
+Läuft SIC Laser PC schon, verweigert sniff-from-start.cmd den Start (ab 0.7.4 auch, wenn
+SIC Laser PC als Administrator läuft): erst SIC Laser PC beenden.
+
+Schließt sich SIC Laser PC, sobald sic-sniffer.exe startet (und der Sniffer verschwindet mit):
+1. Im Ordner sic-sniffer die neueste sic-sniff-....log ansehen: die letzte Zeile sagt, bei welchem
+   Schritt es passiert ist. Gibt es auch eine ...-exceptions.txt, beide schicken.
+2. Windows-Sicherheit > Viren- & Bedrohungsschutz > Schutzverlauf (oder das andere Antivirus-
+   programm): etwas zu sic-sniffer, frida oder SIC Laser PC? Ist sic-sniffer.exe noch im Ordner?
+3. Ereignisanzeige > Windows-Protokolle > Anwendung, zur Uhrzeit: "Anwendungsfehler" zu
+   SIC Laser PC.exe oder sic-sniffer.exe? Name des fehlerhaften Moduls und Ausnahmecode notieren.
+4. SIC Laser PC starten, dann test-1-connect-only.cmd doppelklicken (verbindet sich nur, ändert
+   nichts). Läuft SIC Laser PC weiter: test-2-ports-only.cmd (nur Ein-/Ausgänge). Jeweils die
+   .log schicken und sagen, ob SIC Laser PC weiterlief.
+
 
 SickShitServer (English)
 ---------------------

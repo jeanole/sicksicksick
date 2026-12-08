@@ -65,9 +65,9 @@ def test_placeholders_in_ezd_become_the_mapping(two):
     t = a.post("/api/templates", data={"name": "tag_plate"}, files={"file": ("t.ezd", DESIGNED)}).json()
     m = {f["object_name"]: f["source_column"] for f in t["fields"]}
     assert m == {"TAG": "tag", "RATING": "=DN{dn} PN{pn}", "FIXED": None}
-    # objects without a placeholder still need a decision before activation
+    # an object without a placeholder is fixed text: marked as designed, no reason to refuse activation
     r = a.post("/api/templates/%d/activate" % t["id"])
-    assert list(r.json()["detail"]) == ["FIXED"]
+    assert r.status_code == 200 and r.json()["active"]
 
 
 def test_new_version_placeholder_wins_over_old_mapping(two):
@@ -126,3 +126,26 @@ def test_import_under_another_name_and_bad_packages(two):
     assert r.status_code == 422
     r = b.post("/api/templates", files={"file": ("x.ezd", DESIGNED)})
     assert r.status_code == 422  # an .ezd needs a name
+
+
+def test_text_without_a_source_is_fixed_and_never_asked_for(two):
+    a, _ = two
+    t = a.post("/api/templates", data={"name": "p"}, files={"file": ("t.ezd", DESIGNED)}).json()
+    assert a.post("/api/templates/%d/activate" % t["id"]).status_code == 200
+    # an order asks only for what the template fills; FIXED keeps its text from the .ezd
+    assert a.get("/api/template-columns", params={"name": "p"}).json()["columns"] == ["dn", "pn", "tag"]
+    r = a.post("/api/jobs/manual", json={"template_id": t["id"], "values": {"TAG": "T1", "RATING": "DN50 PN16"}})
+    assert r.status_code == 200, r.text
+    job = r.json()
+    assert job["values"] == {"TAG": "T1", "RATING": "DN50 PN16"} and job["validation"] == {}
+    # a value for it is refused rather than quietly overwriting the design
+    r = a.post("/api/jobs/manual", json={"template_id": t["id"], "values": {"TAG": "T1", "FIXED": "x"}})
+    assert r.status_code == 422 and "FIXED" in r.json()["detail"]
+
+
+def test_the_test_templates_columns_are_not_suggested(two):
+    a, _ = two
+    a.post("/api/templates", data={"name": "test"}, files={"file": ("t.ezd", DESIGNED)})
+    assert a.get("/api/source").json()["columns"] == []
+    a.post("/api/templates", data={"name": "p"}, files={"file": ("t.ezd", DESIGNED)})
+    assert a.get("/api/source").json()["columns"] == ["dn", "pn", "tag"]

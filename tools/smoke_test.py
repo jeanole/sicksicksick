@@ -109,6 +109,15 @@ C_SIGS = {
     "lmc1_MarkPoint": ("int", ["double", "double", "double", "int"]),
     "lmc1_MarkCrossLines": ("int", ["int", "double*", "double"]),
     "lmc1_MarkStdCheckLines": ("int", []),
+    # The template editor (2018 manual p. 9-12, 24): move by (dx, dy); scale and rotate about a centre
+    # (RotateEnt's angle is in degrees: the DLL multiplies it by pi/180); delete; rename; pen of an
+    # object and all inside it.
+    "lmc1_MoveEnt": ("int", ["TCHAR*", "double", "double"]),
+    "lmc1_ScaleEnt": ("int", ["TCHAR*", "double", "double", "double", "double"]),
+    "lmc1_RotateEnt": ("int", ["TCHAR*", "double", "double", "double"]),
+    "lmc1_DeleteEnt": ("int", ["TCHAR*"]),
+    "lmc1_ChangeEntName": ("int", ["TCHAR*", "TCHAR*"]),
+    "lmc1_SetEntAllChildPen": ("int", ["TCHAR*", "int"]),
 }
 # Not in every SDK version. Older MarkEzdDll.h copies have no lmc1_StopMark: there a running
 # mark is stopped through messages to the owner window passed to lmc1_Initial.
@@ -126,6 +135,9 @@ EXTRA_CALLS = ("lmc1_GetPenColor", "lmc1_GetPenParam2", "lmc1_SetPenDisableState
                "lmc1_GetBoardType", "lmc1_GetCardSN", "lmc1_IsDemoState", "lmc1_MarkLine", "lmc1_MarkPoint",
                "lmc1_MarkCrossLines", "lmc1_MarkStdCheckLines")
 OPTIONAL |= set(EXTRA_CALLS)  # each one optional: the portal works without it
+EDITOR_CALLS = ("lmc1_MoveEnt", "lmc1_ScaleEnt", "lmc1_RotateEnt", "lmc1_DeleteEnt", "lmc1_ChangeEntName",
+                "lmc1_SetEntAllChildPen")
+OPTIONAL |= set(EDITOR_CALLS)  # only for the template editor in the portal
 # Lens field size: a double at offset 0x298 of the board object, whose pointer the laser's own DLL
 # (this SHA-256) keeps at RVA 0x71A0C (same as FIELD_SIZE_* in laserportal/agent/drivers/ezcad.py).
 FIELD_SIZE_DLL_SHA256 = "5b00ac61b2ea44f7db7e55b791b3e6450a9e1c9c29ea07ab2e908a91933e7bc3"
@@ -482,8 +494,44 @@ def edit_test(d: Dll, args, here: str) -> None:
         after.append(d.text(b) if d.dll.lmc1_GetEntityName(i, b) == 0 else "")
     log("RESULT: saved and loaded again: %s. Open %s in SIC Laser PC: the names %s and the DXF must be there, "
         "nothing else changed." % (after, out, given))
+    editor_test(d, [n for n in after if n], out)
     if ask("Run one red-light pass of the edited file?"):
         d.call("lmc1_RedLightMark")
+
+
+def editor_test(d: Dll, names, reload_path: str) -> None:
+    """The portal's template editor, in memory only (nothing is saved): move, turn, scale, pen and
+    rename one object and read its box and pen back. The file is loaded again afterwards."""
+    missing = [f for f in EDITOR_CALLS if not hasattr(d.dll, f)]
+    if missing:
+        log("RESULT: no template editor in the portal for: %s (this DLL lacks them)" % ", ".join(missing))
+        return
+    if not names or not hasattr(d.dll, "lmc1_GetEntSize") or not ent_size(d, names[0]):
+        log("RESULT: editor test skipped (no named object, or no lmc1_GetEntSize)")
+        return
+    name = names[0]
+    b0 = ent_size(d, name)
+    d.call("lmc1_MoveEnt", d.s(name), 1.0, 2.0)
+    b1 = ent_size(d, name)
+    ok_move = b0 and b1 and all(abs(b1[i] - b0[i] - (1.0 if i % 2 == 0 else 2.0)) < 0.01 for i in range(4))
+    log("RESULT: lmc1_MoveEnt(%s, 1, 2): box %s -> %s: %s" % (name, b0, b1, "OK" if ok_move else "REPORT IT"))
+    cx, cy = (b1[0] + b1[2]) / 2, (b1[1] + b1[3]) / 2
+    d.call("lmc1_RotateEnt", d.s(name), cx, cy, 90.0)
+    b2 = ent_size(d, name)
+    w1, h1, w2, h2 = b1[2] - b1[0], b1[3] - b1[1], b2[2] - b2[0], b2[3] - b2[1]
+    turned = abs(w2 - h1) < 0.05 and abs(h2 - w1) < 0.05
+    log("RESULT: lmc1_RotateEnt(%s, 90): %.2f x %.2f mm -> %.2f x %.2f mm: %s" % (
+        name, w1, h1, w2, h2, "OK, degrees" if turned else "NOT turned by 90 degrees: REPORT IT (unit?)"))
+    d.call("lmc1_ScaleEnt", d.s(name), cx, cy, 2.0, 2.0)
+    b3 = ent_size(d, name)
+    log("RESULT: lmc1_ScaleEnt(%s, 2): %.2f x %.2f mm -> %.2f x %.2f mm (expected twice the size)" % (
+        name, w2, h2, b3[2] - b3[0], b3[3] - b3[1]))
+    d.call("lmc1_SetEntAllChildPen", d.s(name), 7)
+    pen = d.dll.lmc1_GetPenNumberFromEnt(d.s(name)) if hasattr(d.dll, "lmc1_GetPenNumberFromEnt") else None
+    log("RESULT: lmc1_SetEntAllChildPen(%s, 7): pen now %s (%s)" % (name, pen, "OK" if pen == 7 else "REPORT IT"))
+    d.call("lmc1_ChangeEntName", d.s(name), d.s("SMOKE_RENAMED"))
+    log("RESULT: lmc1_ChangeEntName: %s" % ("OK" if ent_size(d, "SMOKE_RENAMED") else "REPORT IT"))
+    d.call("lmc1_LoadEzdFile", d.s(reload_path))  # drop the in-memory changes
 
 
 def _out_int(d: Dll, name: str):

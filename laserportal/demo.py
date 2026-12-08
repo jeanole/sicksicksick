@@ -91,6 +91,57 @@ def _demo_dxf(path):
     doc.saveas(path)
 
 
+def _demo_camera(portal, ctl, tdir):
+    """A drawn camera picture that follows the simulated laser: a plate lies somewhere in the field
+    (a new place for every job loaded), the red light draws the layout's frame where the alignment
+    puts it, a mark stays on the plate. None when OpenCV is not installed: the demo runs without."""
+    from .backend.camera import Camera, opencv_problem
+
+    if opencv_problem():
+        return None
+    from .backend.camera_scene import Scene, frame_corners
+    from .backend.camera_station import CameraStation
+
+    boxes = {}  # template file -> the box around its objects, from the mock .ezd (JSON)
+
+    def frame_of(template):
+        if template not in boxes:
+            try:
+                with open(os.path.join(tdir, template), "r", encoding="utf-8") as f:
+                    bs = [o["box"] for o in json.load(f).get("objects", []) if o.get("box")]
+                boxes[template] = [min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)]
+            except (OSError, ValueError, KeyError):
+                boxes[template] = [-15.0, -5.0, 15.0, 5.0]
+        return boxes[template]
+
+    plates = {}  # job id -> plate size of its template
+
+    def plate_of(job_id):
+        if job_id not in plates:
+            try:
+                t = (portal.get_batch(int(job_id[1:])) if job_id.startswith("B") else portal.get_job(int(job_id)))["template"]
+                with portal.db.connect() as conn:
+                    t = portal._template(conn, t["id"])
+                plates[job_id] = (t["plate_width_mm"], t["plate_height_mm"]) if t.get("plate_width_mm") else None
+            except Exception:  # noqa: BLE001 - a picture without a plate, never a camera that fails
+                plates[job_id] = None
+        return plates[job_id]
+
+    def state():
+        st = ctl.status()
+        job = st.get("job")
+        if not job:
+            return {"job": None}
+        box = frame_of(job["template"])
+        return {"job": job["job_id"], "red": st["state"] == "Preview", "marking": st["state"] == "Marking",
+                "frames": [frame_corners(box, job["align"], (sl["dx"], sl["dy"])) for sl in job["slots"]],
+                "plate": plate_of(job["job_id"]) if len(job["slots"]) == 1 else None}
+
+    scene = Scene(state, field=(portal.field_width_mm, portal.field_height_mm))
+    scene.height_mm = 1.5   # the column stands a little low: the focus check has something to say
+    return CameraStation(portal, Camera(source="mock", fps=12, scene=scene), settle_s=0.5)
+
+
 def _run(ROOT, tdir, ctl, driver, open_browser):
     ctl.connect()
 
@@ -153,7 +204,7 @@ def _run(ROOT, tdir, ctl, driver, open_browser):
 
     from .launcher import serve
 
-    app = create_app(portal, auth, ["127.0.0.1", "::1"])
+    app = create_app(portal, auth, ["127.0.0.1", "::1"], camera=_demo_camera(portal, ctl, tdir))
     print("\nPortal: http://127.0.0.1:8700   users: admin / admin-demo, op / operator-demo")
     print("A DXF to try Vorlagen -> Aus DXF with: %s\n" % os.path.join(ROOT, "demo_logo.dxf"))
     try:

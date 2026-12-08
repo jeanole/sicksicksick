@@ -2,8 +2,8 @@
 
 The laser's `MarkEzd.dll` (`vendor/ezcad/`, built 2016) exports 235 functions. The agent uses the
 ones in `docs/sdk-notes.md`. The groups below were looked at on 27 Nov 2026 and put aside for now.
-They are not wired up. Names come from the DLL's export table. Where a manual page is given, the
-2018 manual (*Explain for SDK*, see `docs/sdk-notes.md`; not included here) documents the function; the rest would need
+They are not wired up. (Moving, turning, scaling, deleting, renaming and re-penning objects, and adding text, are now used by the template editor: `docs/sdk-notes.md`.) Names come from the DLL's export table. Where a manual page is given, the
+2018 manual documents the function; the rest would need
 disassembling first, as the pens did (`docs/sdk-notes.md`).
 
 ## Possible features
@@ -12,7 +12,6 @@ disassembling first, as the pens did (`docs/sdk-notes.md`).
 | --- | --- | --- | --- |
 | Real layout preview | `lmc1_GetPrevBitmap`, `lmc1_GetPrevBitmap2`/`3`, `lmc1_GetPrevBitmapByName`/`2`, `lmc1_GetPrevBitmapByRange`, `lmc1_GetEzdFilePrevBitmap` (p. 7) | A picture of the loaded layout instead of the values-only preview | They return an MFC `CBitmap*`. On 32-bit the `HBITMAP` behind it could be read and converted with GDI (`GetDIBits`). Risky: it depends on MFC's object layout. |
 | Catch every start-button press | `lmc1_EnableLockInputPort`, `lmc1_ReadLockPort`, `lmc1_ClearLockInputPort` | Holds on to an input pulse, so a press during marking or between two polls isn't missed | Not in the manual: needs disassembly. |
-| Editing templates in the portal | `lmc1_MoveEnt`, `lmc1_RotateEnt`, `lmc1_ScaleEnt`, `lmc1_MirrorEnt`, `lmc1_CopyEnt`, `lmc1_DeleteEnt`, `lmc1_GroupEnt`, `lmc1_UnGroupEnt`, `lmc1_ChangeEntName`, `lmc1_ChangeEntPenNo`, `lmc1_SetEntAllChildPen`, `lmc1_MoveEntityBefore`/`After`, `lmc1_ReverseAllEntOrder` (p. 9–13, 24) | Move, turn, scale or re-pen objects and save a new version, without SIC Laser PC | Writing a file needs the "saved file keeps everything" check of the smoke test's template step. |
 | Hatch control | `lmc1_GetHatchEntParam`/`2`, `lmc1_SetHatchEntParam`/`2`, `lmc1_SetHatchParam`/`2`, `lmc1_HatchEnt`, `lmc1_UnHatchEnt` (p. 25–29) | Choose the hatch of a DXF import. Today the import uses whatever hatch settings the DLL has at that moment. | |
 | Adding objects | `lmc1_AddBarCodeToLib`, `lmc1_AddCircleTextToLib`, `lmc1_AddCurveToLib`/`2`, `lmc1_AddPointToLib`, `lmc1_AddWritePortToLib`, `lmc1_AddDelayToLib` (p. 30–38) | New codes, circle texts and curves. Output switching and pauses inside a job. | `lmc1_GetBarcodeParam`/`lmc1_SetBarcodeParam` (manual) are **not** in this DLL, so a code's type and size cannot be read. |
 | Changing text objects | `lmc1_SetTextEntParam`/`2`/`3`, `lmc1_SetFontParam`/`2`, `lmc1_MoveTextEntBasePtAbsolute` (p. 16–18) | Shrink text that is too long to fit, change fonts | Reading the text settings is done (`lmc1_GetTextEntParam2`). Writing is not. |

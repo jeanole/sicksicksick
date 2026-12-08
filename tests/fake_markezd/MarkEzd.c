@@ -2,7 +2,7 @@
  * Stand-in for MarkEzd.dll (EzCad2 SDK), for testing the agent's ctypes bindings on
  * 32-bit Windows without the laser. NOT the vendor DLL: it drives no hardware.
  *
- * Signatures follow the 2018 SDK manual (docs/sdk/EzCad2-SDK-Manual-2018.pdf):
+ * Signatures follow the 2018 SDK manual (see docs/sdk-notes.md; not included here):
  * TCHAR = wchar_t (Unicode), BOOL is 4 bytes, WORD& is a pointer. The calling
  * convention is chosen at build time: -DFAKE_STDCALL builds stdcall, else cdecl.
  *
@@ -29,6 +29,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
+#include <math.h>
+#include <string.h>
 
 #ifdef FAKE_STDCALL
 #define CONV __stdcall
@@ -766,4 +768,120 @@ API(int) lmc1_MarkCrossLines(int n, double *pts, double dHalf)
 API(int) lmc1_MarkStdCheckLines(void)
 {
     return burn(L"check_lines");
+}
+
+/* ---- The template editor (2018 manual p. 9-12, 24). Boxes as lmc1_GetEntSize reports them; the
+   stand-in's file format keeps none of it but names and texts. ---- */
+
+static void ensure_box(int i)
+{
+    double b[4], z;
+    if (g_has_box[i])
+        return;
+    lmc1_GetEntSize(g_names[i], &b[0], &b[1], &b[2], &b[3], &z);
+    memcpy(g_box[i], b, sizeof(b));
+    g_has_box[i] = 1;
+}
+
+API(int) lmc1_MoveEnt(wchar_t *pEntName, double dMovex, double dMovey)
+{
+    int i = find(pEntName);
+    if (!g_init)
+        return 11;
+    if (i < 0)
+        return 18;
+    ensure_box(i);
+    g_box[i][0] += dMovex; g_box[i][2] += dMovex;
+    g_box[i][1] += dMovey; g_box[i][3] += dMovey;
+    return 0;
+}
+
+API(int) lmc1_ScaleEnt(wchar_t *pEntName, double dCenx, double dCeny, double dScalex, double dScaley)
+{
+    int i = find(pEntName);
+    double a, b;
+    if (!g_init)
+        return 11;
+    if (i < 0)
+        return 18;
+    ensure_box(i);
+    a = dCenx + (g_box[i][0] - dCenx) * dScalex; b = dCenx + (g_box[i][2] - dCenx) * dScalex;
+    g_box[i][0] = a < b ? a : b; g_box[i][2] = a < b ? b : a;
+    a = dCeny + (g_box[i][1] - dCeny) * dScaley; b = dCeny + (g_box[i][3] - dCeny) * dScaley;
+    g_box[i][1] = a < b ? a : b; g_box[i][3] = a < b ? b : a;
+    return 0;
+}
+
+/* The angle in degrees, as in the laser's own DLL (it multiplies by pi/180). */
+API(int) lmc1_RotateEnt(wchar_t *pEntName, double dCenx, double dCeny, double dAngle)
+{
+    int i = find(pEntName), k;
+    double r = dAngle * 3.14159265358979323846 / 180.0, c = cos(r), s = sin(r), x, y, px, py, nb[4] = {0, 0, 0, 0};
+    if (!g_init)
+        return 11;
+    if (i < 0)
+        return 18;
+    ensure_box(i);
+    for (k = 0; k < 4; k++) {
+        x = g_box[i][(k & 1) ? 2 : 0] - dCenx;
+        y = g_box[i][(k & 2) ? 3 : 1] - dCeny;
+        px = dCenx + x * c - y * s;
+        py = dCeny + x * s + y * c;
+        if (k == 0 || px < nb[0]) nb[0] = px;
+        if (k == 0 || py < nb[1]) nb[1] = py;
+        if (k == 0 || px > nb[2]) nb[2] = px;
+        if (k == 0 || py > nb[3]) nb[3] = py;
+    }
+    memcpy(g_box[i], nb, sizeof(nb));
+    return 0;
+}
+
+API(int) lmc1_DeleteEnt(wchar_t *pEntName)
+{
+    int i = find(pEntName), k;
+    if (!g_init)
+        return 11;
+    if (i < 0)
+        return 18;
+    for (k = i; k + 1 < g_count; k++) {
+        memcpy(g_names[k], g_names[k + 1], sizeof(g_names[k]));
+        memcpy(g_texts[k], g_texts[k + 1], sizeof(g_texts[k]));
+        g_is_text[k] = g_is_text[k + 1];
+        g_pen[k] = g_pen[k + 1];
+        g_has_box[k] = g_has_box[k + 1];
+        memcpy(g_box[k], g_box[k + 1], sizeof(g_box[k]));
+    }
+    g_count--;
+    return 0;
+}
+
+/* Every object of that name gets the new one (2018 manual p. 12). */
+API(int) lmc1_ChangeEntName(wchar_t *pEntName, wchar_t *pNewEntName)
+{
+    int i, n = 0;
+    wchar_t old[NAMELEN];
+    if (!g_init)
+        return 11;
+    if (!pEntName || !*pEntName || !pNewEntName)
+        return 18;
+    copy_out(old, pEntName);
+    for (i = 0; i < g_count; i++)
+        if (wcscmp(g_names[i], old) == 0) {
+            copy_out(g_names[i], pNewEntName);
+            n++;
+        }
+    return n ? 0 : 18;
+}
+
+API(int) lmc1_SetEntAllChildPen(wchar_t *pEntName, int nPenNo)
+{
+    int i = find(pEntName);
+    if (!g_init)
+        return 11;
+    if (i < 0)
+        return 18;
+    if (nPenNo < 0 || nPenNo > 255)
+        return 15;
+    g_pen[i] = nPenNo;
+    return 0;
 }

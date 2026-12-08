@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   pull_request:
+  release:
+    types: [published]   # the exe job attaches the tested zip to the release
 
 jobs:
   linux:
@@ -19,6 +21,23 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[dev]"
       - run: python -m pytest -q
+
+  station-screen:
+    name: Station screen in a browser
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: pip install -e ".[dev]"
+      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - name: Fail if the browser tests would be skipped
+        run: cd tests && node -e "require('playwright')"
+      - run: python -m pytest -q tests/test_station_screen.py
 
   fake-dll:
     name: Build stand-in MarkEzd.dll (32-bit)
@@ -64,3 +83,38 @@ jobs:
           FAKE_EZCAD_DIR_STDCALL: ${{ github.workspace }}\fake\stdcall
         run: python -m pytest -v -p no:cacheprovider
 
+
+  exe:
+    name: Build sickshitserver.exe + sic-sniffer.exe (Windows 32-bit)
+    needs: fake-dll
+    runs-on: windows-latest
+    permissions:
+      contents: write   # gh release upload
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.8"   # the last Python for Windows 7
+          architecture: x86       # MarkEzd.dll is 32-bit
+      - uses: actions/download-artifact@v4
+        with:
+          name: fake-markezd
+          path: fake
+      - run: pip install ".[backend,camera]" pyinstaller "frida==17.15.5"
+      - run: python packaging/build.py --zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SickShitServer-win32
+          path: release/
+      - name: sic-sniffer.exe against the stand-in DLL
+        run: python packaging/ci_sniffer_test.py dist/SickShitServer fake/cdecl
+      - name: Attach the zip to the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          zip="release/SickShitServer-${TAG#v}-win32.zip"
+          test -f "$zip" || { echo "no $zip: the tag does not match laserportal.__version__"; ls release; exit 1; }
+          gh release upload "$TAG" "$zip" "$zip.sha256" --clobber --repo "$GITHUB_REPOSITORY"

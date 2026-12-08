@@ -44,11 +44,18 @@ def build(cfg: AgentConfig) -> Controller:
         door_close_output_bit=cfg.door_close_output_bit,
         door_close_pulse_ms=cfg.door_close_pulse_ms,
         start_active_level=cfg.start_active_level,
+        inputs_while_marking=bool(cfg.inputs_while_marking),
+        start_ack_after_fault=bool(cfg.start_ack_after_fault),
+        cycle_output_bit=cfg.cycle_output_bit,
+        cycle_output_level=int(cfg.cycle_output_level),
+        mark_input_condition=cfg.mark_input_condition,
+        mark_input_wait=float(cfg.mark_input_wait),
         board_owner_check=make_board_owner_check(cfg.board_owner_processes),
         call_timeout=controller_timeout,
         mark_timeout=None if cfg.isolate_driver else cfg.mark_timeout,
         pen_adjust=bool(cfg.pen_adjust),
         require_laser_ready=bool(cfg.require_laser_ready),
+        io_signals=cfg.io_signals,
     )
 
 

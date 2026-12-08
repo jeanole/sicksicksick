@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import logging
 import os
 import re
 import threading
@@ -13,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 import anyio
 import anyio.to_thread
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -25,8 +26,14 @@ from .auth import Auth, has_role
 from .changelog import changes_csv, log_change
 from .service import Portal, PortalError
 
+log = logging.getLogger("laserportal.backend")
+
 COOKIE = "lp_session"
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+
+
+class EditBody(BaseModel):
+    ops: List[Dict[str, Any]]
 
 
 class LoginBody(BaseModel):
@@ -142,6 +149,14 @@ class ManualBody(BaseModel):
     order_no: str = ""
 
 
+class ButtonSeenBody(BaseModel):
+    seq: int
+    button: str = ""
+    action: str = ""      # "mark" or "none"
+    reason: str = ""      # why nothing was marked
+    page: str = ""        # the screen the station browser had open
+
+
 class MarkBody(BaseModel):
     remark_reason: Optional[str] = None
     entity: Optional[str] = None  # mark only this named object (the job stays loaded)
@@ -220,15 +235,17 @@ def _when(s: Optional[str], end: bool = False) -> Optional[float]:
 
 def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cookie: bool = False,
                settings_path: Optional[str] = None, log_dir: Optional[str] = None,
-               extra_logs: Optional[List[str]] = None) -> FastAPI:
+               extra_logs: Optional[List[str]] = None, camera=None) -> FastAPI:
     """SETTINGS_PATH: the settings file the Settings screen shows and edits (none in the demo).
     LOG_DIR: the log folder for the Logs page (default: "logs" next to the database); EXTRA_LOGS:
     single log files elsewhere (startup-error.log next to the program).
+    CAMERA: the CameraStation (camera in the laser compartment), or None for a portal without one.
 
     The launcher sets app.state.request_restart once the server runs (restart after a change).
     """
     app = FastAPI(title="SickShitServer", version=__version__)
     app.state.portal = portal
+    app.state.camera = camera
     app.state.request_restart = None
 
     @app.exception_handler(PortalError)
@@ -579,6 +596,16 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def preview_stop(_u: Dict = Depends(current_user)):
         return portal.preview_stop()
 
+    @app.post("/api/station/button-seen")
+    def button_seen(body: ButtonSeenBody, request: Request, user: Dict = Depends(current_user)):
+        """The station screen says what it did with a press of START at the machine, for the log:
+        the agent sees the press, the screen decides, and both sides are then on record."""
+        log.info("button %s press #%d at the station screen (user %s, page %s, station %s): %s%s",
+                 body.button[:20], body.seq, user["username"], body.page[:80] or "?", is_station(request),
+                 "marking the job on the screen" if body.action == "mark" else "NOT marked",
+                 ": " + body.reason[:200] if body.reason else "")
+        return {"ok": True}
+
     @app.post("/api/stop")
     def stop(_u: Dict = Depends(current_user)):
         # Stopping is always allowed, for anyone signed in, from anywhere.
@@ -645,6 +672,16 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return await run_in_threadpool(portal.dxf_import, data, base_id,
                                        _dxf_form(x, y, align, ratio, pen, hatch, object_name), user, name,
                                        user.get("language") or "de")
+
+    @app.post("/api/templates/{template_id}/edit/check")
+    def template_edit_check(template_id: int, body: EditBody, user: Dict = Depends(role("admin"))):
+        """Where the editor's changes put the objects; nothing is saved, no laser needed."""
+        return portal.edit_check(template_id, body.ops, user.get("language") or "de")
+
+    @app.post("/api/templates/{template_id}/edit")
+    def template_edit(template_id: int, body: EditBody, user: Dict = Depends(role("admin"))):
+        """New template version with the editor's changes (laser connected and Idle)."""
+        return portal.edit_template(template_id, body.ops, user)
 
     @app.post("/api/templates/test")
     def template_test(user: Dict = Depends(role("admin"))):
@@ -741,6 +778,31 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def close_door(_u: Dict = Depends(station_operator)):
         return portal.close_door()
 
+    @app.post("/api/station/inputs/watch")
+    def watch_inputs(seconds: float = 120.0, _u: Dict = Depends(station_admin)):
+        """Poll the inputs fast for a while (0 ends it): buttons are being assigned at the machine."""
+        return portal.watch_inputs(seconds)
+
+    @app.put("/api/station/io-signals")
+    def set_io_signals(body: Dict[str, Any], user: Dict = Depends(station_admin)):
+        """Which input is which button, switch or end switch: saved in the settings (when there is a
+        settings file) and taken over by the laser at once, no restart."""
+        save = None
+        if settings_path:
+            from .. import station_setup
+
+            def save(signals):
+                try:
+                    station_setup.save_settings(settings_path, {"laser.io_signals": signals})
+                except ValueError as e:
+                    raise HTTPException(422, str(e))
+        return portal.set_io_signals(body.get("signals") or {}, user, save)
+
+    @app.post("/api/station/outputs/off")
+    def outputs_off(user: Dict = Depends(station_admin)):
+        """Switches every output of the board off at once (a relay that keeps clicking)."""
+        return portal.outputs_off(user)
+
     @app.post("/api/station/outputs/{bit}/pulse")
     def pulse_output(bit: int, ms: int = 500, _u: Dict = Depends(station_admin)):
         """Switches one output briefly, to find out on site which one closes the door."""
@@ -793,6 +855,151 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
                 await asyncio.sleep(3)
 
         return StreamingResponse(stream(), media_type="text/event-stream")
+
+    # -------------------------------------------------------------- camera in the laser compartment
+
+    from .camera import BOUNDARY, CameraError, mjpeg_part, probe
+
+    NO_CAMERA = {"source": "off", "enabled": False, "problem": "no camera set (camera.source)", "running": False,
+                 "error": None, "size": None, "fps": 0.0, "viewers": 0, "device": 0}
+
+    def cam_station():
+        if camera is None or not camera.camera.enabled:
+            raise HTTPException(503, "camera: %s" % (NO_CAMERA["problem"] if camera is None else camera.camera.problem))
+        return camera
+
+    @app.get("/api/camera")
+    def camera_status(request: Request, _u: Dict = Depends(current_user)):
+        """Whether there is a camera, whether it gives pictures, its calibration, the last measurement."""
+        if camera is None:
+            return {"camera": NO_CAMERA, "calibration": None, "calibration_fits": None, "last": None,
+                    "is_station": is_station(request)}
+        return {**camera.status(), "is_station": is_station(request)}
+
+    @app.get("/api/camera/snapshot.jpg")
+    def camera_snapshot(_u: Dict = Depends(current_user)):
+        try:
+            _seq, jpg = cam_station().camera.jpeg(timeout=6.0)
+        except CameraError as e:
+            raise HTTPException(503, "camera: %s" % e)
+        return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/camera/stream")
+    async def camera_stream(request: Request, _u: Dict = Depends(current_user)):
+        """The live view as motion JPEG (an <img> shows it as it is). Every open view holds one thread
+        of the camera's own small pool while it waits for the next picture, never one of the
+        server's (Stop must always get through)."""
+        cam = cam_station().camera
+        if getattr(app.state, "cam_limiter", None) is None:
+            app.state.cam_limiter = anyio.CapacityLimiter(12)
+        limiter = app.state.cam_limiter
+        if limiter.borrowed_tokens >= limiter.total_tokens:
+            raise HTTPException(503, "camera: too many live views are open")
+
+        async def stream():
+            cam.viewer(True)
+            seq = 0
+            try:
+                while True:
+                    try:
+                        seq, jpg = await anyio.to_thread.run_sync(cam.jpeg, seq, 3.0, limiter=limiter)
+                    except CameraError:
+                        # No picture right now (unplugged, still opening): the view stays and goes on
+                        # when pictures come again; /api/camera says what is wrong.
+                        if await request.is_disconnected():
+                            break
+                        await asyncio.sleep(0.5)
+                        continue
+                    yield mjpeg_part(jpg)
+                    await asyncio.sleep(0.04)  # the office LAN does not need more than the camera gives
+            finally:
+                cam.viewer(False)
+
+        return StreamingResponse(stream(), media_type="multipart/x-mixed-replace; boundary=" + BOUNDARY,
+                                 headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/camera/devices")
+    def camera_devices(_u: Dict = Depends(station_admin)):
+        """The USB cameras of this PC, by number (opens each briefly; a few seconds)."""
+        if camera is not None and camera.camera.status()["running"]:
+            raise HTTPException(409, "camera: close the live view first, the camera in use cannot be opened twice")
+        try:
+            return {"devices": probe()}
+        except CameraError as e:
+            raise HTTPException(503, "camera: %s" % e)
+
+    @app.post("/api/camera/calibrate")
+    def camera_calibrate(user: Dict = Depends(station_admin)):
+        """Shows the red-light frame of the loaded job at nine places and learns pixel -> mm from it."""
+        return cam_station().calibrate(user)
+
+    @app.delete("/api/camera/calibration")
+    def camera_forget(user: Dict = Depends(station_admin)):
+        return cam_station().forget_calibration(user)
+
+    @app.post("/api/camera/measure")
+    def camera_measure(_u: Dict = Depends(station_operator)):
+        """Where the part lies and how far the red-light frame is from its place on it. Moves nothing."""
+        return cam_station().measure()
+
+    @app.post("/api/camera/auto-align")
+    def camera_auto_align(user: Dict = Depends(station_operator)):
+        """Moves the layout onto the part (the alignment of the loaded job), checked with the red light."""
+        return cam_station().auto_align(user)
+
+    @app.post("/api/camera/teach")
+    def camera_teach(body: Optional[Dict] = Body(None), user: Dict = Depends(station_operator)):
+        """Keeps where the red-light frame sits on the part now as the template's target. Body
+        {"shape": true}: with the part's outline (a part of any shape); false: a plate of the
+        template's size; left out: as this template was taught before."""
+        shape = (body or {}).get("shape")
+        return cam_station().teach(user, None if shape is None else bool(shape))
+
+    @app.delete("/api/camera/target")
+    def camera_untarget(template: str, user: Dict = Depends(station_operator)):
+        return cam_station().forget_target(template, user)
+
+    @app.get("/api/camera/teaching")
+    def camera_teaching(template: Optional[str] = None, _u: Dict = Depends(current_user)):
+        """What was taught for a template (default: the loaded job's)."""
+        if camera is None:
+            return {"template": None, "target": None, "empty": None, "plate": None}
+        return camera.teaching(template)
+
+    @app.post("/api/camera/empty")
+    def camera_empty(user: Dict = Depends(station_operator)):
+        """Takes the picture of the field without the part, for the loaded job's template."""
+        return cam_station().take_empty(user)
+
+    @app.get("/api/camera/empty.jpg")
+    def camera_empty_picture(template: str, _u: Dict = Depends(current_user)):
+        return Response(cam_station().empty_jpeg(template), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    # Focus: a function of its own. It reads the two red pointer dots and tells; it moves nothing.
+
+    @app.get("/api/camera/focus")
+    def camera_focus(_u: Dict = Depends(current_user)):
+        """How many mm the surface is from focus right now (asked again and again while the column moves)."""
+        return cam_station().focus()
+
+    @app.post("/api/camera/focus/teach")
+    def camera_focus_teach(body: Dict = Body(...), user: Dict = Depends(station_admin)):
+        """{"step": "focus"} with the surface at focus, then {"step": "gauge", "gauge_mm": 5} with a gauge on it."""
+        gauge = body.get("gauge_mm")
+        try:
+            gauge = None if gauge in (None, "") else float(gauge)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "camera: gauge_mm must be a number")
+        return cam_station().focus_teach(str(body.get("step") or ""), gauge, user)
+
+    @app.delete("/api/camera/focus")
+    def camera_focus_forget(user: Dict = Depends(station_admin)):
+        return cam_station().forget_focus(user)
+
+    @app.post("/api/camera/mock")
+    def camera_mock(body: Dict = Body(...), _u: Dict = Depends(station_operator)):
+        """The demo only: what the operator does by hand (part out, column up, gauge on)."""
+        return cam_station().mock(str(body.get("action") or ""))
 
     # -------------------------------------------------------------- logs (admins, for debugging)
 
