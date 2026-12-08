@@ -774,6 +774,22 @@ async function api(method, path, body, isForm) {
 }
 /* German for the server's messages (they are English in the logs). [pattern, text]; $1.. are the matches. */
 const DE_MESSAGES = [
+  [/^only the Windows program \(sickshitserver\.exe\) updates itself$/, "Nur das Windows-Programm (sickshitserver.exe) aktualisiert sich selbst."],
+  [/^not in the demo: start the program with 'run'$/, "Nicht in der Demo: das Programm mit „run“ starten."],
+  [/^only when started with 'run' \(Autostart or menu 2\)$/, "Nur wenn das Programm mit „run“ läuft (Autostart oder Menü 2)."],
+  [/^the laser is busy \((.*)\): finish or unload the job first$/, "Der Laser ist beschäftigt ($1): erst den Auftrag fertig markieren oder entladen."],
+  [/^GitHub not reachable from this PC: (.*)$/, "GitHub ist von diesem PC aus nicht erreichbar: $1"],
+  [/^GitHub: no repository (.*) \(or it is private\)$/, "GitHub: kein Repository $1 (oder es ist privat)."],
+  [/^GitHub refuses for now.*$/, "GitHub lehnt gerade ab (zu viele Anfragen aus diesem Netz?): in einer Stunde nochmal versuchen."],
+  [/^the download of (.*) is damaged \(SHA-256 does not match\): nothing was changed$/, "Der Download von $1 ist beschädigt (SHA-256 passt nicht): es wurde nichts geändert."],
+  [/^download cut off: (.*)$/, "Download abgebrochen: $1"],
+  [/^the new program does not start on this PC: (.*)$/, "Das neue Programm startet auf diesem PC nicht: $1"],
+  [/^(\S+) did not start \((.*)\); (\S+) runs again$/, "$1 ist nicht gestartet ($2); $3 läuft wieder."],
+  [/^(\S+) runs$/, "$1 läuft."],
+  [/^an update is already being prepared$/, "Ein Update wird schon vorbereitet."],
+  [/^(\S+) is the version that runs$/, "$1 läuft schon."],
+  [/^(\S+) is not among the releases on GitHub \(check again\)$/, "$1 ist nicht unter den Versionen auf GitHub (nochmal suchen)."],
+  [/^(\S+) is not kept in versions\\$/, "$1 ist nicht in versions\\ aufbewahrt."],
   [/^camera: load a job first.*$/, "Kamera: zuerst einen Auftrag laden (der Laser muss „Geladen“ sein oder das Rotlicht zeigen)."],
   [/^camera: works for one plate per run so far.*$/, "Kamera: geht bisher nur mit einem Teil je Lauf; dieser Lauf hat mehrere."],
   [/^camera: not calibrated yet.*$/, "Kamera: noch nicht eingemessen (Station → Kamera → Einmessen)."],
@@ -4139,6 +4155,17 @@ Object.assign(T.de, {
   setSearchShort: "Findet MarkEzd.dll und liest den SDK-Header – übernommen wird erst beim Speichern.",
   pickFolder: "Ordner wählen …", pickTitle: "Ordner wählen", pickUp: "Eine Ebene höher", pickThis: "Diesen Ordner wählen",
   pickDrives: "Laufwerke", pickEmpty: "Keine Unterordner.", pickHasDll: "enthält MarkEzd.dll", pickMore: "{n} weitere nicht gezeigt",
+  upTitle: "Programm-Update", upCurrent: "Diese Version", upCheck: "Nach Updates suchen", upChecking: "Frage GitHub …",
+  upLatest: "Neueste auf GitHub", upUpToDate: "aktuell", upNew: "neu", upInstall: "Installieren", upBack: "Zurück zu {v}",
+  upSwitch: "Wechseln zu {v}", upReleases: "Versionen auf GitHub", upKept: "Frühere Versionen auf diesem PC", upNoKept: "Noch keine – die laufende Version wird beim ersten Update hier aufbewahrt.",
+  upNotes: "Was ist neu", upLast: "Letztes Update", upOk: "erfolgreich", upFailed: "nicht gelungen",
+  upAsk: "{kind} auf {v}?", upKindUpdate: "Update", upKindBack: "Zurück", upAskBody: "Das Portal ist etwa eine Minute weg und startet dann als {v} neu. Die Datenbank wird vorher gesichert (data\\backups). Startet {v} nicht, kommt {cur} von selbst zurück.",
+  upAskOlder: " Ältere Version: Daten bleiben, aber was nach {v} dazukam, fehlt dort.",
+  upAskNoUpdater: " {v} hat noch kein Programm-Update: wieder vor geht dann nur von Hand (Programm beenden, den Inhalt von versions\\{cur} in den Programmordner kopieren).",
+  "upStep.start": "Startet …", "upStep.download": "Lädt herunter", "upStep.unpack": "Entpackt", "upStep.check": "Prüft das neue Programm",
+  "upStep.keep": "Bewahrt diese Version auf (versions\\)", "upStep.backup": "Sichert die Datenbank", "upStep.restart": "Startet neu als {v} …",
+  upWaiting: "Startet neu als {v} – diese Seite lädt von selbst neu, sobald es läuft (bis zu 3 Minuten).", upStillOld: "Es läuft wieder {v}: das Update ist nicht gelungen, siehe „Letztes Update“.",
+  upOnlyStation: "Installieren geht nur am Laser-PC selbst (Adresse 127.0.0.1).", upSource: "Quelle",
 });
 Object.assign(T.en, {
   "nav.settings": "Settings", setChecks: "Checks", setRecheck: "Check again", setSearch: "Set up automatically",
@@ -4153,6 +4180,17 @@ Object.assign(T.en, {
   setSearchShort: "Finds MarkEzd.dll and reads the SDK header – nothing changes until you save.",
   pickFolder: "Choose folder …", pickTitle: "Choose a folder", pickUp: "One level up", pickThis: "Choose this folder",
   pickDrives: "Drives", pickEmpty: "No subfolders.", pickHasDll: "holds MarkEzd.dll", pickMore: "{n} more not shown",
+  upTitle: "Program update", upCurrent: "This version", upCheck: "Check for updates", upChecking: "Asking GitHub …",
+  upLatest: "Latest on GitHub", upUpToDate: "up to date", upNew: "new", upInstall: "Install", upBack: "Back to {v}",
+  upSwitch: "Switch to {v}", upReleases: "Versions on GitHub", upKept: "Earlier versions on this PC", upNoKept: "None yet – the running version is kept here at the first update.",
+  upNotes: "What's new", upLast: "Last update", upOk: "succeeded", upFailed: "did not work",
+  upAsk: "{kind} to {v}?", upKindUpdate: "Update", upKindBack: "Back", upAskBody: "The portal is gone for about a minute and comes back as {v}. The database is copied first (data\\backups). If {v} does not start, {cur} comes back by itself.",
+  upAskOlder: " Older version: the data stays, but what came after {v} is missing there.",
+  upAskNoUpdater: " {v} has no program update yet: coming forward again is by hand then (end the program, copy the contents of versions\\{cur} into the program folder).",
+  "upStep.start": "Starting …", "upStep.download": "Downloading", "upStep.unpack": "Unpacking", "upStep.check": "Checking the new program",
+  "upStep.keep": "Keeping this version (versions\\)", "upStep.backup": "Copying the database", "upStep.restart": "Restarting as {v} …",
+  upWaiting: "Restarting as {v} – this page reloads by itself once it runs (up to 3 minutes).", upStillOld: "{v} runs again: the update did not work, see \"Last update\".",
+  upOnlyStation: "Installing only works at the laser PC itself (address 127.0.0.1).", upSource: "Source",
 });
 
 const shown = (v) => (Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v));
@@ -4242,6 +4280,7 @@ async function viewSettings() {
   main.innerHTML = `<div class="settings">
     <div class="card"><div class="head"><h2>${t("setChecks")}</h2><span class="muted" id="todoCount"></span>
       <button id="recheck">${t("setRecheck")}</button></div><div id="checks" class="checks"></div></div>
+    <div class="card" id="upd"></div>
     <div class="card"><div class="head"><h2>${t("setSearch")}</h2><span class="muted">${t("setSearchShort")}</span>
       <button id="search" class="primary" title="${esc(t("setSearchHint"))}">${t("setSearchBtn")}</button></div><div id="found" class="found"></div></div>
     ${s.sections.map(section).join("")}
@@ -4264,6 +4303,7 @@ async function viewSettings() {
   });
   loadChecks();
   $("#recheck").onclick = loadChecks;
+  updateCard();
 
   const setField = (key, value) => {
     const el = main.querySelector(`[data-key="${CSS.escape(key)}"]`);
@@ -4323,6 +4363,84 @@ async function viewSettings() {
     };
     setTimeout(wait, 2500);
   });
+}
+
+/* Settings > Program update: releases on GitHub, earlier versions kept on this PC, the last result. */
+async function updateCard(refresh = false) {
+  const box = $("#upd");
+  if (!box) return;
+  const here = current;
+  if (refresh) box.querySelector("#upCheck") && (box.querySelector("#upCheck").textContent = t("upChecking"));
+  let u;
+  try { u = await api("GET", "/api/update" + (refresh ? "?refresh=1" : "")); }
+  catch (e) { box.innerHTML = `<h2>${t("upTitle")}</h2><p class="err">${esc(e.message)}</p>`; return; }
+  if (left(here) || !$("#upd")) return;
+  const job = u.job || {};
+  const can = u.can_install && !u.busy && !job.running;
+  const sub = (k, v) => t(k).replace(/\{v\}/g, v).replace(/\{cur\}/g, u.current);
+  const last = u.last ? `<div class="${u.last.ok ? "" : "err"}" style="margin-top:6px">${t("upLast")}: ${esc(u.last.from)} → ${esc(u.last.to)}
+      <span class="badge ${u.last.ok ? "b-Marked" : "b-Failed"}">${u.last.ok ? t("upOk") : t("upFailed")}</span>
+      <span class="muted">${fmtTime(u.last.finished_at)}</span>${u.last.ok ? "" : `<div class="muted">${esc(uiMsg(u.last.message || ""))}</div>`}</div>` : "";
+  const btn = (v, source) => {
+    const older = v !== u.current && !isNewer(v, u.current);
+    const label = source === "local" ? sub(older ? "upBack" : "upSwitch", v) : (older ? sub("upBack", v) : t("upInstall"));
+    return `<button class="small${!older && source === "github" ? " primary" : ""}" data-v="${esc(v)}" data-src="${source}" ${can ? "" : "disabled"}>${esc(label)}</button>`;
+  };
+  const rel = (r) => `<tr><td><b>${esc(r.version)}</b> ${r.newer ? `<span class="badge b-Open">${t("upNew")}</span>` : ""}</td>
+      <td class="muted">${esc((r.published || "").slice(0, 10))}</td>
+      <td>${r.notes ? `<details><summary>${t("upNotes")}</summary><div class="notes">${esc(r.notes)}</div></details>` : ""}</td>
+      <td>${r.version === u.current ? `<span class="muted">${t("upCurrent")}</span>` : btn(r.version, "github")}</td></tr>`;
+  const kept = (v) => `<tr><td><b>${esc(v.version)}</b></td><td class="muted">${fmtTime(v.kept_at)}</td><td></td><td>${btn(v.version, "local")}</td></tr>`;
+  const stepText = job.step ? sub("upStep." + job.step, job.version || "") : "";
+  const pct = job.total ? Math.round((100 * job.done) / job.total) : null;
+  box.innerHTML = `<div class="head"><h2>${t("upTitle")}</h2>
+      <span>${t("upCurrent")}: <b>${esc(u.current)}</b>${u.latest ? ` · ${t("upLatest")}: <b>${esc(u.latest)}</b>${u.latest === u.current ? ` <span class="muted">(${t("upUpToDate")})</span>` : ""}` : ""}</span>
+      <button id="upCheck" ${job.running ? "disabled" : ""}>${t("upCheck")}</button></div>
+    ${u.unavailable ? `<p class="muted">${esc(uiMsg(u.unavailable))}</p>` : !u.can_install ? `<p class="muted">${t("upOnlyStation")}</p>` : ""}
+    ${u.busy ? `<p class="err">${esc(uiMsg(u.busy))}</p>` : ""}
+    ${u.error ? `<p class="err">${esc(uiMsg(u.error))}</p>` : ""}
+    ${job.running ? `<div class="upjob"><b>${esc(stepText)}</b>${pct !== null && job.step === "download" ? ` ${pct}% <progress max="100" value="${pct}"></progress>` : ""}</div>` : ""}
+    ${!job.running && job.error ? `<p class="err">${esc(uiMsg(job.error))}</p>` : ""}
+    ${last}
+    ${u.releases.length ? `<h3>${t("upReleases")} <span class="muted">(${esc(u.repo)})</span></h3><table class="uptable">${u.releases.slice(0, 6).map(rel).join("")}</table>` : ""}
+    <h3>${t("upKept")}</h3>${u.local.length ? `<table class="uptable">${u.local.map(kept).join("")}</table>` : `<p class="muted">${t("upNoKept")}</p>`}`;
+  $("#upCheck").onclick = run(() => updateCard(true));
+  box.querySelectorAll("button[data-v]").forEach((b) => (b.onclick = run(async () => {
+    const v = b.dataset.v, older = isNewer(u.current, v);
+    const ok = await ask({ title: sub("upAsk", v).replace("{kind}", t(older ? "upKindBack" : "upKindUpdate")),
+      body: sub("upAskBody", v) + (older ? sub("upAskOlder", v) : "") + (isNewer("0.8.0", v) ? sub("upAskNoUpdater", v) : ""),
+      okLabel: b.textContent });
+    if (!ok) return;
+    await api("POST", "/api/update", { version: v, source: b.dataset.src });
+    followUpdate(v, u.current);
+  })));
+  if (job.running && job.step !== "restart") setTimeout(() => { if (!left(here)) updateCard(); }, 1000);
+  else if (job.running) followUpdate(job.version, u.current);
+}
+
+const uiMsg = (text) => (lang === "de" ? deMessage(text) : text);
+
+const isNewer = (a, b) => {
+  const pa = String(a).split(".").map(Number), pb = String(b).split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+};
+
+/* After "Install": the progress, then wait until the portal answers again and reload. */
+function followUpdate(v, old) {
+  let sawDown = false;
+  const t0 = Date.now();
+  const tick = async () => {
+    let said = null;
+    try { const r = await fetch("/api/version", { cache: "no-store" }); if (r.ok) said = (await r.json()).version; } catch (e) { sawDown = true; }
+    const box = $("#upd");
+    if (said && said !== old) { location.reload(); return; }
+    if (said === old && !sawDown) { if (box) await updateCard(); if ($("#upd") && !$("#upd .upjob")) return; }
+    if (said === old && sawDown) { if (box) { await updateCard(); toast(t("upStillOld").replace("{v}", old), 10000); } return; }
+    if (box && sawDown) box.innerHTML = `<h2>${t("upTitle")}</h2><p>${esc(t("upWaiting").replace(/\{v\}/g, v))}</p>`;
+    if (Date.now() - t0 < 300000) setTimeout(tick, 1500);
+  };
+  setTimeout(tick, 1000);
 }
 
 /* ------------------------------------------------------------ router */

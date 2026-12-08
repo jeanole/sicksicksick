@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from .. import __version__
+from ..common import states as S
 from .agent_client import AgentUnavailable
 from .auth import Auth, has_role
 from .changelog import changes_csv, log_change
@@ -247,6 +248,8 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     app.state.portal = portal
     app.state.camera = camera
     app.state.request_restart = None
+    app.state.request_stop = None  # set by the launcher too: an update ends the portal, its helper takes over
+    app.state.updater = None
 
     @app.exception_handler(PortalError)
     def portal_error(_r: Request, exc: PortalError):
@@ -1110,6 +1113,69 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
             raise HTTPException(409, "restart from here is not available (use the tray icon)")
         threading.Timer(0.5, app.state.request_restart).start()  # answer first, then stop
         return {"restarting": True}
+
+    # -------------------------------------------------------------- program update
+
+    @app.get("/api/version")
+    def version():
+        """No sign-in: the update helper asks it to see that the new version runs."""
+        return {"version": __version__}
+
+    def updater():
+        from .. import updater as up
+
+        if app.state.updater is None:
+            cfg = settings_cfg() if settings_path else None
+            repo = cfg.v["update"]["repo"] if cfg else up.DEFAULT_REPO
+            keep = int(cfg.v["update"]["keep_versions"]) if cfg else 3
+            port = int(cfg.v["station"]["port"]) if cfg else 80
+            scheme = "https" if cfg and cfg.v["station"]["ssl_certfile"] else "http"
+            url = "%s://127.0.0.1%s" % (scheme, "" if port == (443 if scheme == "https" else 80) else ":%d" % port)
+
+            def db_backup(label: str) -> str:
+                folder = os.path.join(os.path.dirname(os.path.abspath(portal.db.path)), "backups")
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, "%s-%s.sqlite" % (label, time.strftime("%Y%m%d-%H%M%S")))
+                portal.db.backup_to(path)
+                return path
+
+            app.state.updater = up.Updater(up.program_root(), repo, keep, settings_path, url, db_backup)
+        return app.state.updater
+
+    def laser_busy() -> Optional[str]:
+        """Why the program must not end now, or None."""
+        st = portal.station()
+        agent = st.get("agent") or {}
+        if agent.get("state") in (S.LOADED, S.PREVIEW, S.MARKING):
+            return "the laser is busy (%s): finish or unload the job first" % agent["state"]
+        return None
+
+    @app.get("/api/update")
+    def update_status(request: Request, refresh: bool = False, _u: Dict = Depends(role("admin"))):
+        out = updater().status(refresh=refresh)
+        out["can_install"] = is_station(request) and bool(app.state.request_stop) and not out["unavailable"]
+        if not out["unavailable"] and not app.state.request_stop:
+            out["unavailable"] = "only when started with 'run' (Autostart or menu 2)"
+        out["busy"] = laser_busy() if out["can_install"] else None
+        return out
+
+    @app.post("/api/update")
+    def update_install(body: Dict[str, Any], user: Dict = Depends(station_admin)):
+        from ..updater import UpdateError
+
+        if not app.state.request_stop:
+            raise HTTPException(409, "only when started with 'run' (Autostart or menu 2)")
+        version, source = str(body.get("version") or ""), body.get("source") or "github"
+        if source not in ("github", "local"):
+            raise HTTPException(422, "source: github or local")
+        try:
+            job = updater().begin(version, source, user["username"], laser_busy, app.state.request_stop)
+        except UpdateError as e:
+            raise HTTPException(409, str(e))
+        with portal.db.connect() as conn:
+            log_change(conn, user["username"], "setting", "program", "update" if source == "github" else "rollback",
+                       __version__, version, note="from %s" % ("GitHub" if source == "github" else "versions\\"))
+        return job
 
     # -------------------------------------------------------------- front-end
 

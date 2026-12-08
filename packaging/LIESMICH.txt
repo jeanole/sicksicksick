@@ -26,6 +26,10 @@ z. B. 8700 - die Adressen enden dann auf :8700.
 Windows 7: braucht SP1 und das Update KB2999226 (Universal C Runtime). Fehlt eine
 api-ms-win-*.dll, dieses Update installieren.
 
+Update: im Browser Einstellungen > Programm-Update (Admin, am Laser-PC). Lädt die neue Version
+von GitHub, bewahrt die laufende in versions\ auf und kommt von selbst zurück, wenn die neue
+nicht startet. Dort auch "Zurück zu ...". sickshitserver.json und data\ bleiben, wie sie sind.
+
 Anleitung für Bediener: docs\operator-guide.md
 
 sic-sniffer\sic-sniffer.exe: nur zur Fehlersuche. Protokolliert, welche Ausgänge und Eingänge
@@ -57,3 +61,5 @@ Copy the folder anywhere; no Python needed. Double-click sickshitserver.exe for 
 Other PCs on the network open http://sickshitserver.local (Windows 7: http://<PC name>);
 marking only works at the laser PC itself. Port 80 taken? Set station.port, e.g. 8700.
 Windows 7 needs SP1 and update KB2999226.
+Updates: Settings > Program update in the browser (admin, at the laser PC); it keeps the running
+version in versions\ and comes back by itself if the new one does not start. "Back to ..." too.

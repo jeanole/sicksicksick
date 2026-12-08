@@ -279,6 +279,7 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
 
     if hasattr(app, "state"):
         app.state.request_restart = lambda: stop(True)  # the Settings screen's "Restart now"
+        app.state.request_stop = lambda: stop(False)  # an update: the helper takes over
     lan = lan_urls(host, port, mdns_name, url.split(":", 1)[0])
     mdns = {"responder": None}
     mdns_stop = threading.Event()
@@ -700,9 +701,11 @@ def _main(raw: List[str]) -> None:
     p.add_argument("--config", default=None, help="settings file (default: sickshitserver.json next to the program)")
     p.add_argument("--version", action="version", version="sickshitserver %s" % __version__)
     sub = p.add_subparsers(dest="cmd")
-    for name in ("init", "check", "run", "agent", "portal", "install", "uninstall", "backup"):
+    for name in ("init", "check", "run", "agent", "portal", "install", "uninstall", "backup", "apply-update"):
         sp = sub.add_parser(name)
         sp.add_argument("--config", default=None)
+        if name == "apply-update":
+            sp.add_argument("--plan", required=True, help="update\\plan.json, written by the portal")
         if name == "init":
             sp.add_argument("--admin-user", help="create this admin without asking (installers, tests)")
             sp.add_argument("--admin-password")
@@ -743,6 +746,12 @@ def _main(raw: List[str]) -> None:
         setup_logging(cfg, "portal")
         if run_portal(cfg):
             _restart_self("portal", "--config", path)
+    elif args.cmd == "apply-update":
+        from .updater import apply
+
+        result = apply(os.path.abspath(args.plan))  # the helper: swap the files, start, check, go back if needed
+        print(result.get("message", ""), flush=True)
+        sys.exit(0 if result.get("ok") else 1)
     elif args.cmd == "install":
         sys.exit(cmd_install(path))
     elif args.cmd == "uninstall":

@@ -248,6 +248,27 @@ Für kleine Korrekturen. Neues Zeichnen (Kurven, Codes, Schraffur) bleibt in SIC
    umbenanntes Objekt behält seine Quellspalte). Vorschau prüfen, Rotlicht/Probemarkierung, dann
    dort **Speichern**.
 
+## Programm-Update und zurück (Admin, am Laser-PC)
+
+**Einstellungen → Programm-Update.** Nur am Laser-PC selbst und nur, wenn der Laser nichts geladen
+hat und nicht markiert.
+
+1. **Nach Updates suchen** fragt GitHub nach den Versionen (Einstellung `update.repo`). Neuere sind
+   mit **neu** markiert; unter **Was ist neu** steht, was sich ändert.
+2. **Installieren** → bestätigen. Das Portal lädt das Paket, prüft es (SHA-256), bewahrt die
+   laufende Version in `versions\` auf und sichert die Datenbank nach `data\backups\`. Dann ist es
+   etwa eine Minute weg; die Seite lädt von selbst neu, sobald die neue Version läuft.
+3. Startet die neue Version nicht innerhalb von 3 Minuten, kommt die alte **von selbst** zurück.
+   Was passiert ist, steht unter **Letztes Update** (Einzelheiten: `update\update.log`).
+4. **Zurück zu …**: bei „Frühere Versionen auf diesem PC“ (ohne Internet) oder bei einer älteren
+   Version auf GitHub. Aufträge, Vorlagen und Verlauf bleiben; was eine neuere Version dazugebracht
+   hat, kennt die ältere nicht. Versionen vor 0.8.0 haben kein Programm-Update: von dort geht es
+   nur von Hand wieder vor (Programm beenden, Inhalt von `versions\0.8.0` usw. in den Programmordner
+   kopieren).
+
+Einstellungen (`sickshitserver.json`) und `data\` werden nie angefasst. Aufbewahrt werden die
+letzten drei Versionen (`update.keep_versions`, je etwa 270 MB).
+
 ---
 
 # SickShitServer – operator quick guide
@@ -482,3 +503,23 @@ For small corrections. New drawing (curves, codes, hatch) stays in SIC Laser PC.
 5. The new version is **not active** and takes over the mapping, plate size and alignment (a
    renamed object keeps its source column). Check the preview, red light / a test mark, then
    **Save** there.
+
+## Program update and going back (admin, at the laser PC)
+
+**Settings → Program update.** Only at the laser PC itself, and only while the laser has nothing
+loaded and is not marking.
+
+1. **Check for updates** asks GitHub for the versions (setting `update.repo`). Newer ones are
+   marked **new**; **What's new** says what changes.
+2. **Install** → confirm. The portal downloads the package, checks it (SHA-256), keeps the running
+   version in `versions\` and copies the database to `data\backups\`. Then it is gone for about a
+   minute; the page reloads by itself once the new version runs.
+3. If the new version does not start within 3 minutes, the old one comes back **by itself**.
+   **Last update** says what happened (details: `update\update.log`).
+4. **Back to …**: under "Earlier versions on this PC" (no internet needed) or at an older version
+   on GitHub. Orders, templates and history stay; what a newer version added is unknown to the
+   older one. Versions before 0.8.0 have no program update: from there, coming forward again is by
+   hand (end the program, copy the contents of `versions\0.8.0` etc. into the program folder).
+
+The settings (`sickshitserver.json`) and `data\` are never touched. The last three versions are
+kept (`update.keep_versions`, about 270 MB each).

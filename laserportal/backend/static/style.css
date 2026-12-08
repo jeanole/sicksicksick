@@ -468,3 +468,10 @@ dialog.pzdlg:not([open]) { display:none; }
 .edtable input.eName { width:112px !important; }
 .edtable input.eText { width:150px !important; }
 .edtable input[type=checkbox] { min-height:0; width:24px; height:24px; }
+
+/* Settings > Program update */
+#upd h3 { margin: 14px 0 6px; font-size: 1rem; }
+#upd .uptable td { padding: 4px 10px 4px 0; vertical-align: top; }
+#upd .notes { white-space: pre-wrap; max-width: 60ch; font-size: .9rem; }
+#upd .upjob { margin: 8px 0; }
+#upd progress { width: 220px; vertical-align: middle; }

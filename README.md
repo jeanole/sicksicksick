@@ -67,6 +67,32 @@ input, start-button input (a press marks the job on the station screen), lens fi
 SIC Laser PC's program name, timeouts, backup share. `check` lists those still at their
 stand-in value. Build it yourself with `python packaging/build.py`.
 
+## Updating (0.8.0)
+
+Settings → **Program update** (admin, at the laser PC, laser not loaded or marking) lists the
+releases of [jeanole/sicksicksick](https://github.com/jeanole/sicksicksick/releases) (`update.repo`)
+and the earlier versions kept on the PC, and installs either. `laserportal/updater.py`:
+
+1. The portal downloads `SickShitServer-<version>-win32.zip`, checks it against its `.sha256`,
+   unpacks it to `update\staging\`, runs the new exe once with `--version`, copies the running
+   program to `versions\<current>\` and the database to `data\backups\before-update-...`.
+2. It writes `update\plan.json`, starts the copy in `versions\<current>\` as the helper
+   (`sickshitserver.exe apply-update`), and ends. No file the helper runs from is replaced.
+3. The helper waits for the portal to end, moves the program files (exe, `_internal`, `docs`,
+   `sic-sniffer`, ...) to `update\trash\`, moves the new ones in, starts `sickshitserver.exe run`
+   and waits up to 3 minutes for `/api/version` to say the new version. If it does not, the helper
+   stops it, puts the old files back and starts the old version. `update\result.json` is shown in
+   Settings; every step is in `update\update.log`.
+
+Going back is the same with `versions\<older>\` as the source. `sickshitserver.json`, `data\` and
+anything else in the folder are never moved; the database is not changed back (columns are only
+ever added, so an older version opens a newer database). The last `update.keep_versions` (3)
+versions are kept. Run from source, the card only shows what there is.
+
+Releases: `python packaging/make_public.py <checkout of sicksicksick>` writes the public tree (no
+EzCad2 DLL, no vendor manuals); commit, push, publish a release `v<version>` there and its CI
+attaches the zip. The first version with the updater (0.8.0) is installed by hand.
+
 ## Try it without the laser
 
 ```bash

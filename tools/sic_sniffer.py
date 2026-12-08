@@ -38,7 +38,7 @@ MODULES = ["Lmc1.dll", "MarkEzd.dll", "LMCMIO.dll"]
 PATTERN = (r"Port|Mark|Input|Output|Door|Start|Stop|Laser|Light|Wait|Initial|Close|IO|Signal|Ready|Busy|"
            r"Fly|Lock|Foot|Alarm|Shutter|Enable|Pause|Continue|Reset|Status|State")
 PROGRAM_NAMES = ["SIC Laser PC.exe", "EzCad2.exe", "EzCad.exe"]
-SNIFFER_VERSION = "0.7.9"  # the version of SickShitServer it comes with
+SNIFFER_VERSION = "0.8.0"  # the version of SickShitServer it comes with
 
 AGENT_JS = r"""
 'use strict';
