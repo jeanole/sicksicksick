@@ -180,6 +180,11 @@ FIELD_SIZE_DEV_PTR_RVA = 0x71A0C
 FIELD_SIZE_OFFSET = 0x298
 # Temporary name of an unnamed object while its size is read; given back to "" right after.
 PROBE_NAME = "__laserportal_probe_%d__"
+# Temporary name of an object while it is moved for the red light's shapes (see _move_objects):
+# an unnamed one, or the second of two objects of one name, cannot be moved by name otherwise.
+MOVE_NAME = "__laserportal_move_%d__"
+# lmc1_RotateEnt does nothing below this angle in degrees (the laser's DLL compares |angle| with it).
+ROTATE_MIN_DEG = 0.001
 
 
 class EzCadDriver(Driver):
@@ -212,6 +217,12 @@ class EzCadDriver(Driver):
         self.red_light_modes = RED_LIGHT_MODES
         self.entity_supported = True
         self._dll_sha256 = ""
+
+    # The alignment last given to set_offset (dx, dy, angle in degrees, cx, cy), and the objects
+    # moved by it for the red light's shapes: None, or (offset, [(index, name used, own name)]).
+    # Class defaults: the tests make the driver without __init__.
+    _offset = (0.0, 0.0, 0.0, 0.0, 0.0)
+    _moved = None
 
     # -- plumbing -----------------------------------------------------------------
 
@@ -312,11 +323,14 @@ class EzCadDriver(Driver):
         if self._dll is not None:
             with self._lock:
                 self._raw("lmc1_Close")
+        self._moved = None
 
     def load_ezd(self, path: str) -> None:
+        self._moved = None  # a new document: whatever was moved is gone with the old one
         self._call("lmc1_LoadEzdFile", self._s(os.path.abspath(path)))
 
     def text_objects(self) -> List[TextObject]:
+        self._put_back()  # the objects as the file has them
         dll = self._load()
         count = self._raw("lmc1_GetEntityCount")
         objects = []
@@ -364,6 +378,7 @@ class EzCadDriver(Driver):
         return dict(zip(TEXT_FONT_FIELDS, [self._text(font)] + [x.value for x in nums] + [bool(equal.value)]))
 
     def set_text(self, name: str, value: str) -> None:
+        self._put_back()  # the objects as the file has them
         self._call("lmc1_ChangeTextByName", self._s(name), self._s(value))
 
     def make_test_file(self, path: str, objects: List[TestText]) -> None:
@@ -376,6 +391,7 @@ class EzCadDriver(Driver):
         for fname in TEST_FILE_CALLS:
             if not hasattr(dll, fname):
                 raise DriverError(fname, -2, "this MarkEzd.dll has no %s: make the test file in SIC Laser PC" % fname)
+        self._moved = None
         self._call("lmc1_ClearEntLib")
         for o in objects:
             self._call("lmc1_AddTextToLib", self._s(o.text), self._s(o.name), float(o.x), float(o.y), 0.0,
@@ -399,6 +415,7 @@ class EzCadDriver(Driver):
     def name_unnamed_texts(self, prefix: str = "T") -> List[str]:
         """An unnamed object can only be asked whether it is text once it has a name: each one gets
         the next free name; a non-text object gets its empty name back."""
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_SetEntityName")
         self._need("lmc1_GetTextByName")
         names = self._names()
@@ -426,6 +443,7 @@ class EzCadDriver(Driver):
         return given
 
     def entities(self) -> List[Entity]:
+        self._put_back()  # the objects as the file has them
         dll = self._load()
         has_size, has_pen = hasattr(dll, "lmc1_GetEntSize"), hasattr(dll, "lmc1_GetPenNumberFromEnt")
         can_name = hasattr(dll, "lmc1_SetEntityName")
@@ -456,28 +474,34 @@ class EzCadDriver(Driver):
         return out
 
     def save_ezd(self, path: str) -> None:
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_SaveEntLibToFile")
         self._call("lmc1_SaveEntLibToFile", self._s(os.path.abspath(path)))
 
     def add_file(self, path: str, name: str, x: float, y: float, align: int, ratio: float, pen: int,
                  hatch: bool) -> None:
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_AddFileToLib")
         self._call("lmc1_AddFileToLib", self._s(os.path.abspath(path)), self._s(name), float(x), float(y), 0.0,
                    int(align), float(ratio), int(pen), bool(hatch))
 
     def move_entity(self, name: str, dx: float, dy: float) -> None:
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_MoveEnt")
         self._call("lmc1_MoveEnt", self._s(name), float(dx), float(dy))
 
     def rotate_entity(self, name: str, cx: float, cy: float, angle_deg: float) -> None:
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_RotateEnt")  # degrees (the DLL converts with pi/180)
         self._call("lmc1_RotateEnt", self._s(name), float(cx), float(cy), float(angle_deg))
 
     def scale_entity(self, name: str, cx: float, cy: float, sx: float, sy: float) -> None:
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_ScaleEnt")
         self._call("lmc1_ScaleEnt", self._s(name), float(cx), float(cy), float(sx), float(sy))
 
     def entity_box(self, name: str) -> Optional[List[float]]:
+        self._put_back()  # the objects as the file has them
         if not hasattr(self._load(), "lmc1_GetEntSize"):
             return None
         v = [ctypes.c_double() for _ in range(5)]
@@ -486,22 +510,27 @@ class EzCadDriver(Driver):
         return [x.value for x in v[:4]]
 
     def delete_entity(self, name: str) -> None:
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_DeleteEnt")
         self._call("lmc1_DeleteEnt", self._s(name))
 
     def rename_entity(self, name: str, new: str) -> None:
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_ChangeEntName")
         self._call("lmc1_ChangeEntName", self._s(name), self._s(new))
 
     def name_entity(self, index: int, new: str) -> None:
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_SetEntityName")
         self._call("lmc1_SetEntityName", int(index), self._s(new))
 
     def set_entity_pen(self, name: str, pen: int) -> None:
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_SetEntAllChildPen")
         self._call("lmc1_SetEntAllChildPen", self._s(name), int(pen))
 
     def add_text(self, name: str, text: str, x: float, y: float, align: int = 8, pen: int = 0) -> None:
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_AddTextToLib")
         # Upright (angle 0): a turned text is turned afterwards with rotate_entity, whose unit is known.
         self._call("lmc1_AddTextToLib", self._s(text), self._s(name), float(x), float(y), 0.0, int(align),
@@ -573,10 +602,70 @@ class EzCadDriver(Driver):
         # Treated as an absolute transform parameter, applied at the next mark; the smoke
         # test's layout step confirms it is not cumulative on the real DLL. The manual gives
         # the angle in radians (p. 3): "rotated around the appointed center, and then move".
-        self._raw("lmc1_SetRotateMoveParam", float(dx), float(dy), float(cx), float(cy),
-                                          math.radians(float(angle_deg)))
+        self._offset = (float(dx), float(dy), float(angle_deg), float(cx), float(cy))
+        self._set_matrix(self._offset)
+
+    def _set_matrix(self, offset) -> None:
+        dx, dy, angle, cx, cy = offset
+        self._raw("lmc1_SetRotateMoveParam", dx, dy, cx, cy, math.radians(angle))
+
+    # The laser's DLL leaves lmc1_SetRotateMoveParam out of the red light's shapes: lmc1_RedLightMark
+    # and lmc1_RedLightMarkByEnt(name, FALSE) run the box's corners through its matrix, and lmc1_Mark
+    # hands it to CLmcDev::MarkEntArray, but lmc1_RedLightMarkContour and lmc1_RedLightMarkByEnt(name,
+    # TRUE) call MarkEntArray with no matrix (vendor/ezcad/MarkEzd.dll at 0x100125c9 and 0x100128b4).
+    # The shapes would stay where the file has them, whatever the alignment or the plate's place. So
+    # for those the objects themselves are turned and moved (lmc1_RotateEnt, lmc1_MoveEnt: the same
+    # CMatrix2d::Rotate and ::Move as lmc1_SetRotateMoveParam, rotate first, then move), and put back
+    # before anything else uses the document: a mark would apply the alignment a second time.
+    # During such a pass the DLL's own transform is zero, so a DLL that does apply it to the shapes
+    # would not move them twice.
+
+    def _can_move_objects(self) -> bool:
+        dll = self._load()
+        return all(hasattr(dll, f) for f in ("lmc1_MoveEnt", "lmc1_RotateEnt", "lmc1_GetEntityCount",
+                                              "lmc1_GetEntityName", "lmc1_SetEntityName"))
+
+    def _move_objects(self, offset) -> None:
+        """Turn and move every object by OFFSET (dx, dy, angle in degrees, cx, cy)."""
+        self._put_back()
+        dx, dy, angle, cx, cy = offset
+        done = []  # [index, name used, own name, steps done]: what _put_back undoes
+        self._moved = (offset, done)  # filled as it goes, so a failure half way is still put back
+        seen = set()
+        for idx, own in enumerate(self._names()):
+            name = own
+            if not own or own in seen:  # moved by name, and a name finds its first object only
+                name = MOVE_NAME % idx
+                self._call("lmc1_SetEntityName", idx, self._s(name))
+            seen.add(own)
+            step = [idx, name, own, 0]
+            done.append(step)
+            if abs(angle) >= ROTATE_MIN_DEG:
+                self._call("lmc1_RotateEnt", self._s(name), cx, cy, angle)
+            step[3] = 1
+            if dx or dy:
+                self._call("lmc1_MoveEnt", self._s(name), dx, dy)
+            step[3] = 2
+
+    def _put_back(self) -> None:
+        """The objects back where the file has them, with their own names."""
+        if self._moved is None:
+            return
+        (dx, dy, angle, cx, cy), done = self._moved
+        for idx, name, own, steps in reversed(done):
+            if steps >= 2 and (dx or dy):
+                self._call("lmc1_MoveEnt", self._s(name), -dx, -dy)
+            if steps >= 1 and abs(angle) >= ROTATE_MIN_DEG:
+                self._call("lmc1_RotateEnt", self._s(name), cx, cy, -angle)
+            if name != own and self._raw("lmc1_SetEntityName", idx, self._s(own)) != 0:
+                # It keeps the temporary name until the file is loaded again: nothing asks for it
+                # by that name, and the next pass gives it the same one.
+                self._trace("!! %s kept its temporary name" % name)
+        self._moved = None
+        self._set_matrix(self._offset)  # zero during the pass (red_light_once)
 
     def layout_center(self):
+        self._put_back()  # the objects as the file has them
         dll = self._load()
         if not hasattr(dll, "lmc1_GetEntSize"):
             return None
@@ -599,6 +688,17 @@ class EzCadDriver(Driver):
     def red_light_once(self, mode: str = "frame", entity: Optional[str] = None) -> None:
         if mode not in self.red_light_modes:
             raise DriverError("red_light_once", -2, "this MarkEzd.dll has no red-light mode %r" % mode)
+        dx, dy, angle = self._offset[:3]
+        if mode == "contour" and (dx or dy or angle):
+            # The shapes ignore lmc1_SetRotateMoveParam: move the objects themselves (see above).
+            if self._can_move_objects():
+                if self._moved is None or self._moved[0] != self._offset:
+                    self._move_objects(self._offset)
+                self._set_matrix((0.0, 0.0, 0.0, 0.0, 0.0))
+            else:
+                mode = "frame"  # the box at least shows where the layout is
+        else:
+            self._put_back()
         if entity:
             if not self.entity_supported:
                 raise DriverError("lmc1_RedLightMarkByEnt", -2, "this MarkEzd.dll has no lmc1_RedLightMarkByEnt")
@@ -609,9 +709,11 @@ class EzCadDriver(Driver):
             self._run("lmc1_RedLightMark")
 
     def mark(self) -> None:
+        self._put_back()  # the objects as the file has them
         self._run("lmc1_Mark", False)
 
     def mark_entity(self, name: str) -> None:
+        self._put_back()  # the objects as the file has them
         self._need("lmc1_MarkEntity")
         self._run("lmc1_MarkEntity", self._s(name))
 

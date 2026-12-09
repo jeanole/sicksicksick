@@ -97,6 +97,18 @@ Facts taken from the manual:
   shift is added to the plate's place, the rotation (radians in the SDK, degrees in the portal)
   turns about the plate's centre from `lmc1_GetEntSize`. CI checks the radians against the
   stand-in DLL; whether the real DLL rotates about the given centre is checked on site.
+- **Red light shapes ignore the alignment (0.8.6):** in the laser's DLL `lmc1_RedLightMark` and
+  `lmc1_RedLightMarkByEnt(name, FALSE)` run the box's four corners through the matrix that
+  `lmc1_SetRotateMoveParam` sets, and `lmc1_Mark` hands that matrix to `CLmcDev::MarkEntArray`, but
+  `lmc1_RedLightMarkContour` and `lmc1_RedLightMarkByEnt(name, TRUE)` call `MarkEntArray` with a NULL
+  matrix (`0x100125c9`, `0x100128b4`). So shapes stayed where the file has them, whatever the shift,
+  angle or plate place. For a shapes pass the driver now turns and moves the objects themselves
+  (`lmc1_RotateEnt`, then `lmc1_MoveEnt`: the same `CMatrix2d::Rotate`/`::Move` as
+  `lmc1_SetRotateMoveParam`; unnamed objects and later objects of a repeated name get a temporary
+  name), sets the DLL's transform to zero for the pass, and puts the objects, names and transform back
+  before anything else uses the document (mark, text change, save, reading objects). Without
+  `lmc1_MoveEnt`/`lmc1_RotateEnt` an aligned shapes pass shows the box instead. Disassembled, not yet
+  run on the board: check on site that the shapes and the box land in the same place after a turn.
 - **No motorised axes** on this XLbox (answered 14 Nov 2026): the axis functions (p. 39–40) are
   not used.
 - **Template upload (naming):** an unnamed object can only be asked by name (`lmc1_GetTextByName`,
