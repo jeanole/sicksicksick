@@ -428,7 +428,11 @@ def env(tmp_path):
 
     scene = Scene(state, field=FIELD, seed=5)
     cam = Camera(source="mock", fps=60, scene=scene)
-    station = CameraStation(portal, cam, settle_s=0.08, frames=3)
+    # Angle tolerance 0.3 degrees, not the station's 0.2: in this simulated 960 x 720 picture of a
+    # 120 x 80 mm field, 0.2 degrees moves the ends of the 40 mm frame by about one pixel. The
+    # measured angle then jitters by up to about 0.25 degrees from one step to the next (more
+    # pictures do not help), so auto-align at 0.2 sometimes used up its steps and failed on CI.
+    station = CameraStation(portal, cam, settle_s=0.08, frames=3, tol_deg=0.3)
     app = create_app(portal, auth, ["testclient"], camera=station)
     client = TestClient(app)
     office = TestClient(create_app(portal, auth, [], camera=station))
