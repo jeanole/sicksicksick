@@ -43,16 +43,23 @@ def test_names_and_packets_round_trip():
 
 
 class FakeOut:
-    def __init__(self):
+    def __init__(self, fail=False):
         self.sent = []
+        self.fail = fail
+
+    def setsockopt(self, *a):
+        pass
 
     def sendto(self, data, addr):
+        if self.fail:
+            raise OSError("simulated send failure")
         self.sent.append((data, addr))
 
 
 def responder(monkeypatch):
     r = mdns.Responder("SickShitServer.local")  # case and .local do not matter
-    r._out = FakeOut()
+    r._sock = FakeOut()  # the port-5353 socket: every answer goes out from it
+    r._out = FakeOut(fail=True)
     r.joined = {"192.168.1.100"}
     multicast = []
     monkeypatch.setattr(r, "_send_multicast", lambda pkt, via: multicast.append((pkt, via)))
@@ -66,7 +73,7 @@ def test_answers_only_its_own_name(monkeypatch):
     r.handle(query("other.local"), "192.168.1.20", 5353)
     r.handle(mdns.answer_packet("sickshitserver.local", "10.0.0.9"), "192.168.1.20", 5353)  # someone's answer
     r.handle(query("sickshitserver.local", qtype=28), "192.168.1.20", 50000)  # legacy AAAA: nothing to say
-    assert multicast == [] and r._out.sent == []
+    assert multicast == [] and r._sock.sent == []
     r.handle(query("SICKSHITSERVER.local"), "192.168.1.20", 5353)  # names are case-insensitive
     assert len(multicast) == 1 and a_record(multicast[0][0])[1] == "192.168.1.100"
 
@@ -86,13 +93,21 @@ def test_ipv6_question_gets_the_ipv4_address_and_ipv4_only(monkeypatch):
 def test_legacy_and_qu_questions_get_a_direct_answer(monkeypatch):
     r, multicast = responder(monkeypatch)
     r.handle(query("sickshitserver.local", qid=0xBEEF), "192.168.1.20", 50123)  # not from port 5353
-    (pkt, addr), = r._out.sent
+    (pkt, addr), = r._sock.sent
     name, ip, ttl, qid = a_record(pkt)
     assert addr == ("192.168.1.20", 50123) and qid == 0xBEEF and ip == "192.168.1.100" and ttl <= 10
     assert multicast == []
-    r._out.sent.clear()
+    r._sock.sent.clear()
     r.handle(query("sickshitserver.local", qu=True), "192.168.1.20", 5353)
-    assert len(multicast) == 1 and r._out.sent[0][1] == ("192.168.1.20", 5353)
+    assert len(multicast) == 1 and r._sock.sent[0][1] == ("192.168.1.20", 5353)
+
+
+def test_answers_fall_back_to_the_spare_socket():
+    """Should port 5353 refuse to send, answer as before from the spare socket (Windows takes that)."""
+    r = mdns.Responder("sickshitserver")
+    r._sock, r._out = FakeOut(fail=True), FakeOut()
+    r._send_multicast(b"x", "192.168.1.100")
+    assert r._out.sent == [(b"x", (mdns.GROUP, mdns.PORT))]
 
 
 def test_real_question_over_the_network():
@@ -108,13 +123,16 @@ def test_real_question_over_the_network():
         s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(ip))
         s.settimeout(0.5)
         s.bind((ip, 0))
-        got = None
+        asked_from = []
+        real_handle = r.handle
+        r.handle = lambda data, src, sport: (asked_from.append(src), real_handle(data, src, sport))
+        got = sport = None
         for _ in range(6):
             s.sendto(query(name + ".local", qid=77), (mdns.GROUP, mdns.PORT))
             end = time.time() + 0.5
             while time.time() < end and got is None:
                 try:
-                    data, _src = s.recvfrom(2048)
+                    data, (_src, sport) = s.recvfrom(2048)
                 except socket.timeout:
                     break
                 if struct.unpack("!H", data[:2])[0] == 77 and data[2] & 0x80:
@@ -123,7 +141,17 @@ def test_real_question_over_the_network():
                 break
         s.close()
         assert got, "no answer to %s.local" % name
-        assert got[0] == name + ".local" and got[1] in r.joined
+        assert got[0] == name + ".local"
+        # The address the routing table uses towards the asker (where the hostname resolves only
+        # to 127.0.0.1, joined is just 0.0.0.0), and one of this PC's own addresses.
+        want = mdns.address_towards(asked_from[-1]) or sorted(r.joined)[0]
+        assert got[1] == want and got[1] != "0.0.0.0"
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.bind((got[1], 0))  # only a local address can be bound
+        finally:
+            probe.close()
+        assert sport == mdns.PORT, "answer sent from port %s, not 5353 (RFC 6762 6)" % sport
     finally:
         r.stop()
 

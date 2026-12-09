@@ -149,3 +149,21 @@ def test_the_test_templates_columns_are_not_suggested(two):
     assert a.get("/api/source").json()["columns"] == []
     a.post("/api/templates", data={"name": "p"}, files={"file": ("t.ezd", DESIGNED)})
     assert a.get("/api/source").json()["columns"] == ["dn", "pn", "tag"]
+
+
+def test_package_imported_without_laser_gets_its_mapping_on_connect(two):
+    a, b = two
+    t = a.post("/api/templates", data={"name": "tag_plate"}, files={"file": ("t.ezd", DESIGNED)}).json()
+    a.put("/api/templates/%d/fields" % t["id"], json=[
+        {"object_name": "FIXED", "source_column": "origin", "variable": True},
+        {"object_name": "TAG", "max_length": 12}])
+    pkg = a.get("/api/templates/%d/export" % t["id"]).content
+    assert b.post("/api/station/disconnect").status_code == 200
+    out = b.post("/api/templates", files={"file": ("p.zip", pkg)}).json()
+    assert out["fields_read"] == 0 and out["import_report"]["fields_pending"]
+    assert out["import_report"]["package_fields_not_in_ezd"] == []  # not known yet: not "missing"
+    assert b.post("/api/station/connect").status_code == 200  # reads the fields, then the mapping
+    tpl = [x for x in b.get("/api/templates").json()["templates"] if x["id"] == out["id"]][0]
+    assert tpl["fields_read"] == 1
+    got = {f["object_name"]: f for f in tpl["fields"]}
+    assert got["TAG"]["max_length"] == 12 and got["FIXED"]["source_column"] == "origin"

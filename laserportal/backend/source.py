@@ -244,7 +244,9 @@ class LocalSource(SourceAdapter):
     writable = True
     ALIASES = {"order_no": ("order_no", "order", "auftrag", "auftragsnr", "auftrag_nr"),
                "position": ("position", "pos", "posnr", "pos_nr"),
-               "part_type": ("part_type", "parttype", "teiletyp", "typ")}
+               "part_type": ("part_type", "parttype", "teiletyp", "typ"),
+               # Written by export_csv: whether the position is still open (1) or set aside (0).
+               "open": ("open", "offen")}
 
     def __init__(self, db, close_on_mark: bool = True):
         self.db = db

@@ -153,7 +153,11 @@ py -3-64 -m pip install ".[backend]" # portal, 64-bit
 
 The values to mark come from a **source**. By default it is the portal's own order database
 (`source: "local"`): orders and positions are entered on the **Orders** screen or imported
-from CSV (`order_no;position;part_type;<value columns>`, also `Auftrag;Pos;Teiletyp`).
+from CSV (`order_no;position;part_type;<value columns>`, also `Auftrag;Pos;Teiletyp`). An `open`
+column (as the export writes it: 1 open, 0 set aside) sets whether a position is in the queue;
+without it a position keeps its state, so an exported file imports again unchanged. A file
+with only some columns changes only those: for an existing position the part type and the other
+values stay, and an empty cell for a value the position does not have adds nothing.
 
 A text object of a template either maps to a value column (`serialno`) or a composed value
 (`=Batch {batch}/{year}`, with `{today} {date} {year} {yy} {month} {day} {week}`), or it has no

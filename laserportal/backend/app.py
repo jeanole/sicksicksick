@@ -28,6 +28,7 @@ from .changelog import changes_csv, log_change
 from .service import Portal, PortalError
 
 log = logging.getLogger("laserportal.backend")
+HISTORY_ROWS = 500  # rows the History page shows; its CSV export has all of them
 
 COOKIE = "lp_session"
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -205,9 +206,12 @@ def _day(s: Optional[str], end: bool = False) -> Optional[float]:
     if not s:
         return None
     d = dt.datetime.strptime(s, "%Y-%m-%d")
-    if end:
-        d += dt.timedelta(days=1)
-    return time.mktime(d.timetuple())
+    try:
+        if end:
+            d += dt.timedelta(days=1)
+        return time.mktime(d.timetuple())
+    except (OverflowError, OSError):  # 9999-12-31, or before 1970 on Windows: not a 500
+        raise ValueError("date out of range: %s" % s)
 
 
 def _secret_setting(key: str, *values) -> bool:
@@ -353,6 +357,8 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         if body.active is not None:
             sets["active"] = int(body.active)
         if body.language is not None:
+            if body.language not in ("de", "en"):
+                raise HTTPException(422, "language must be de or en")
             sets["language"] = body.language
         if body.password:
             if len(body.password) < 8:
@@ -411,11 +417,11 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def plan_remove(body: RefsBody, user: Dict = Depends(role("operator"))):
         return portal.plan_remove(body.refs, user)
 
-    @app.put("/api/orders/{order_no}/plan")
+    @app.put("/api/orders/{order_no:path}/plan")  # :path: order numbers like 2026/17
     def order_plan(order_no: str, body: OrderPlanBody, user: Dict = Depends(role("operator"))):
         return portal.set_order_plan(order_no, _dump(body), user)
 
-    app.put("/api/source/orders/{order_no}/plan")(order_plan)  # the spec's name for it
+    app.put("/api/source/orders/{order_no:path}/plan")(order_plan)  # the spec's name for it
 
     @app.patch("/api/source/items/values")
     def item_values_patch(body: ItemPatchBody, user: Dict = Depends(role("operator"))):
@@ -466,7 +472,11 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     @app.get("/api/batches/{batch_id}")
     def batch_get(batch_id: int, _u: Dict = Depends(current_user)):
-        return portal.get_batch(batch_id)
+        b = portal.get_batch(batch_id)
+        fields = b["fields"]
+        for j in b["jobs"]:  # see the job's current_values
+            j["current_values"] = portal.current_values({**j, "fields": fields, "manual": False})
+        return b
 
     @app.post("/api/batches/{batch_id}/load")
     def batch_load(batch_id: int, body: BatchLoadBody = BatchLoadBody(), force: bool = False,
@@ -519,7 +529,8 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     @app.post("/api/source/import")
     async def source_import(file: UploadFile = File(...), user: Dict = Depends(role("operator"))):
-        return portal.source_import(await file.read(), user)
+        # Off the event loop: a big CSV takes a while, and Stop and the station screen must get through.
+        return await run_in_threadpool(portal.source_import, await file.read(), user)
 
     @app.get("/api/source/export")
     def source_export(_u: Dict = Depends(current_user)):
@@ -539,7 +550,9 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: int, _u: Dict = Depends(current_user)):
-        return portal.get_job(job_id)
+        j = portal.get_job(job_id)
+        j["current_values"] = portal.current_values(j)
+        return j
 
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel(job_id: int, user: Dict = Depends(role("operator"))):
@@ -603,10 +616,13 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def button_seen(body: ButtonSeenBody, request: Request, user: Dict = Depends(current_user)):
         """The station screen says what it did with a press of START at the machine, for the log:
         the agent sees the press, the screen decides, and both sides are then on record."""
+        def one_line(v: str, n: int) -> str:  # text from the browser: no line of its own in portal.log
+            return re.sub(r"[\x00-\x1f\x7f]", " ", v[:n])
+
         log.info("button %s press #%d at the station screen (user %s, page %s, station %s): %s%s",
-                 body.button[:20], body.seq, user["username"], body.page[:80] or "?", is_station(request),
-                 "marking the job on the screen" if body.action == "mark" else "NOT marked",
-                 ": " + body.reason[:200] if body.reason else "")
+                 one_line(body.button, 20), body.seq, user["username"], one_line(body.page, 80) or "?",
+                 is_station(request), "marking the job on the screen" if body.action == "mark" else "NOT marked",
+                 ": " + one_line(body.reason, 200) if body.reason else "")
         return {"ok": True}
 
     @app.post("/api/stop")
@@ -619,15 +635,19 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     @app.get("/api/history")
     def history(date_from: Optional[str] = None, date_to: Optional[str] = None, order: Optional[str] = None,
                 operator: Optional[str] = None, result: Optional[str] = None, format: str = "json",
-                _u: Dict = Depends(current_user)):
+                response: Response = None, _u: Dict = Depends(current_user)):
         try:
             day_from, day_to = _day(date_from), _day(date_to, end=True)
         except ValueError:  # e.g. 27.11.2026: a clean 422, not a 500
             raise HTTPException(422, "date: YYYY-MM-DD")
-        rows = portal.history(day_from, day_to, order, operator, result)
-        if format == "csv":
+        if format == "csv":  # the export is the whole record, not what fits on the page
+            rows = portal.history(day_from, day_to, order, operator, result, limit=1000000)
             return Response(content="﻿" + portal.history_csv(rows), media_type="text/csv; charset=utf-8",
                             headers={"Content-Disposition": "attachment; filename=mark_log.csv"})
+        rows = portal.history(day_from, day_to, order, operator, result, limit=HISTORY_ROWS + 1)
+        if len(rows) > HISTORY_ROWS:  # the page says the list is cut, instead of looking complete
+            response.headers["X-More-Rows"] = "1"
+            rows = rows[:HISTORY_ROWS]
         return rows
 
     # -------------------------------------------------------------- templates (admin)
@@ -640,14 +660,16 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     async def template_upload(name: str = Form(""), file: UploadFile = File(...),
                               assign_part_types: bool = Form(False), user: Dict = Depends(role("admin"))):
         data = await file.read()
-        fname = file.filename.lower()
+        fname = (file.filename or "").lower()
+        # Both ask the agent to read the file (up to a minute): off the event loop, so that Stop and
+        # the station screen still get through meanwhile.
         if fname.endswith(".zip"):  # a template package exported from a portal
-            return portal.import_template(data, user, name or None, assign_part_types)
+            return await run_in_threadpool(portal.import_template, data, user, name or None, assign_part_types)
         if not fname.endswith(".ezd"):
             raise HTTPException(422, "expected an .ezd file or a template package (.zip)")
         if not name:
             raise HTTPException(422, "give the template a name")
-        return portal.upload_template(name, data, user)
+        return await run_in_threadpool(portal.upload_template, name, data, user)
 
     def _dxf_form(x, y, align, ratio, pen, hatch, object_name) -> Dict:
         return {"x": x, "y": y, "align": align, "ratio": ratio, "pen": pen, "hatch": hatch, "object_name": object_name}
@@ -738,13 +760,13 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def template_activate(template_id: int, user: Dict = Depends(role("admin"))):
         return portal.activate_template(template_id, user)
 
-    @app.put("/api/part-types/{part_type}")
+    @app.put("/api/part-types/{part_type:path}")
     def part_type(part_type: str, body: PartTypeBody, user: Dict = Depends(role("admin"))):
         """Adds the pair part type - template (a part may use several templates)."""
         portal.assign_part_type(part_type, body.template_name, user)
         return {"ok": True}
 
-    @app.delete("/api/part-types/{part_type}")
+    @app.delete("/api/part-types/{part_type:path}")
     def part_type_remove(part_type: str, template_name: str, user: Dict = Depends(role("admin"))):
         portal.remove_part_type(part_type, template_name, user)
         return {"ok": True}
@@ -760,12 +782,12 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.connect()
 
     @app.post("/api/station/disconnect")
-    def disconnect(_u: Dict = Depends(role("admin"))):
-        return portal.disconnect()
+    def disconnect(request: Request, force: bool = False, u: Dict = Depends(role("admin"))):
+        return portal.disconnect(u, is_station(request), force)
 
     @app.post("/api/station/reset")
-    def reset(_u: Dict = Depends(role("admin"))):
-        return portal.reset()
+    def reset(request: Request, force: bool = False, u: Dict = Depends(role("admin"))):
+        return portal.reset(u, is_station(request), force)
 
     @app.post("/api/station/reconnect")
     def reconnect(_u: Dict = Depends(station_operator)):
@@ -1111,6 +1133,9 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def restart(_u: Dict = Depends(station_admin)):
         if not app.state.request_restart:
             raise HTTPException(409, "restart from here is not available (use the tray icon)")
+        # A restart in the middle of a mark would leave the attempt without result.
+        if ((portal.station().get("agent") or {}).get("state")) == S.MARKING:
+            raise HTTPException(409, "the laser is marking: restart after the mark")
         threading.Timer(0.5, app.state.request_restart).start()  # answer first, then stop
         return {"restarting": True}
 

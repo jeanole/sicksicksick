@@ -57,13 +57,14 @@ schauen; das Portal bewegt nichts. Das Rotlicht muss dabei aus sein (der Knopf *
 erscheint im Fenster). Steht dort „Fokus noch nicht eingelernt“: das macht ein Admin einmal mit einem
 Endmaß (*Fokus einlernen* im selben Fenster).
 
-## Laserparameter für einen Durchgang
+## Laserparameter für einen Lauf
 
 Markiert ein Teil zu schwach oder zu stark (anderes Material, andere Charge): nach **Laden**
 **Laserparameter …** antippen. Je Stift lassen sich die Einstellungen ändern, für die der Admin
 in der Vorlage einen Bereich hinterlegt hat (Leistung, Geschwindigkeit, Frequenz, Durchläufe),
 mit − / + oder eintippen, dann **Übernehmen**. Das Rotlicht geht dabei aus. Ein gelber Hinweis
-im Ablauf zeigt die geänderten Werte. Sie gelten nur für diesen Durchgang: beim nächsten Laden
+im Ablauf zeigt die geänderten Werte. Sie gelten nur für diesen Lauf (**Geladen – neu laden**
+fragt deshalb vorher, ob sie verloren gehen dürfen): beim nächsten Laden
 gelten wieder die Werte der Vorlage, **Vorlage-Werte** setzt sie sofort zurück. Jeder Versuch
 im Verlauf nennt die benutzten Werte. Die Taste fehlt, wenn die Vorlage keine Bereiche hat oder
 die Stiftänderung an diesem Laser ausgeschaltet ist.
@@ -74,18 +75,18 @@ Unter **Rotlicht** wählt **Rotlicht zeigt** den **Rahmen** um alles oder die **
 **Objekt** ein einzelnes Objekt der Vorlage (oder alle). Läuft das Rotlicht, wechselt es sofort.
 Ist ein Objekt gewählt, lasert **Nur dieses Objekt lasern** nur dieses (z. B. ein Feld, das zu
 schwach kam). Der Auftrag bleibt geladen und gilt danach nicht als gelasert; der Verlauf nennt
-das Objekt. **Stifte ausschalten …** lässt für diesen Durchgang alle Objekte eines Stifts weg
+das Objekt. **Stifte ausschalten …** lässt für diesen Lauf alle Objekte eines Stifts weg
 (z. B. ein Logo, das schon auf dem Teil ist); ein gelber Hinweis zeigt es, der Verlauf auch.
 
-## Mehrere Schilder in einem Durchgang
+## Mehrere Schilder in einem Lauf
 
 1. **Warteschlange:** oben die **Vorlage** wählen, die gewünschten Zeilen ankreuzen
    (oder alle mit dem Kästchen im Tabellenkopf).
 2. **Ausgewählte markieren.** Die Schilder werden nebeneinander angeordnet; passen nicht alle
-   ins Feld, entstehen mehrere Durchgänge.
+   ins Feld, entstehen mehrere Läufe.
 3. Schilder so in die Vorrichtung legen, wie die Vorschau sie zeigt (Platz 1 oben links).
 4. **Rotlicht an** fährt jeden Platz nacheinander ab. Dann **Markieren**.
-5. Danach öffnet sich der **nächste Durchgang** von selbst. **STOPP** beendet den Durchgang:
+5. Danach öffnet sich der **nächste Lauf** von selbst. **STOPP** beendet den Lauf:
    noch nicht markierte Schilder bleiben offen und werden beim nächsten **Laden** wieder angeboten.
 
 ## Aufträge erfassen
@@ -100,18 +101,34 @@ aus der Warteschlange; unter „erledigte zeigen“ bleiben sie sichtbar.
 | --- | --- |
 | Markierung schlecht | Job öffnen → **Nachmarkieren** → Grund eingeben. Beide Versuche bleiben im Verlauf. |
 | „bereits markiert" | Das Teil wurde schon markiert. Nur mit Grund nachmarkieren. |
-| Abbruch nötig | **STOPP**. Das Teil gilt als fehlgeschlagen. |
-| „Der letzte Versuch hat kein Ergebnis" | Nach Absturz oder Stromausfall: Teil ansehen, dann **Teil ist markiert** oder **Teil ist nicht markiert** antippen. |
+| Abbruch nötig | **STOPP**. Das Teil steht dann als „nicht fertig markiert“; der Verlauf zeigt „gestoppt“, Platten, die der Laser nicht mehr erreicht hat, als „nicht gelasert“. |
+| „Der letzte Versuch hat kein Ergebnis" | Nach Absturz oder Stromausfall: Teil ansehen, dann **Teil ist markiert** oder **Teil ist nicht markiert** antippen und die Rückfrage bestätigen. War nur ein Objekt dran, bleibt der Auftrag offen. |
 | *Agent: Error* | Meister/Admin rufen. Admin: Station → **Zurücksetzen** → **Verbinden**. |
 | „Tür offen" beim Markieren | Tür schließen, erneut **Markieren**. |
 | „Die Maschine ist nicht bereit zum Markieren … Diese Eingänge müssen aus sein: …" | Die Vorlage wartet auf bestimmte Eingänge (wie in SIC Laser PC das Objekt „IO Input“). Tür schließen, STOP loslassen, kurz warten, erneut **Markieren** – oder START am Bedienkasten. Es wurde nichts markiert, der Auftrag bleibt geladen. Kommt die Meldung bei geschlossener Tür, Einrichter rufen (`laser.mark_input_condition`). |
 | Versuch fehlgeschlagen: „Tür … geöffnet" oder „Laserquelle nicht bereit" | Tür oder Not-Aus haben den Laser während des Markierens abgeschaltet. Teil ansehen, Tür schließen bzw. Not-Aus zurücksetzen, laden und erneut markieren (mit Grund, falls schon etwas markiert ist). |
-| „START gedrückt, aber nicht markiert: …" | Die START-Taste am Bedienkasten markiert den Auftrag, der auf dem Stationsbildschirm offen ist. Die Meldung nennt, was fehlt (kein Auftrag geladen, Auftrag nicht geöffnet, Tür offen, offene Frage). |
+| „START gedrückt, aber nicht markiert: …" | Die START-Taste am Bedienkasten markiert den Auftrag, der auf dem Stationsbildschirm offen ist. Die Meldung nennt, was fehlt (kein Auftrag geladen, Auftrag nicht geöffnet, Tür offen, ein Fenster offen – z. B. Laserparameter oder eine Frage: erst schließen). |
+| „Keine Verbindung zum Portal" (oben links, rote Lampe) | Das Programm läuft nicht oder das Netz ist weg. Die Seite versucht es von selbst weiter und zeigt den Zustand wieder, sobald das Portal antwortet. Sonst SickShitServer neu starten. |
+| „SickShitServer läuft bereits auf diesem PC" | Das Programm wurde ein zweites Mal gestartet. Nichts tun: das erste läuft weiter, im Browser die angegebene Adresse öffnen. |
 | „… gilt als Quittierung der Störung am Tastenkasten" | Nach einer Störung (Tür hängt, Not-Aus, Markieren abgebrochen oder gestoppt) quittiert der nächste Druck auf START die Störung am Bedienkasten und markiert nichts. START noch einmal drücken, oder **Markieren** am Bildschirm. |
 | „Die Tür ist nach dem Markieren zu geblieben" | Wahlschalter auf Automatik, aber die Tür ging nicht wieder auf. Tür mit der Taste öffnen und den Einrichter rufen (Signal „Zyklus läuft", `laser.cycle_output_bit`). |
 | Wert fehlt in der Datenbank | **Manuelle Eingabe** (Warteschlange): Vorlage wählen, Werte eintippen, **Auftrag anlegen**. Wird im Verlauf als manuell geführt. |
 | Quelldatenbank nicht erreichbar | Weiter mit **Manuelle Eingabe**. |
-| Auftrag soll nicht markiert werden | **Auftrag abbrechen**. |
+| Auftrag soll nicht markiert werden | **Auftrag abbrechen** und die Rückfrage bestätigen. Auch **✓ Erledigt**, **Löschen** (Aufträge) und **Jetzt neu starten** fragen vorher nach. |
+| „Änderungen verwerfen?“ | Auf der Vorlagen-Seite ist etwas nicht gespeichert. **Hierbleiben** und speichern, oder **Verwerfen**. |
+| „Die Werte im Auftrag wurden geändert, nachdem er geladen wurde“ | Das Büro hat die Position geändert, während sie am Laser geladen war. Es wurde nichts markiert. **Laden** (bzw. **Geladen – neu laden**) tippen: der Laser bekommt die neuen Werte, dann markieren. |
+| Vorlage: „Datei nicht lesbar“ | Die Laser-DLL kann die hochgeladene .ezd nicht lesen (beschädigt oder mit einer neueren EzCad-Version gespeichert). Der Laser und ein geladener Auftrag sind davon nicht betroffen. Datei in SIC Laser PC öffnen, speichern und als neue Version hochladen. |
+| „Tasten und Schalter lassen sich während des Markierens nicht ändern“ | Erst nach dem Markieren zuordnen. |
+| Station: „Die Werte dieses Auftrags wurden im Büro geändert“ | Das Büro hat die Position geändert, während sie geladen ist. **Neu laden** tippen; markiert wird nur mit den neuen Werten. Die Seite wird sonst nicht neu gezeichnet, wenn im Büro etwas anderes geändert wird. |
+| „SIC Laser PC hat den Laser“ | SIC Laser PC lief beim Verbinden und hält die Laserkarte. Vorlagen und Aufträge lassen sich weiter bearbeiten. Zum Lasern mit dem Portal SIC Laser PC schließen, dann **Verbinden**. |
+| „Freigegeben von … im Büro“ | Jemand hat den Laser freigegeben (für SIC Laser PC). Ein geladener Auftrag ist danach nicht mehr geladen: **Verbinden**, dann **Laden**. Im Büro fragt **Freigeben** vorher nach, wenn an der Station ein Auftrag geladen oder das Rotlicht an ist; während des Markierens geht es gar nicht. |
+| Aufträge: „… wird gerade markiert: bitte nach dem Markieren ändern“ | Die Position ist gerade am Laser. Der eingetippte Wert bleibt (orange umrandet) und wird nach dem Markieren noch einmal gesendet. Ist die Position dann markiert, lassen sich ihre Werte nicht mehr ändern; der gespeicherte Wert steht wieder da. „Versuch ohne Ergebnis: erst klären“ heißt dagegen: an der Station das Ergebnis des letzten Versuchs erfassen. |
+| Lauf planen: „… ist in Lauf N, der am Laser geladen ist“ | Eine Platte des geladenen Laufs kann nicht in einen neuen Lauf. Erst nach diesem Lauf neu planen. Auch der Teil eines Auftrags bleibt bei einer Position, die gerade markiert wird. |
+| Vorlage: „Wird automatisch aktiviert, sobald die Felder gelesen sind“ | Die Version wurde gespeichert, als der Laser nicht verbunden war. Sie wird aktiv, sobald die Felder gelesen sind und nichts mehr fehlt; was fehlt, steht oben auf der Vorlagen-Seite. |
+| „Der Laser markiert gerade: bitte nach dem Markieren neu starten“ | **Jetzt neu starten** wartet, bis der Lauf fertig ist. |
+| „Testbrand unterbrochen: die Tür ging auf“ | Der Testbrand ist nicht fertig. Teil ansehen, Tür schließen, neu starten. |
+| Verlauf: „Die neuesten 500 Einträge; es gibt mehr“ | Filter eingrenzen (Datum, Auftrag, Bediener – ein Teil des Namens genügt) oder die CSV-Datei laden: sie enthält alle Einträge. |
+| Jemand soll sich nicht mehr anmelden | Admin: Station → Benutzer → **Abschalten**. Benutzer werden nicht gelöscht, ihr Name bleibt im Verlauf. Die Rolle lässt sich dort direkt ändern. |
 | Layout in SIC Laser PC ändern | Admin: Station → **Freigeben**, dann SIC Laser PC öffnen. Danach SIC Laser PC schließen und **Verbinden**. |
 | „Laserquelle nicht bereit" | Schlüsselschalter, Not-Aus und Aufwärmzeit der Laserquelle prüfen; Station → **Neu lesen**. |
 | Feldgröße oder Strichstärke prüfen | Admin an der Maschine: Station → **Testbrand** (Linie, Punkt, Kreuze, Prüfmuster) auf Ausschuss, nachmessen. Geht nur bei geschlossener Tür und eingestelltem Tür-Eingang. |
@@ -187,7 +204,7 @@ der der Wert kommt – ein Textobjekt **ohne Quellspalte** ist **fester Text**: 
 der .ezd steht, und im Auftrag wird dafür nichts abgefragt), **3 Teiletypen**, dann **Speichern**. Eine neue Version wird dabei **aktiv**, sobald
 nichts mehr fehlt; was noch fehlt, steht oben. Die vorige aktive Version wird dann ersetzt.
 **Erweitert** (aufklappen) enthält, was selten nötig ist: Max. Länge, Pflicht und Art je Feld,
-Platten je Durchgang, Stifte, DXF und Export. Die Zahl daneben zählt die Hinweise darin.
+Platten je Lauf, Stifte, DXF und Export. Die Zahl daneben zählt die Hinweise darin.
 
 - **Textobjekte ohne Namen** bekommen dabei Namen (**T1**, **T2**, … – schon benutzte Namen werden
   übersprungen), damit sie gefüllt werden können. Die .ezd dieser Version wird mit den Namen
@@ -195,8 +212,8 @@ Platten je Durchgang, Stifte, DXF und Export. Die Zahl daneben zählt die Hinwei
   (Logos, Linien) bleiben unverändert. Gilt auch für **Felder neu lesen**. Die Datei wie
   hochgeladen bleibt daneben als `….ezd.orig` liegen. Wurde mit einer Version schon markiert,
   ändert **Felder neu lesen** ihre Datei nicht mehr: dann die .ezd als neue Version hochladen.
-- **Hinweise zur Lage** (Erweitert → Platten je Durchgang) erscheinen, wenn ein Objekt außerhalb des Linsenfelds liegt,
-  das Layout größer als die Platte ist oder bei mehreren Platten je Durchgang die letzte Platte
+- **Hinweise zur Lage** (Erweitert → Platten je Lauf) erscheinen, wenn ein Objekt außerhalb des Linsenfelds liegt,
+  das Layout größer als die Platte ist oder bei mehreren Platten je Lauf die letzte Platte
   aus dem Feld fällt. Es sind nur Hinweise: aktivieren geht trotzdem. Die **Vorschau** zeigt die
   Objekte maßstäblich im Linsenfeld, gestrichelt die Platte(n).
 - **Stifte (Laserparameter):** Leistung, Geschwindigkeit, Frequenz usw. stehen in der .ezd, gehören
@@ -324,7 +341,8 @@ window).
 batch): after **Load**, tap **Laser settings …**. Per pen you can change the settings the admin
 gave a range for in the template (power, speed, frequency, loops), with − / + or by typing, then
 **Apply**. The red light switches off. A yellow note in the steps shows the changed values. They
-apply to this run only: the next load has the template's values again, and **Template values**
+apply to this run only (so **Loaded – load again** asks before they are lost): the next load has
+the template's values again, and **Template values**
 resets them at once. Every attempt in history lists the values used. The button is missing when
 the template has no ranges or pen changes are switched off for this laser.
 
@@ -358,18 +376,34 @@ values, **Save** – or **import** a CSV file from Excel. Marked positions leave
 | --- | --- |
 | Bad mark | Open the job → **Re-mark** → enter a reason. Both attempts stay in History. |
 | "already marked" | The part was marked before. Re-mark only with a reason. |
-| Must abort | **STOP**. The part counts as failed. |
-| "The last attempt has no result" | After a crash or power loss: look at the part, then tap **Part is marked** or **Part is not marked**. |
+| Must abort | **STOP**. The part then shows as "not finished"; History says "stopped", and plates the laser never reached "not fired". |
+| "The last attempt has no result" | After a crash or power loss: look at the part, then tap **Part is marked** or **Part is not marked** and confirm. If only one object was being marked, the job stays open. |
 | *Agent: Error* | Call the supervisor/admin. Admin: Station → **Reset** → **Connect**. |
 | "Door open" when marking | Close the door, press **Mark** again. |
 | "The machine is not ready to mark … These inputs must be off: …" | The template waits for certain inputs (in SIC Laser PC the "IO Input" object). Close the door, release STOP, wait a moment, press **Mark** again – or START on the button box. Nothing was marked; the job stays loaded. If it appears with the door closed, call the setter (`laser.mark_input_condition`). |
 | Attempt failed: "door was open(ed)" or "laser source was not ready" | The door or the emergency stop cut the laser off during the mark. Look at the part, close the door or reset the emergency stop, load and mark again (with a reason if something is already marked). |
-| "START pressed, but not marked: …" | The START button on the button box marks the job open on the station screen. The message says what is missing (no job loaded, job not open, door open, a question open). |
+| "START pressed, but not marked: …" | The START button on the button box marks the job open on the station screen. The message says what is missing (no job loaded, job not open, door open, a window open – e.g. laser settings or a question: close it first). |
+| "No connection to the portal" (top left, red lamp) | The program is not running or the network is down. The page keeps trying by itself and shows the state again as soon as the portal answers. Otherwise restart SickShitServer. |
+| "SickShitServer is already running on this PC" | The program was started a second time. Nothing to do: the first one keeps running; open the address given in the browser. |
 | "… counts as the acknowledgement of the fault on the button box" | After a fault (door stuck, emergency stop, a mark cut off or stopped) the next press of START acknowledges the fault on the button box and marks nothing. Press START again, or **Mark** on the screen. |
 | "The door stayed closed after the mark" | Selector on automatic, but the door did not open again. Open it with its button and call the setter ("cycle in progress" signal, `laser.cycle_output_bit`). |
 | Value missing from the database | **Manual entry** (Queue): choose the template, type the values, **Create job**. Logged as manual. |
 | Source database unreachable | Carry on with **Manual entry**. |
-| Job must not be marked | **Cancel job**. |
+| Job must not be marked | **Cancel job** and confirm. **✓ Done**, **Delete** (Orders) and **Restart now** also ask first. |
+| "Discard the changes?" | Something on the template page is not saved. **Stay here** and save, or **Discard**. |
+| "The order's values were changed after it was loaded" | The office changed the position while it was loaded on the laser. Nothing was marked. Tap **Load** (or **Loaded – load again**): the laser gets the new values; then mark. |
+| Template: "File unreadable" | The laser DLL cannot read the uploaded .ezd (damaged, or saved by a newer EzCad). The laser and a loaded job are not affected. Open the file in SIC Laser PC, save it and upload it as a new version. |
+| "Buttons and switches cannot be changed while marking" | Assign them after the mark. |
+| Station: "The values of this job were changed in the office" | The office changed the position while it is loaded. Tap **Load again**; only the new values are marked. Other changes in the office no longer redraw the page. |
+| "SIC Laser PC has the laser" | SIC Laser PC was running at Connect and holds the laser card. Templates and orders can still be edited. To mark with the portal, close SIC Laser PC, then **Connect**. |
+| "Released by … in the office" | Someone released the laser (for SIC Laser PC). A loaded job is no longer loaded: **Connect**, then **Load**. In the office, **Release** asks first when a job is loaded at the station or the red light is on; during a mark it is not possible at all. |
+| Orders: "… is being marked right now: change it after the mark" | The position is on the laser right now. The typed value stays (orange outline) and is sent again after the mark. If the position is marked by then, its values can no longer change and the stored value is shown again. "Attempt without result: resolve it first" means something else: record the result of the last attempt at the station. |
+| Planning a run: "… is in run N loaded at the laser" | A plate of the loaded run cannot go into a new run. Plan it after that run. An order's part also stays as it is for a position being marked. |
+| Template: "It is activated by itself once its fields are read" | The version was saved while the laser was not connected. It becomes active once its fields are read and nothing else is missing; what is missing is listed at the top of the template page. |
+| "The laser is marking: restart after the mark" | **Restart now** waits until the run is finished. |
+| "Test burn interrupted: the door opened" | The test burn is not finished. Look at the part, close the door, start again. |
+| History: "The newest 500 entries; there are more" | Narrow the filter (date, order, operator – part of the name is enough) or download the CSV: it has every entry. |
+| Someone must not sign in any more | Admin: Station → Users → **Switch off**. Users are never deleted; their name stays in History. The role can be changed there too. |
 | Change a layout in SIC Laser PC | Admin: Station → **Release**, then open SIC Laser PC. Afterwards close it and **Connect**. |
 | "Laser source not ready" | Check the laser source's key switch, emergency stop and warm-up; Station → **Read again**. |
 | Check the field size or line width | Admin at the machine: Station → **Test burn** (line, point, crosses, check pattern) on scrap, then measure. Only with the door closed and the door input set. |

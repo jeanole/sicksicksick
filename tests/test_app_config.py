@@ -100,6 +100,29 @@ def test_single_backslashes_from_notepad_are_read_as_paths(tmp_path):
     assert cfg.v["security"]["api_key"] == raw["security"]["api_key"]
 
 
+def test_paths_whose_backslashes_happen_to_be_json_escapes(tmp_path):
+    r"""\\nas\backup and D:\tools\new are valid JSON (\b, \t, \n): read as written, not as control characters."""
+    p = tmp_path / "sickshitserver.json"
+    AppConfig.write_default(str(p))
+    text = p.read_text(encoding="utf-8").replace('"dir": ""', '"dir": "\\\\nas\\backup"')
+    text = text.replace('"ezcad_dir": ""', '"ezcad_dir": "D:\\tools\\new"')
+    p.write_text(text, encoding="utf-8")
+    assert '"dir": "\\\\nas\\backup"' in p.read_text(encoding="utf-8")
+    cfg = AppConfig.load(str(p))
+    assert cfg.v["backup"]["dir"] == r"\\nas\backup" and cfg.v["laser"]["ezcad_dir"] == r"D:\tools\new"
+    assert cfg.lone_backslashes
+
+
+def test_a_list_setting_written_as_text_is_refused(tmp_path):
+    """"SIC Laser PC.exe" instead of ["SIC Laser PC.exe"] would be a list of letters: the guard off."""
+    p = tmp_path / "sickshitserver.json"
+    raw = AppConfig.write_default(str(p))
+    raw["laser"]["board_owner_processes"] = "SIC Laser PC.exe"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="laser.board_owner_processes must be a list"):
+        AppConfig.load(str(p))
+
+
 def test_other_json_mistakes_name_the_line(tmp_path):
     p = tmp_path / "sickshitserver.json"
     AppConfig.write_default(str(p))
@@ -111,3 +134,20 @@ def test_other_json_mistakes_name_the_line(tmp_path):
         AppConfig.load(str(p))
     assert "line %d" % (n + 2) in str(e.value) or "line %d" % (n + 1) in str(e.value)
     assert "Check that line" in str(e.value)
+
+
+def test_default_file_is_never_left_half_written(tmp_path, monkeypatch):
+    """An init cut off while writing must leave no settings file at all (the next init writes it
+    anew), never a half one that it would keep."""
+    p = tmp_path / "sickshitserver.json"
+
+    def cut_off(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(json, "dump", lambda obj, f, **k: (f.write('{"station": {'), cut_off()))
+    with pytest.raises(KeyboardInterrupt):
+        AppConfig.write_default(str(p))
+    assert not p.exists()
+    monkeypatch.undo()
+    AppConfig.write_default(str(p))
+    assert AppConfig.load(str(p)).portal().port == 80

@@ -154,6 +154,28 @@ def test_agent_refuses_before_touching_anything(ctl, tmp_path):
     assert e.value.status_code == 501 and not os.path.exists(tmp_path / "out.ezd")
 
 
+def test_text_check_runs_on_the_worker_and_refuses_outside_idle(ctl, tmp_path):
+    """check_text goes to the driver process: from a request thread it would share the command pipe
+    with a running mark or the input polling and mix up their replies."""
+    import threading
+
+    seen = []
+
+    def check_text(v):
+        seen.append(threading.current_thread().name)
+        return "not in the code page" if "\u03a9" in v else None
+
+    ctl.driver.check_text = check_text
+    with pytest.raises(AgentError, match="not in the code page") as e:
+        ctl.edit_template("base.ezd", "out.ezd", [{"op": "text", "name": "TITLE", "text": "5 \u03a9"}])
+    assert e.value.status_code == 422 and seen == ["dll-worker"] and not os.path.exists(tmp_path / "out.ezd")
+    ctl._set_state("Marking")  # e.g. a mark running: refused before any driver call
+    seen.clear()
+    with pytest.raises(AgentError) as e:
+        ctl.edit_template("base.ezd", "out.ezd", [{"op": "text", "name": "TITLE", "text": "x"}])
+    assert e.value.status_code == 409 and seen == []
+
+
 # ------------------------------------------------------------------ the portal
 
 @pytest.fixture

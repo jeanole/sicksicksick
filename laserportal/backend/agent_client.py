@@ -129,7 +129,10 @@ class AgentClient:
         body = {"attempt_id": attempt_id}
         if entity:
             body["entity"] = entity
-        return self._json("POST", "/mark", json=body)
+        # Before it fires, the agent may wait for the command lock (call_timeout + 10 s), for the door
+        # (its stuck time) and for the start condition (mark_input_wait): well past the default 15 s.
+        # Timing out here would tell the operator "not reachable" about a mark that then happens.
+        return self._json("POST", "/mark", json=body, timeout=120)
 
     def set_pens_off(self, pens: List[int]) -> Dict:
         return self._json("POST", "/job/pens-off", json={"pens": list(pens)})

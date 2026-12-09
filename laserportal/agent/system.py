@@ -15,6 +15,8 @@ from typing import Callable, List, Optional
 from .. import oscmd
 from .drivers.base import Driver
 
+OWNER_CHECK_TIMEOUT = 15.0  # seconds tasklist may take before connect gives up asking
+
 
 def make_board_owner_check(process_names: List[str]) -> Callable[[], Optional[str]]:
     """Return a function giving the name of a running program that owns the board, or None."""
@@ -23,8 +25,13 @@ def make_board_owner_check(process_names: List[str]) -> Callable[[], Optional[st
     def check() -> Optional[str]:
         if sys.platform != "win32" or not wanted:
             return None
-        out = oscmd.run(["tasklist", "/FO", "CSV", "/NH"],
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or ""
+        # With a time limit: a hanging tasklist (WMI) must not hold connect for ever. A failure is
+        # raised (OSError), not taken as "not running": the caller decides.
+        try:
+            out = oscmd.run(["tasklist", "/FO", "CSV", "/NH"], timeout=OWNER_CHECK_TIMEOUT,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or ""
+        except subprocess.TimeoutExpired:
+            raise OSError("tasklist did not answer within %.0f s" % OWNER_CHECK_TIMEOUT)
         for row in csv.reader(io.StringIO(out)):
             if row and row[0].lower() in wanted:
                 return row[0]
@@ -128,7 +135,7 @@ class LoggingDriver(Driver):
     def write_outputs(self, value): return self._wrap("write_outputs", value)
     # Every Driver method must be here: the base class's fallbacks ("this driver cannot ...") would
     # otherwise answer instead of the real driver (tests/test_agent.py checks the list is complete).
-    def check_text(self, value): return self._inner.check_text(value)  # no DLL call: not logged
+    def check_text(self, value): return self._inner.check_text(value)  # not logged; a driver call all the same (worker only)
     def name_unnamed_texts(self, prefix="T"): return self._wrap("name_unnamed_texts", prefix)
     def entities(self): return self._wrap("entities")
     def save_ezd(self, path): return self._wrap("save_ezd", path)

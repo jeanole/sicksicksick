@@ -1,6 +1,7 @@
 """Local source (Orders screen), templates filled from it, and several plates in one run."""
 
 import json
+import sqlite3
 import time
 
 import pytest
@@ -248,3 +249,128 @@ def test_alignment_only_at_the_station(env, tmp_path):
     office = TestClient(mk(env["portal"], A(env["db"], 12), []))
     login(office)
     assert office.post("/api/align", json={"dx": 1}).status_code == 403
+
+
+def test_exported_orders_import_again_unchanged(env):
+    """The export's "open" column is the open flag, not a value: importing the file again changes
+    nothing, and a set-aside position stays set aside."""
+    c = login(env["c"])
+    add_order(c, 3)
+    assert c.post("/api/source/items/open", params={"ref": "V26-9/20", "open": "false"}).status_code == 200
+    before = {r["ref"]: r for r in c.get("/api/source/items", params={"closed": "true"}).json()}
+    data = c.get("/api/source/export").content
+    assert b"open" in data.splitlines()[0]
+    r = c.post("/api/source/import", files={"file": ("orders.csv", data)}).json()
+    assert r["skipped"] == [] and r["updated"] == 3, r
+    after = {r["ref"]: r for r in c.get("/api/source/items", params={"closed": "true"}).json()}
+    assert after == before
+    assert all("open" not in rec["values"] for rec in after.values())
+    # a file without the column leaves the open state alone; 0 / 1 set it
+    r = c.post("/api/source/import", files={"file": ("o.csv", b"order_no;position;tag\nV26-9;20;FT-102\n")}).json()
+    assert r["updated"] == 1 and env["portal"].source.is_open("V26-9/20") is False
+    r = c.post("/api/source/import", files={"file": ("o.csv", b"order_no;position;tag;open\nV26-9;20;FT-102;1\n")}).json()
+    assert r["updated"] == 1 and env["portal"].source.is_open("V26-9/20") is True
+    r = c.post("/api/source/import", files={"file": ("o.csv", b"order_no;position;tag;open\nV26-9;20;FT-102;vielleicht\n")})
+    assert r.json()["skipped"][0]["line"] == 2
+
+
+def test_order_number_with_a_slash_can_be_planned(env):
+    c = login(env["c"])
+    make_template(c)
+    add_order(c, 1, order="2026/17")
+    r = c.put("/api/orders/2026%2F17/plan", json={"laser_date": "2026-12-24"})
+    assert r.status_code == 200, r.text
+    r = c.put("/api/part-types/A%2FB", json={"template_name": "tag_plate"})
+    assert r.status_code == 200, r.text
+    r = c.delete("/api/part-types/A%2FB", params={"template_name": "tag_plate"})
+    assert r.status_code == 200, r.text
+
+
+def test_values_changed_after_loading_are_never_marked_stale(env):
+    """The office changes a position after the station loaded it: Markieren refuses, loading again
+    takes the new value, and that is what the laser marks (one plate and a run)."""
+    c = login(env["c"])
+    t = make_template(c)
+    add_order(c, 3)
+    refs = [r["ref"] for r in c.get("/api/queue").json()["records"]]
+    # one plate
+    jid = c.post("/api/jobs/from-source", json={"ref": refs[0], "template_id": t["id"]}).json()["id"]
+    assert c.post("/api/jobs/%d/load" % jid).status_code == 200
+    assert c.patch("/api/source/items/values", json={"ref": refs[0], "values": {"tag": "FT-NEW"}}).status_code == 200
+    r = c.post("/api/jobs/%d/mark" % jid, json={})
+    assert r.status_code == 409 and r.json()["error"] == "values_changed" and r.json()["fields"] == ["TAG"], r.text
+    assert env["driver"].marks == [] and c.get("/api/history").json() == []
+    assert c.get("/api/jobs/%d" % jid).json()["values"]["TAG"] == "FT-NEW"  # the page shows the new one
+    assert c.post("/api/jobs/%d/load" % jid).json()["job"]["values"]["TAG"] == "FT-NEW"
+    assert c.post("/api/jobs/%d/mark" % jid, json={}).status_code == 200
+    wait_job(c, jid, "Marked")
+    assert [m["TAG"] for m in env["driver"].marks] == ["FT-NEW"]
+    # a run
+    b = c.post("/api/batches", json={"refs": refs[1:], "template_id": t["id"]}).json()["batches"][0]
+    assert c.post("/api/batches/%d/load" % b).status_code == 200
+    assert c.patch("/api/source/items/values", json={"ref": refs[2], "values": {"dn": "999"}}).status_code == 200
+    r = c.post("/api/batches/%d/mark" % b, json={})
+    assert r.status_code == 409 and r.json()["refs"] == [refs[2]], r.text
+    assert c.post("/api/batches/%d/load" % b).status_code == 200
+    assert c.post("/api/batches/%d/mark" % b, json={}).status_code == 200
+    for j in c.get("/api/batches/%d" % b).json()["jobs"]:
+        wait_job(c, j["id"], "Marked")
+    assert [m["RATING"] for m in env["driver"].marks[1:]] == ["DN100 PN16", "DN999 PN16"]
+
+
+def test_signing_in_never_waits_for_a_write(env):
+    """Every request checks the session: that must not queue behind someone else's long write."""
+    c = login(env["c"])
+    with env["db"].connect() as conn:  # the session last seen long ago: its time is due to be written
+        conn.execute("UPDATE sessions SET last_seen = ?", (time.time() - 3600,))
+    hold = sqlite3.connect(env["db"].path, timeout=1)
+    hold.execute("BEGIN IMMEDIATE")  # someone holds the write lock (a big import)
+    try:
+        t0 = time.time()
+        r = c.get("/api/rev")
+        assert r.status_code == 200 and time.time() - t0 < 2, (r.status_code, time.time() - t0)
+    finally:
+        hold.rollback()
+        hold.close()
+
+
+def test_big_csv_import_leaves_room_for_other_writes(env, monkeypatch):
+    import threading
+    from laserportal.backend import service
+    monkeypatch.setattr(service, "IMPORT_CHUNK_S", 0.1)
+    c = login(env["c"])
+    make_template(c)
+    rows = ["order_no;position;tag;dn;pn"] + ["B%d;%d;T%d;50;16" % (i // 50, i % 50 + 1, i) for i in range(3000)]
+    out = {}
+    th = threading.Thread(target=lambda: out.update(r=c.post("/api/source/import",
+                                                             files={"file": ("o.csv", "\n".join(rows).encode())})))
+    th.start()
+    time.sleep(0.3)
+    t0 = time.time()
+    with env["db"].connect() as conn:  # e.g. a mark's 'started' entry
+        conn.execute("UPDATE users SET language = 'de' WHERE username = 'op'")
+    waited = time.time() - t0
+    th.join()
+    assert out["r"].status_code == 200 and out["r"].json()["created"] == 3000
+    assert waited < 2, waited
+
+
+def test_csv_with_some_columns_changes_only_those(env):
+    c = login(env["c"])
+    make_template(c)
+    add_order(c, 2)
+    before = {r["ref"]: r for r in c.get("/api/source/items").json()}
+    r = c.post("/api/source/import", files={"file": ("o.csv", b"order_no;position;tag\nV26-9;10;FT-NEW\n")})
+    assert r.status_code == 200 and r.json()["updated"] == 1, r.text
+    after = {r["ref"]: r for r in c.get("/api/source/items").json()}
+    a = after["V26-9/10"]
+    assert a["part_type"] == "TAG" and a["values"]["tag"] == "FT-NEW"
+    assert (a["values"]["dn"], a["values"]["pn"]) == (before["V26-9/10"]["values"]["dn"], "16")
+    assert after["V26-9/20"] == before["V26-9/20"]
+    # An empty cell for a column the position never had adds nothing; a new position gets no empty values.
+    r = c.post("/api/source/import", files={"file": ("o.csv", b"order_no;position;tag;extra\nV26-9;20;FT-102;\nV26-9;30;FT-9;\n")})
+    assert r.json() == {"created": 1, "updated": 1, "skipped": []}, r.text
+    items = {r["ref"]: r for r in c.get("/api/source/items").json()}
+    assert "extra" not in items["V26-9/20"]["values"] and "extra" not in items["V26-9/30"]["values"]
+    rows = [x for x in c.get("/api/changes").json() if x["subject"] == "V26-9/20" and x["field"] == "values"]
+    assert rows == []  # nothing changed, nothing logged

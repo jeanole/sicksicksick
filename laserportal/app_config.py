@@ -230,6 +230,20 @@ def _merge(base: Dict, over: Dict) -> Dict:
 _BACKSLASH = re.compile(r'\\(\\|"|/|u[0-9a-fA-F]{4})|\\')
 
 
+_CONTROL = re.compile(r"[\x00-\x1f]")
+
+
+def _mangled_paths(d) -> bool:
+    """A setting that looks like a Windows path and holds a control character: a lone backslash
+    before b, f, n, r or t, which JSON reads as an escape. SQL texts may hold line breaks."""
+    if isinstance(d, dict):
+        return any(_mangled_paths(v) for k, v in d.items() if not k.startswith("_") and k != "sql_queries")
+    if isinstance(d, list):
+        return any(_mangled_paths(v) for v in d)
+    return (isinstance(d, str) and bool(_CONTROL.search(d))
+            and (re.match(r"[A-Za-z]:", d) is not None or "\\" in d))
+
+
 def read_settings_file(path: str) -> Tuple[Dict, bool]:
     r"""The settings file as a dict, and whether single backslashes had to be read as path separators.
 
@@ -249,9 +263,15 @@ def read_settings_file(path: str) -> Tuple[Dict, bool]:
             raise ValueError("line %d: not UTF-8 text (an umlaut saved as ANSI?). In Notepad: Save as, "
                              "Encoding UTF-8. Or use the settings screen in the portal." % line)
     try:
-        return json.loads(text), False
+        data = json.loads(text)
     except json.JSONDecodeError as e:
         err = e
+    else:
+        if not _mangled_paths(data):
+            return data, False
+        # Valid JSON, but a path like "\\nas\backup" or "D:\tools\new" read with \b, \t, \n as
+        # control characters: the same repair as for an invalid escape (every lone \ is literal).
+        err = json.JSONDecodeError("Invalid \\escape", text, 0)
     if "escape" in err.msg:
         # Written by hand: a value starting with exactly \\ is a network path (\\server\share), not one \.
         text = re.sub(r'"\\\\(?=[^\\"])', lambda m: '"' + "\\" * 4, text)
@@ -314,6 +334,15 @@ class AppConfig:
             raise ValueError("%s: camera.source must be off, usb or mock, not %r" % (self.path, cam["source"]))
         if cam["rotate"] not in (0, 90, 180, 270):
             raise ValueError("%s: camera.rotate must be 0, 90, 180 or 270, not %r" % (self.path, cam["rotate"]))
+        # A list written as one text ("board_owner_processes": "SIC Laser PC.exe") would become a
+        # list of single letters and match nothing (the guard against SIC Laser PC silently off).
+        defaults = _strip_comments(DEFAULTS)
+        for section, values in defaults.items():
+            for k, default in (values.items() if isinstance(values, dict) else ()):
+                v = self.v.get(section, {}).get(k)
+                if isinstance(default, list) and v is not None and not isinstance(v, list):
+                    raise ValueError('%s: %s.%s must be a list in [ ], e.g. ["%s"], not %r'
+                                     % (self.path, section, k, v if isinstance(v, str) else "...", v))
         for key, port in (("station.port", portal.port), ("station.agent_port", agent.port)):
             if not 1 <= port <= 65535:
                 raise ValueError("%s: %s must be 1..65535, not %d" % (self.path, key, port))
@@ -325,8 +354,14 @@ class AppConfig:
     def write_default(path: str) -> Dict:
         data = copy.deepcopy(DEFAULTS)
         data["security"]["api_key"] = secrets.token_urlsafe(32)
-        with open(path, "w", encoding="utf-8") as f:
+        # Written beside it, then put in place in one step (as save_settings does): an init cut off
+        # halfway must not leave a half file that the next init keeps.
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
         return data
 
     def abspath(self, p: str) -> str:

@@ -11,6 +11,8 @@ import argparse
 import logging
 import logging.handlers
 import os
+import socket
+import sys
 
 import uvicorn
 
@@ -78,6 +80,14 @@ def run(cfg: AgentConfig) -> None:
     )
     if cfg.host not in ("127.0.0.1", "::1", "localhost"):
         logging.warning("agent bound to %s; the spec expects 127.0.0.1 only", cfg.host)
+    # The port first, the board second: a second agent (the program started twice) must stop here,
+    # before lmc1_Initial, not after it has opened the board the running agent is marking with.
+    try:
+        sock = listen_socket(cfg.host, cfg.port)
+    except OSError as e:
+        logging.error("agent port %d is in use (%s): not starting, the laser board is not touched", cfg.port, e)
+        raise SystemExit("agent port %d is in use (%s): is SickShitServer already running? "
+                         "The laser board was not touched." % (cfg.port, e))
     controller = build(cfg)
     if cfg.auto_connect:
         try:
@@ -86,9 +96,28 @@ def run(cfg: AgentConfig) -> None:
             logging.warning("auto-connect failed: %s %s", e.message, e.detail or "")
     app = create_app(controller, cfg.api_key)
     try:
-        uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="info")
+        uvicorn.Server(uvicorn.Config(app, host=cfg.host, port=cfg.port, log_level="info")).run(sockets=[sock])
     finally:
         controller.shutdown()
+        sock.close()
+
+
+def listen_socket(host: str, port: int) -> socket.socket:
+    """The agent's port, taken before anything else. On Windows exclusively: no other program may
+    bind it next to the agent. Elsewhere with SO_REUSEADDR, as uvicorn does, for a quick restart."""
+    host = "127.0.0.1" if host == "localhost" else host
+    sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if sys.platform == "win32":
+            sock.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", -5), 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        sock.listen(128)
+    except OSError:
+        sock.close()
+        raise
+    return sock
 
 
 if __name__ == "__main__":

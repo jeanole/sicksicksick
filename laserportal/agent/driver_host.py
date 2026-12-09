@@ -31,6 +31,7 @@ from .drivers.base import Driver, DriverError, Entity, Pen, TestText, TextObject
 HUNG = -10
 DIED = -11
 NOT_RUNNING = -12
+LOAD_FAILED = -13  # the driver could not be made in the child (wrong Python, DLL missing, bad setting)
 BURN_TIMEOUT = 120.0  # longest test burn, as the controller's
 
 def _caps(driver) -> Dict:
@@ -59,11 +60,35 @@ def _reply(driver, fn):
     return ("ok", out, _caps(driver))
 
 
+class _UnloadedDriver:
+    """Stands in for a driver that could not be made: every call fails with why. The child keeps
+    serving the pipes, so the agent shows that reason instead of "driver process ended"."""
+
+    stop_supported = True
+    layout_supported = False
+    red_light_modes = ("frame",)
+    entity_supported = False
+
+    def __init__(self, why: str):
+        self.why = why
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+
+        def fail(*_a, **_kw):
+            raise DriverError(name, LOAD_FAILED, "the laser driver could not be loaded: %s" % self.why)
+        return fail
+
+
 def child_main(cmd_conn, stop_conn, driver_name: str, kwargs: Dict, live_conn=None) -> None:
     """Entry point of the child process."""
     from .drivers import make_driver
 
-    driver = make_driver(driver_name, **kwargs)
+    try:
+        driver = make_driver(driver_name, **kwargs)
+    except Exception as e:  # noqa: BLE001 - e.g. "run the agent with 32-bit Python": must reach connect()
+        driver = _UnloadedDriver(str(e) or e.__class__.__name__)
 
     def stop_loop():
         while True:
@@ -139,6 +164,9 @@ class ProcessDriver(Driver):
         self._life_lock = threading.Lock()
         self._live = None
         self._live_lock = threading.Lock()
+        # One request at a time on the command pipe: two threads sending and receiving at once would
+        # mix up the replies. Every driver call is meant to come from the controller's worker anyway.
+        self._cmd_lock = threading.Lock()
         self._live_seq = 0
         self.live_timeout = 1.0
 
@@ -182,6 +210,10 @@ class ProcessDriver(Driver):
             proc.join(5)
 
     def _request(self, msg, timeout: float, call: str):
+        with self._cmd_lock:
+            return self._request_locked(msg, timeout, call)
+
+    def _request_locked(self, msg, timeout: float, call: str):
         conn, proc = self._cmd, self._proc
         if conn is None or proc is None or not proc.is_alive():
             raise DriverError(call, NOT_RUNNING, "driver process not running; reset and connect")
@@ -355,6 +387,11 @@ class ProcessDriver(Driver):
                 reply = conn.recv()
             except (EOFError, OSError, BrokenPipeError):
                 return  # the child died: it is not marking any more
+            if reply[0] == "err" and reply[2] == DIED:
+                # lmc1_StopMark crashed: the mark may still run in that DLL. The controller takes
+                # DIED as "process killed, laser stopped with it", so make that true.
+                self.kill()
+                raise DriverError("stop_mark", DIED, "%s; driver process killed" % reply[3])
         if reply[0] == "err":
             _, ecall, code, message, _s = reply
             raise DriverError(ecall, code, message)

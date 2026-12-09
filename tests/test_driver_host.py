@@ -144,6 +144,20 @@ def test_caught_dll_crash_kills_child(ctl):
     assert ctl.driver.pid != first and ctl.state == S.IDLE
 
 
+def test_crash_in_stop_kills_child(ctl):
+    """Stop takes DIED as "the process was killed, the laser with it": a crash inside lmc1_StopMark
+    must make that true, or the mark would run on while Stop said OK."""
+    ctl.connect()
+    ctl.driver.set_child_attr("mark_seconds", 10)
+    ctl.driver.set_child_attr("seh_on", "stop_mark")
+    load(ctl)
+    ctl.mark("a1")
+    time.sleep(0.2)
+    ctl.stop()
+    assert not ctl.driver.alive()
+    assert ctl.get_attempt("a1", wait=5)["result"] != S.RESULT_MARKED
+
+
 def test_ordinary_oserror_is_not_a_crash(ctl):
     from laserportal.agent.driver_host import _reply
 
@@ -165,3 +179,20 @@ def test_template_editing_calls_cross_the_process(ctl, tdir):
     assert json.loads((tdir / "unnamed.ezd").read_text())["objects"][0]["name"] == "T1"
     out = ctl.import_file("unnamed.ezd", "logo.dxf", "unnamed_v2.ezd", "DXF1", 1.0, 2.0, 0, 1.0, 3, False)
     assert [(e["name"], e["box"], e["pen"]) for e in out["entities"]][-1] == ("DXF1", [1.0, 2.0, 11.0, 12.0], 3)
+
+
+def test_driver_that_cannot_be_made_says_why(tdir):
+    """make_driver failing in the child (e.g. "run the agent with 32-bit Python") must reach
+    connect() with its own message, not as "driver process ended"."""
+    drv = ProcessDriver("no-such-driver", {}, call_timeout=5)
+    c = Controller(drv, str(tdir), input_poll_seconds=0, call_timeout=10)
+    try:
+        with pytest.raises(AgentError) as e:
+            c.connect()
+        assert "unknown driver 'no-such-driver'" in e.value.detail["message"]
+        assert e.value.detail["code"] != DIED and c.state == S.ERROR
+        c.reset()
+        assert c.state == S.OFFLINE and not drv.alive()
+    finally:
+        c.shutdown()
+        drv.kill()

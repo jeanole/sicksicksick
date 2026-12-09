@@ -465,7 +465,9 @@ class MockDriver(Driver):
         self.transforms.append((self.offset, self.rotation))
 
     def stop_mark(self) -> None:
-        # Deliberately no _check(): stop must always be accepted.
+        # Deliberately no _check(): stop must always be accepted. Only the crash hook (tests).
+        if self.seh_on == "stop_mark":
+            raise OSError("exception: access violation reading 0x00000000")
         self._stop.set()
 
     def read_inputs(self) -> int:

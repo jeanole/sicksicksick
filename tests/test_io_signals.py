@@ -282,3 +282,21 @@ def test_polled_reads_are_logged_only_when_they_change(caplog):
             d.inputs = v
             w.read_inputs()
     assert [r.getMessage() for r in caplog.records].__len__() == 3  # 1, 2, 1
+
+
+def test_assignment_waits_until_the_mark_is_done(tmp_path):
+    """A door input assigned mid-mark would count as the door opening: a good mark logged as failed."""
+    c = ctl_with(tmp_path, {}, inputs_while_marking=True)
+    c.driver.mark_seconds = 0.6
+    c.driver.inputs = 0b1000  # bit 3 on all the time
+    c.load_job("J1", "plate.ezd", {"SERIAL": "A1"}, [{"name": "SERIAL", "max_length": 10}])
+    c.mark("a1")
+    with pytest.raises(AgentError) as e:
+        c.set_io_signals({"door_open": {"bit": 3, "level": 1, "kind": "end_switch"}})
+    assert e.value.status_code == 409 and c.io_signals == {}
+    end = time.time() + 5
+    while c.status()["state"] == S.MARKING and time.time() < end:
+        time.sleep(0.05)
+    assert c.attempts["a1"].result == "marked"
+    c.set_io_signals({"door_open": {"bit": 3, "level": 1, "kind": "end_switch"}})  # afterwards: taken
+    c.shutdown()

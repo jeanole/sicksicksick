@@ -173,6 +173,24 @@ def test_restart_does_not_hang_on_an_open_page(monkeypatch):
     assert result["r"] is True
 
 
+def test_portal_runs_on_ipv4_where_ipv6_is_switched_off(monkeypatch):
+    """Without IPv6 even creating the socket fails: that is IPv4 only, not "port in use"."""
+    real = socket.socket
+
+    def no_v6(family=socket.AF_INET, *a, **k):
+        if family == socket.AF_INET6:
+            raise OSError(97, "Address family not supported by protocol")
+        return real(family, *a, **k)
+
+    monkeypatch.setattr(launcher.socket, "socket", no_v6)
+    socks = launcher.listen_sockets(free_port(), v4="127.0.0.1", v6="::1")
+    try:
+        assert [s.family for s in socks] == [socket.AF_INET]
+    finally:
+        for s in socks:
+            s.close()
+
+
 def test_portal_answers_on_ipv4_and_ipv6(monkeypatch):
     """A PC's name resolves to IPv6 first on Windows: the portal must answer there too.
 
@@ -198,3 +216,68 @@ def test_portal_answers_on_ipv4_and_ipv6(monkeypatch):
     finally:
         server.should_exit = True
         t.join(10)
+
+
+def test_second_instance_is_refused_until_the_first_ends(tmp_path):
+    first = launcher.instance_lock(str(tmp_path))
+    assert first is not None
+    assert launcher.instance_lock(str(tmp_path), wait=0.6) is None
+    first.close()  # as when the first program ends
+    again = launcher.instance_lock(str(tmp_path))
+    assert again is not None
+    again.close()
+
+
+def test_agent_whose_port_is_taken_never_opens_the_board(tmp_path, monkeypatch):
+    """Started twice, the second agent must stop before lmc1_Initial: the first one owns the board."""
+    from laserportal.agent import __main__ as agent_main
+    from laserportal.agent.config import AgentConfig
+
+    taken = socket.socket()
+    taken.bind(("127.0.0.1", 0))
+    taken.listen(1)
+    try:
+        cfg = AgentConfig()
+        cfg.host, cfg.port, cfg.log_dir = "127.0.0.1", taken.getsockname()[1], str(tmp_path)
+        monkeypatch.setattr(agent_main, "build", lambda c: pytest.fail("the board was opened"))
+        with pytest.raises(SystemExit, match="in use"):
+            agent_main.run(cfg)
+    finally:
+        taken.close()
+
+
+@pytest.mark.parametrize("ending", [KeyboardInterrupt, SystemExit])
+def test_portal_background_loop_ends_with_the_server(tmp_path, monkeypatch, ending):
+    """From the menu, Ctrl+C or a taken port returns to the menu: "start" again in the same process
+    must not run a second recovery loop next to the first."""
+    from types import SimpleNamespace
+
+    from laserportal.backend import __main__ as backend_main
+    from laserportal.backend import app as backend_app
+
+    class FakePortal:
+        running = 0
+
+        def start_background(self):
+            FakePortal.running += 1
+
+        def stop_background(self):
+            FakePortal.running -= 1
+
+    pc = SimpleNamespace(station_hosts=[], ssl_certfile=None, ssl_keyfile=None, port=free_port(), host="127.0.0.1",
+                         mdns_name="")
+    cfg = SimpleNamespace(portal=lambda: pc, path=str(tmp_path / "s.json"), data_dir=str(tmp_path))
+    monkeypatch.setattr(backend_main, "build", lambda c: (None, None, FakePortal()))
+    monkeypatch.setattr(backend_main, "build_camera", lambda c, p: None)
+    monkeypatch.setattr(backend_app, "create_app", lambda *a, **k: tiny_app)
+    monkeypatch.setattr(launcher, "serve", lambda *a, **k: (_ for _ in ()).throw(ending("port taken")))
+    for _ in range(2):  # chosen twice from the menu
+        with pytest.raises(ending):
+            launcher.run_portal(cfg)
+        assert FakePortal.running == 0
+
+
+def test_port_taken_message_suggests_another_port():
+    assert "e.g. 8700" in launcher.port_taken_message(80, OSError("in use"))
+    msg = launcher.port_taken_message(8700, OSError("in use"))
+    assert "Port 8700 is already in use" in msg and "e.g. 8710 (addresses then end in :8710)" in msg

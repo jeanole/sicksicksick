@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import sqlite3
 import threading
 import time
 from typing import Dict, Optional
@@ -15,6 +16,7 @@ from .db import Database
 ROLES = ("viewer", "operator", "admin")
 ROLE_RANK = {r: i for i, r in enumerate(ROLES)}
 ITERATIONS = 200_000
+LAST_SEEN_EVERY = 60.0  # seconds between writes of a session's last_seen
 
 
 def hash_password(password: str) -> str:
@@ -60,6 +62,8 @@ class Auth:
 
         if role not in ROLES:
             raise ValueError("role must be one of %s" % ", ".join(ROLES))
+        if language not in ("de", "en"):  # the screens and messages exist in these two only
+            raise ValueError("language must be de or en")
         if len(password) < 8:
             raise ValueError("password must have at least 8 characters")
         with self.db.connect() as conn:
@@ -136,5 +140,13 @@ class Auth:
             if now - row["last_seen"] > self.session_seconds:
                 conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
                 return None
-            conn.execute("UPDATE sessions SET last_seen = ? WHERE token = ?", (now, token))
+            # Signing in is a read: the time last seen is written at most once a minute, and never
+            # waited for. A long write (a big CSV import) must not hold up every request, Stop included.
+            if now - row["last_seen"] > LAST_SEEN_EVERY:
+                try:
+                    conn.execute("PRAGMA busy_timeout = 100")
+                    conn.execute("UPDATE sessions SET last_seen = ? WHERE token = ?", (now, token))
+                    conn.commit()
+                except sqlite3.OperationalError:  # locked: next time
+                    conn.rollback()
             return {"id": row["id"], "username": row["username"], "role": row["role"], "language": row["language"]}

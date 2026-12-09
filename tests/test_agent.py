@@ -147,10 +147,16 @@ def test_disconnect_refused_while_marking(ctl):
 
 
 def test_board_owner_check(tdir):
-    c = Controller(MockDriver(), str(tdir), board_owner_check=lambda: "SIC Laser PC.exe", input_poll_seconds=0)
+    owner = {"name": "SIC Laser PC.exe"}
+    c = Controller(MockDriver(), str(tdir), board_owner_check=lambda: owner["name"], input_poll_seconds=0)
     with pytest.raises(AgentError) as e:
         c.connect()
     assert "SIC Laser PC" in e.value.message
+    # Said in the status: the screens tell that SIC Laser PC has the laser and editing goes on.
+    assert c.status()["board_owner"]["name"] == "SIC Laser PC.exe"
+    owner["name"] = None
+    c.connect()
+    assert c.status()["board_owner"] is None
     c.shutdown()
 
 
@@ -392,3 +398,157 @@ def test_driver_wrappers_forward_every_driver_method(wrapper):
     methods = {n for n, f in inspect.getmembers(Driver, inspect.isfunction) if not n.startswith("_")}
     missing = sorted(n for n in methods if n not in cls.__dict__)
     assert not missing, "%s does not forward %s" % (wrapper, missing)
+
+
+# ---------------------------------------------------------------- test burns: Stop and door
+
+def test_stop_before_a_test_burn_fires_nothing(ctl):
+    """A Stop after the state went Marking but before the DLL started: the DLL forgets a stop sent
+    before the burn, so the burn must not fire at all."""
+    import threading
+
+    ctl.connect()
+    real_emit = ctl._emit
+
+    def emit(ev):
+        real_emit(ev)
+        if ev.get("type") == "state" and ev.get("state") == S.MARKING:
+            threading.Thread(target=ctl.stop, daemon=True).start()
+            end = time.time() + 2
+            while not ctl._stop_requested and time.time() < end:
+                time.sleep(0.005)
+
+    ctl._emit = emit
+    out = ctl.test_burn("check_lines")
+    assert out["result"] == S.RESULT_STOPPED and out["fired"] is False
+    assert ctl.driver.burns == [] and ctl.state == S.IDLE
+
+
+def test_stop_repeats_until_a_test_burn_has_started(ctl):
+    """Stop sent while the burn call is on its way to the DLL (not yet firing) is repeated, as for
+    a mark: once would be lost and the burn would run in full."""
+    import threading
+
+    ctl.connect()
+    on_way = threading.Event()
+    real = ctl.driver.mark_check_lines
+
+    def slow_start():
+        on_way.set()
+        time.sleep(0.3)  # the DLL has not started the burn yet
+        real()
+
+    ctl.driver.mark_check_lines = slow_start
+    t = threading.Thread(target=lambda: (on_way.wait(2), ctl.stop()))
+    t.start()
+    t0 = time.time()
+    out = ctl.test_burn("check_lines")  # 1 s in the mock
+    t.join()
+    assert out["result"] == S.RESULT_STOPPED and ctl.driver.burns == []
+    assert time.time() - t0 < 0.9
+
+
+def test_door_opened_during_a_test_burn_is_not_done(tdir):
+    import threading
+
+    c = Controller(MockDriver(), str(tdir), door_input_bit=2, input_poll_seconds=0, inputs_while_marking=True)
+    try:
+        c.connect()
+        t = threading.Thread(target=lambda: (time.sleep(0.2), setattr(c.driver, "inputs", 1 << 2)))
+        t.start()
+        out = c.test_burn("check_lines")
+        t.join()
+        assert out["result"] == "interrupted" and "door" in out["message"]
+        assert c.driver.burns == [] and c.state == S.IDLE
+    finally:
+        c.shutdown()
+
+
+# ---------------------------------------------------------------- exceptions around a mark
+
+def test_crash_switching_the_cycle_output_still_ends_the_mark(tdir):
+    """Without the driver process an access violation comes as OSError: from the mark's finally it
+    must not leave the state at Marking (until the watchdog) or the attempt open."""
+    c = Controller(MockDriver(mark_seconds=0.1), str(tdir), input_poll_seconds=0, call_timeout=5,
+                   cycle_output_bit=3)
+    try:
+        c.connect()
+        load(c)
+        c.driver.seh_on = "read_outputs"
+        c.mark("a1")
+        assert c.get_attempt("a1", wait=3)["result"] == S.RESULT_MARKED
+        wait_state(c, S.IDLE)
+    finally:
+        c.driver.seh_on = None
+        c.shutdown()
+
+
+def test_exception_outside_the_plate_loop_is_a_fault_not_stopped(ctl):
+    ctl.connect()
+    load(ctl)
+
+    def boom(on, what):
+        if on:
+            raise OSError("exception: access violation reading 0x00000000")
+
+    ctl._cycle_output = boom
+    ctl.mark("a1")
+    att = ctl.get_attempt("a1", wait=3)
+    assert att["result"] == S.RESULT_FAILED and "access violation" in att["error_message"]
+    wait_state(ctl, S.ERROR)
+    assert ctl.driver.marks == []
+
+
+# ---------------------------------------------------------------- connect and the board-owner check
+
+def test_board_owner_check_runs_outside_the_state_lock(tdir):
+    """tasklist can take seconds: status, Stop and the event stream must not wait for it."""
+    import threading
+
+    release = threading.Event()
+    c = Controller(MockDriver(), str(tdir), board_owner_check=lambda: release.wait(5) and None,
+                   input_poll_seconds=0)
+    try:
+        t = threading.Thread(target=c.connect)
+        t.start()
+        time.sleep(0.1)
+        assert c._lock.acquire(timeout=1)
+        c._lock.release()
+        assert c.status()["state"] == S.OFFLINE
+        release.set()
+        t.join(5)
+        assert c.state == S.IDLE
+    finally:
+        c.shutdown()
+
+
+def test_board_owner_check_failing_refuses_connect(tdir):
+    def broken():
+        raise OSError("tasklist did not answer within 15 s")
+
+    c = Controller(MockDriver(), str(tdir), board_owner_check=broken, input_poll_seconds=0)
+    try:
+        with pytest.raises(AgentError) as e:
+            c.connect()
+        assert e.value.status_code == 503 and "tasklist" in e.value.message
+        assert c.state == S.OFFLINE and not c.driver.initialised
+    finally:
+        c.shutdown()
+
+
+def test_board_owner_check_has_a_time_limit(monkeypatch):
+    import subprocess
+
+    from laserportal.agent import system
+
+    seen = {}
+
+    def run(args, **kw):
+        seen.update(kw)
+        raise subprocess.TimeoutExpired(args, kw.get("timeout"))
+
+    monkeypatch.setattr(system.sys, "platform", "win32")
+    monkeypatch.setattr(system.oscmd, "run", run)
+    with pytest.raises(OSError, match="did not answer"):
+        system.make_board_owner_check(["SIC Laser PC.exe"])()
+    assert seen["timeout"] == system.OWNER_CHECK_TIMEOUT

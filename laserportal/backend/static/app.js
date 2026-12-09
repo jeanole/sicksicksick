@@ -5,10 +5,10 @@ const T = {
   de: {
     "nav.queue": "Warteschlange", "nav.orders": "Aufträge", "nav.history": "Verlauf", "nav.templates": "Vorlagen", "nav.station": "Station",
     tplAuto: "Vorlage nach Teiletyp", chooseTpl: "Bitte eine Vorlage wählen.", markSelected: "Ausgewählte markieren",
-    runOf: "Durchgang", plates: "Platten", plate: "Platte", slot: "Platz", nextRun: "Nächster Durchgang", includeMarked: "Bereits markierte erneut markieren",
-    runDone: "Alle Platten dieses Durchgangs sind markiert.", layoutHint: "Plattengröße für mehrere Platten je Durchgang",
+    runOf: "Lauf", plates: "Platten", plate: "Platte", slot: "Platz", nextRun: "Nächster Lauf", includeMarked: "Bereits markierte erneut markieren",
+    runDone: "Alle Platten dieses Laufs sind markiert.", layoutHint: "Plattengröße für mehrere Platten je Lauf",
     plateW: "Breite mm", plateH: "Höhe mm", gap: "Abstand mm", maxCols: "max. Spalten", maxRows: "max. Zeilen",
-    perRun: "Platten je Durchgang", composedHint: "Leer lassen = fester Text, so wie er in der .ezd steht (im Auftrag wird nichts abgefragt). Sonst: der Name einer Spalte (z. B. seriennr), oder zusammengesetzt mit = z. B. =Charge {charge}/{year}. Datum: {today} {date} {year} {yy} {month} {day} {week}",
+    perRun: "Platten je Lauf", composedHint: "Leer lassen = fester Text, so wie er in der .ezd steht (im Auftrag wird nichts abgefragt). Sonst: der Name einer Spalte (z. B. seriennr), oder zusammengesetzt mit = z. B. =Charge {charge}/{year}. Datum: {today} {date} {year} {yy} {month} {day} {week}",
     newOrder: "Neuer Auftrag", positions: "Positionen", firstPos: "erste Pos.", step: "Schritt", addColumn: "Spalte hinzufügen",
     showClosed: "erledigte zeigen", close: "Erledigt", reopen: "Wieder öffnen", del: "Löschen", importCsv: "CSV importieren", exportCsv: "CSV exportieren",
     imported: "Importiert",
@@ -20,7 +20,7 @@ const T = {
     testTpl: "Testvorlage erzeugen", testTplHint: "Erzeugt über den Laser (DLL) eine .ezd mit zwei benannten Texten TAG und DN – zum Ausprobieren ohne SIC Laser PC. Schrift, Höhe und Stift 0 wie in SIC Laser PC eingestellt. Laser muss verbunden sein.",
     testTplDone: "Testvorlage angelegt",
     placeholderHint: "Tipp: In SIC Laser PC den Text eines Objekts als Platzhalter schreiben, z. B. {seriennr} oder Charge {charge} – beim Hochladen wird daraus die Zuordnung. Texte ohne Platzhalter bleiben fest.",
-    takePartTypes: "Teiletypen aus dem Paket übernehmen", notInPackage: "nicht im Paket", notInEzd: "nicht in der .ezd", readOnlySource: "Die Aufträge kommen aus der Firmendatenbank und sind hier nur lesbar.", columnName: "Spaltenname",
+    takePartTypes: "Teiletypen aus dem Paket übernehmen", notInPackage: "nicht im Paket", notInEzd: "nicht in der .ezd", pkgFieldsLater: "Felder und Zuordnung des Pakets kommen, sobald der Laser verbunden ist", readOnlySource: "Die Aufträge kommen aus der Firmendatenbank und sind hier nur lesbar.", columnName: "Spaltenname",
     logout: "Abmelden", login: "Anmelden", user: "Benutzer", password: "Passwort",
     search: "Auftrag, Teil oder Wert suchen oder scannen", manual: "Manuelle Eingabe", order: "Auftrag", pos: "Pos.",
     part: "Teiletyp", status: "Status", values: "Werte", template: "Vorlage", noRecords: "Keine offenen Einträge.",
@@ -29,14 +29,26 @@ const T = {
     stop: "STOPP", cancelJob: "Auftrag abbrechen", reason: "Grund für das Nachmarkieren:",
     alreadyMarked: "Dieser Auftrag ist bereits markiert. Nachmarkieren nur mit Grund.",
     unknown: "Der letzte Versuch hat kein Ergebnis (Absturz oder Stromausfall). Teil prüfen und Ergebnis erfassen:",
-    wasMarked: "Teil ist markiert", wasNotMarked: "Teil ist nicht markiert", notStation: "Markieren ist nur an der Station an der Maschine möglich.",
+    wasMarked: "Teil ist markiert", wasNotMarked: "Teil ist nicht markiert",
+    resolveBody: "Bitte am Teil nachsehen: das kommt so ins Protokoll und lässt sich hier nicht ändern.",
+    fileUnreadable: "Datei nicht lesbar", fileUnreadableHint: "Die Laser-DLL kann diese .ezd nicht lesen ({why}). In SIC Laser PC öffnen, speichern und als neue Version hochladen. Der Laser ist davon nicht betroffen.",
+    noActiveTpl: "Es gibt noch keine aktive Vorlage: zuerst unter Vorlagen eine aktivieren.",
+    valuesChanged: "Die Werte im Auftrag wurden geändert, nachdem er geladen wurde. Bitte neu laden – es wurde nichts markiert.",
+    leaveQ: "Änderungen verwerfen?", leaveBody: "Auf dieser Seite ist etwas geändert und nicht gespeichert.", leaveOk: "Verwerfen", leaveStay: "Hierbleiben",
+    cancelQ: "Auftrag abbrechen?", keepJob: "Nicht abbrechen", cancelBody: "Er wird danach nicht mehr markiert und steht so im Protokoll.",
+    closeQ: "Position {ref} als erledigt schließen?", closeBody: "Sie verlässt die Warteschlange. Mit „erledigte zeigen“ ist sie wieder zu finden und zu öffnen.",
+    delQ: "Position {ref} löschen?", delBody: "Sie wird aus den Aufträgen entfernt. Was schon markiert wurde, bleibt im Protokoll.",
+    restartQ: "Programm jetzt neu starten?", restartBody: "Die Seite ist dabei kurz nicht erreichbar und lädt dann neu.",
+    restartBusy: "Der Laser markiert gerade: der Neustart bricht das ab, die Platte ist dann nicht fertig.", notStation: "Markieren ist nur an der Station an der Maschine möglich.",
     attempts: "Versuche", result: "Ergebnis", operator: "Bediener", time: "Zeit", duration: "Dauer", note: "Notiz",
     from: "Von", to: "Bis", any: "alle", filter: "Filtern", csv: "CSV-Export", open: "offen",
     upload: "Hochladen", name: "Name", file: ".ezd-Datei", version: "Version", active: "aktiv", activate: "Aktivieren",
     object: "Textobjekt", sourceCol: "Quellspalte", maxLen: "Max. Länge", required: "Pflicht", kind: "Art",
     notVariable: "kein Serien-/Datumsobjekt", save: "Speichern", partTypes: "Teiletypen", assign: "Zuordnen",
     changedOnDisk: "Datei außerhalb des Portals geändert", connect: "Verbinden", disconnect: "Freigeben", reset: "Zurücksetzen",
-    agent: "Agent", portal: "Portal", users: "Benutzer", role: "Rolle", create: "Anlegen", nextItem: "Nächste Position wird geöffnet …",
+    agent: "Agent", portal: "Portal", users: "Benutzer", role: "Rolle", userOff: "abgeschaltet", userDisable: "Abschalten", userEnable: "Wieder zulassen",
+    userDisableQ: "{name} abschalten?", userOffHint: "Abgeschaltete Benutzer können sich nicht mehr anmelden; ihr Name bleibt im Verlauf.",
+    "roleName.viewer": "Nur ansehen", "roleName.operator": "Bediener", "roleName.admin": "Administrator", create: "Anlegen", nextItem: "Nächste Position wird geöffnet …",
     create_job: "Auftrag anlegen", door_open: "Tür offen", door_closed: "Tür zu", station: "Station", office: "Büro",
     noStop: "Dieser Lasertreiber kann einen laufenden Markiervorgang nicht stoppen. Im Notfall NOT-AUS benutzen.",
     marked_ok: "Markiert.", failed: "Markieren fehlgeschlagen", stopped: "Gestoppt",
@@ -59,7 +71,7 @@ const T = {
     testTpl: "Create test template", testTplHint: "Has the laser (DLL) write an .ezd with two named texts TAG and DN – for trying things without SIC Laser PC. Font, height and pen 0 as set in SIC Laser PC. The laser must be connected.",
     testTplDone: "Test template created",
     placeholderHint: "Tip: in SIC Laser PC, write an object's text as a placeholder, e.g. {serialno} or Batch {batch} – uploading turns it into the mapping. Texts without placeholders stay fixed.",
-    takePartTypes: "Take over the package's part types", notInPackage: "not in the package", notInEzd: "not in the .ezd", readOnlySource: "Orders come from the company database and are read-only here.", columnName: "Column name",
+    takePartTypes: "Take over the package's part types", notInPackage: "not in the package", notInEzd: "not in the .ezd", pkgFieldsLater: "the package's fields and mapping follow once the laser is connected", readOnlySource: "Orders come from the company database and are read-only here.", columnName: "Column name",
     logout: "Sign out", login: "Sign in", user: "User", password: "Password",
     search: "Search or scan order, part or value", manual: "Manual entry", order: "Order", pos: "Pos.",
     part: "Part type", status: "Status", values: "Values", template: "Template", noRecords: "No open records.",
@@ -68,14 +80,26 @@ const T = {
     stop: "STOP", cancelJob: "Cancel job", reason: "Reason for the re-mark:",
     alreadyMarked: "This job is already marked. A re-mark needs a reason.",
     unknown: "The last attempt has no result (crash or power loss). Inspect the part and record what it shows:",
-    wasMarked: "Part is marked", wasNotMarked: "Part is not marked", notStation: "Marking is only possible at the station at the machine.",
+    wasMarked: "Part is marked", wasNotMarked: "Part is not marked",
+    resolveBody: "Please check the part: this goes on record as it is and cannot be changed here.",
+    fileUnreadable: "File unreadable", fileUnreadableHint: "The laser DLL cannot read this .ezd ({why}). Open it in SIC Laser PC, save it and upload it as a new version. The laser is not affected.",
+    noActiveTpl: "There is no active template yet: activate one under Templates first.",
+    valuesChanged: "The order's values were changed after it was loaded. Please load it again – nothing was marked.",
+    leaveQ: "Discard the changes?", leaveBody: "Something on this page was changed and not saved.", leaveOk: "Discard", leaveStay: "Stay here",
+    cancelQ: "Cancel the job?", keepJob: "Keep it", cancelBody: "It will not be marked any more, and the record shows that.",
+    closeQ: "Close position {ref} as done?", closeBody: "It leaves the queue. With “show done” it can be found and opened again.",
+    delQ: "Delete position {ref}?", delBody: "It is removed from the orders. Whatever was marked stays on record.",
+    restartQ: "Restart the program now?", restartBody: "The page is away for a moment and then reloads.",
+    restartBusy: "The laser is marking: restarting stops it, and the plate is not finished.", notStation: "Marking is only possible at the station at the machine.",
     attempts: "Attempts", result: "Result", operator: "Operator", time: "Time", duration: "Duration", note: "Note",
     from: "From", to: "To", any: "any", filter: "Filter", csv: "Export CSV", open: "open",
     upload: "Upload", name: "Name", file: ".ezd file", version: "Version", active: "active", activate: "Activate",
     object: "Text object", sourceCol: "Source column", maxLen: "Max length", required: "Required", kind: "Kind",
     notVariable: "not a serial/date object", save: "Save", partTypes: "Part types", assign: "Assign",
     changedOnDisk: "File changed outside the portal", connect: "Connect", disconnect: "Release", reset: "Reset",
-    agent: "Agent", portal: "Portal", users: "Users", role: "Role", create: "Create", nextItem: "Opening the next item …",
+    agent: "Agent", portal: "Portal", users: "Users", role: "Role", userOff: "switched off", userDisable: "Switch off", userEnable: "Allow again",
+    userDisableQ: "Switch off {name}?", userOffHint: "Switched-off users cannot sign in any more; their name stays in the history.",
+    "roleName.viewer": "View only", "roleName.operator": "Operator", "roleName.admin": "Administrator", create: "Create", nextItem: "Opening the next item …",
     create_job: "Create job", door_open: "Door open", door_closed: "Door closed", station: "Station", office: "Office",
     noStop: "This laser driver cannot stop a running mark. Use the emergency stop if needed.",
     marked_ok: "Marked.", failed: "Marking failed", stopped: "Stopped",
@@ -96,9 +120,10 @@ const isOperator = () => me && (me.role === "operator" || me.role === "admin");
 /* Texts added with the 0.2.1 rework: machine states in plain words, the job flow, templates, station test. */
 Object.assign(T.de, {
   "st.Offline": "Nicht verbunden", "st.Idle": "Bereit", "st.Loaded": "Bereit, Auftrag geladen", "st.Preview": "Rotlicht an",
-  "st.Marking": "Markiert …", "st.Error": "Fehler", "st.unreachable": "Laserdienst läuft nicht",
-  "js.Open": "Offen", "js.Marked": "Markiert", "js.Failed": "Fehlgeschlagen", "js.Unknown": "Ergebnis unklar", "js.Cancelled": "Abgebrochen",
-  "js.marked": "markiert", "js.failed": "fehlgeschlagen", "js.stopped": "gestoppt",
+  "st.Marking": "Markiert …", "st.Error": "Fehler", "st.unreachable": "Laserdienst läuft nicht", "st.noportal": "Keine Verbindung zum Portal",
+  noPortal: "Keine Verbindung zum Portal (Netz oder Programm beendet). Es wird weiter versucht …",
+  "js.Open": "Offen", "js.Marked": "Markiert", "js.Failed": "Nicht fertig markiert", "js.Unknown": "Ergebnis unklar", "js.Cancelled": "Abgebrochen",
+  "js.marked": "markiert", "js.failed": "fehlgeschlagen", "js.stopped": "gestoppt", "js.not_fired": "nicht gelasert",
   stop: "Stopp", stopShort: "Stopp", reconnect: "Neu verbinden", connectShort: "Verbinden", release: "Freigeben (für SIC Laser PC)",
   "err.1": "SIC Laser PC oder ein anderes EzCad-Programm (CorFile, J8) hat den Laser. Das Programm schließen, dann „Neu verbinden“.",
   "err.2": "Die Konfigurationsdatei von SIC Laser PC wurde nicht gefunden. In den Einstellungen den Ordner laser.ezcad_dir prüfen.",
@@ -109,10 +134,12 @@ Object.assign(T.de, {
   "err.generic": "„Neu verbinden“ versuchen. Die genaue Meldung steht unter „Technische Angaben“.",
   "err.unreachable": "Der Laserdienst läuft nicht. SickShitServer über das Symbol in der Taskleiste neu starten.",
   notReady: "Der Laser ist nicht verbunden. Oben auf „Verbinden“ tippen.",
-  flowTitle: "Ablauf", stepLoad: "Laden", loaded: "Geladen", stepDoorHand: "Tür von Hand schließen", closeDoor: "Tür schließen",
+  flowTitle: "Ablauf", stepLoad: "Laden", loaded: "Geladen", loadedReload: "Geladen – neu laden",
+  reloadQ: "Auftrag neu laden?", reloadBody: "Ausrichtung, geänderte Laserparameter und ausgeschaltete Stifte dieses Laufs gehen dabei verloren, ein laufendes Rotlicht endet.",
+  reloadOk: "Neu laden", stepDoorHand: "Tür von Hand schließen", closeDoor: "Tür schließen",
   doorUnknown: "Türzustand unbekannt",
   btnStart: "START gedrückt, aber nicht markiert:", btnStop: "STOPP-Taste gedrückt.",
-  btnStartDialog: "Erst die offene Frage auf dem Bildschirm beantworten.",
+  btnStartDialog: "Erst das offene Fenster auf dem Bildschirm schließen (oder die Frage beantworten).",
   btnStartAck: "Der Druck gilt als Quittierung der Störung am Tastenkasten. Zum Markieren START noch einmal drücken.",
   btnStartNoPage: "Den geladenen Auftrag auf diesem Bildschirm öffnen.", btnStartNoJob: "Es ist kein Auftrag geladen.",
   btnStartDoor: "Die Tür ist offen.", btnStartNotReady: "Der Auftrag auf diesem Bildschirm ist nicht bereit zum Markieren.", previewAfterLoad: "Die Vorschau erscheint, sobald der Auftrag geladen ist.",
@@ -124,9 +151,9 @@ Object.assign(T.de, {
   tplActiveV: "Aktive Version", tplNewest: "Neueste Version", tplNone: "keine", fieldsCount: "Felder",
   tplStateActive: "aktiv", tplStateReady: "bereit zum Aktivieren", tplStateOpen: "noch {n} offen",
   tplEmpty: "Noch keine Vorlagen. Eine .ezd hochladen oder eine Testvorlage erzeugen.",
-  tplStep1: "Datei", tplStep2: "Felder zuordnen", tplStep3: "Platten je Durchgang", tplStep4: "Teiletypen", tplStep5: "Aktivieren",
+  tplStep1: "Datei", tplStep2: "Felder zuordnen", tplStep3: "Platten je Lauf", tplStep4: "Teiletypen", tplStep5: "Aktivieren",
   tplAdvanced: "Erweitert", tplAdvHints: "{n} Hinweis(e)", tplMoreTitle: "Weitere Funktionen",
-  tplAdvancedHint: "Max. Länge, Pflicht und Art je Feld, Platten je Durchgang, Stifte, DXF und Export. Für die meisten Vorlagen nicht nötig.",
+  tplAdvancedHint: "Max. Länge, Pflicht und Art je Feld, Platten je Lauf, Stifte, DXF und Export. Für die meisten Vorlagen nicht nötig.",
   tplNotYetActive: "Noch nicht aktiv. Es fehlt:", tplActivatesOnSave: "Alles da: beim Speichern wird diese Version aktiv.",
   savedActivated: "Gespeichert und aktiviert", savedNotActive: "Gespeichert, aber noch nicht aktiv: oben steht, was fehlt.",
   tplVersion: "Version", tplDraft: "Entwurf", tplActiveIs: "aktiv: v{v}",
@@ -136,6 +163,9 @@ Object.assign(T.de, {
   isVariable: "Wird von SIC Laser PC gefüllt (Serie/Datum): dort in normalen Text ändern",
   probFileMissing: "Die .ezd-Datei fehlt im Vorlagenordner.", probFileChanged: "Die .ezd wurde außerhalb des Portals geändert: als neue Version hochladen.",
   probFields: "{n} Feld(er) brauchen noch eine Angabe (Schritt 2).",
+  activatesWhenRead: "Wird automatisch aktiviert, sobald die Felder gelesen sind (wenn dann nichts mehr fehlt).",
+  valuesChangedLive: "Die Werte dieses Auftrags wurden im Büro geändert. Markiert wird erst mit den neuen Werten.", loadAgain: "Neu laden",
+  cellKept: "Der Wert bleibt stehen und wird nach dem Markieren noch einmal gesendet (oder Enter drücken).",
   saveActivate: "Speichern und aktivieren", unsaved: "Ungespeicherte Änderungen", saved: "Gespeichert", activated: "Aktiviert",
   readyToActivate: "Alles erledigt: diese Version kann aktiviert werden.", isActive: "Diese Version ist aktiv und wird in der Warteschlange benutzt.",
   olderActive: "Aktiv ist noch Version {v}. Sie wird ersetzt, sobald diese Version aktiv wird.",
@@ -157,15 +187,24 @@ Object.assign(T.de, {
   savedRestart: "Gespeichert. Wirkt nach dem Neustart (Einstellungen → Jetzt neu starten).",
   details: "Technische Angaben", needIdle: "Erst verbinden.", onlyStationHere: "Nur am Laser-PC selbst möglich.",
   fieldsAfterRead: "Die Textobjekte erscheinen hier, sobald die Felder gelesen sind (Schritt 1).",
-  laserIsError: "Der Laser meldet einen Fehler:", laserBusy: "Der Laser ist gerade beschäftigt ({s}). Kurz warten.",
+  laserIsError: "Der Laser meldet einen Fehler:", laserBusy: "Der Laser ist gerade beschäftigt ({s}): bitte nach dem Lauf noch einmal.",
+  laserNeedsConnectOffice: "Dafür muss der Laser am Laser-PC verbunden sein.",
+  notReadyOffice: "Der Laser ist nicht verbunden (das geht nur am Laser-PC). Vorlagen und Aufträge lassen sich weiter bearbeiten.",
+  ownerHolds: "{name} hat den Laser. Vorlagen und Aufträge lassen sich weiter bearbeiten. Zum Lasern mit dem Portal: {name} schließen, dann „Verbinden“.",
+  ownerHoldsOffice: "{name} hat am Laser-PC den Laser. Vorlagen und Aufträge lassen sich weiter bearbeiten; gelasert wird, sobald am Laser-PC wieder verbunden ist.",
+  releasedBy: "Freigegeben von {by} {where} um {time} Uhr{job}.", releasedJob: " – {job} war geladen",
+  releasedOffice: "im Büro", releasedStation: "am Laser-PC",
+  releaseAsk: "Am Laser ist gerade {job} geladen{by}{red}. Freigeben nimmt der Station den Laser weg; dort muss danach neu verbunden und geladen werden.",
+  releaseAskBy: " (von {by})", releaseAskRed: ", das Rotlicht ist an", releaseDo: "Trotzdem freigeben",
   laserNeedsConnect: "Dafür muss der Laser verbunden sein (oben „Verbinden“).",
-  noPlateSize: "Noch keine Plattengröße. Nur nötig, um mehrere Platten in einem Durchgang zu markieren.",
+  noPlateSize: "Noch keine Plattengröße. Nur nötig, um mehrere Platten in einem Lauf zu markieren.",
 });
 Object.assign(T.en, {
   "st.Offline": "Not connected", "st.Idle": "Ready", "st.Loaded": "Ready, job loaded", "st.Preview": "Red light on",
-  "st.Marking": "Marking …", "st.Error": "Error", "st.unreachable": "Laser service not running",
-  "js.Open": "Open", "js.Marked": "Marked", "js.Failed": "Failed", "js.Unknown": "Result unclear", "js.Cancelled": "Cancelled",
-  "js.marked": "marked", "js.failed": "failed", "js.stopped": "stopped",
+  "st.Marking": "Marking …", "st.Error": "Error", "st.unreachable": "Laser service not running", "st.noportal": "No connection to the portal",
+  noPortal: "No connection to the portal (network, or the program ended). Still trying …",
+  "js.Open": "Open", "js.Marked": "Marked", "js.Failed": "Not finished", "js.Unknown": "Result unclear", "js.Cancelled": "Cancelled",
+  "js.marked": "marked", "js.failed": "failed", "js.stopped": "stopped", "js.not_fired": "not fired",
   stop: "Stop", stopShort: "Stop", reconnect: "Reconnect", connectShort: "Connect", release: "Release (for SIC Laser PC)",
   "err.1": "SIC Laser PC or another EzCad program (CorFile, J8) holds the laser. Close it, then Reconnect.",
   "err.2": "SIC Laser PC's configuration file was not found. Check the folder laser.ezcad_dir in Settings.",
@@ -176,10 +215,12 @@ Object.assign(T.en, {
   "err.generic": "Try Reconnect. The exact message is under Technical details.",
   "err.unreachable": "The laser service is not running. Restart SickShitServer from its taskbar icon.",
   notReady: "The laser is not connected. Tap Connect at the top.",
-  flowTitle: "Steps", stepLoad: "Load", loaded: "Loaded", stepDoorHand: "Close the door by hand", closeDoor: "Close door",
+  flowTitle: "Steps", stepLoad: "Load", loaded: "Loaded", loadedReload: "Loaded – load again",
+  reloadQ: "Load the job again?", reloadBody: "The alignment, changed laser settings and pens switched off for this run are lost, and a running red light ends.",
+  reloadOk: "Load again", stepDoorHand: "Close the door by hand", closeDoor: "Close door",
   doorUnknown: "Door state unknown",
   btnStart: "START pressed, but not marked:", btnStop: "STOP button pressed.",
-  btnStartDialog: "Answer the question open on the screen first.",
+  btnStartDialog: "Close the window open on the screen first (or answer the question).",
   btnStartAck: "This press counts as the acknowledgement of the fault on the button box. Press START again to mark.",
   btnStartNoPage: "Open the loaded job on this screen.", btnStartNoJob: "No job is loaded.",
   btnStartDoor: "The door is open.", btnStartNotReady: "The job on this screen is not ready to mark.", previewAfterLoad: "The preview appears once the job is loaded.",
@@ -203,6 +244,9 @@ Object.assign(T.en, {
   isVariable: "Filled by SIC Laser PC (serial/date): change it to plain text there",
   probFileMissing: "The .ezd file is missing from the template folder.", probFileChanged: "The .ezd was changed outside the portal: upload it as a new version.",
   probFields: "{n} field(s) still need something (step 2).",
+  activatesWhenRead: "It is activated by itself once its fields are read (if nothing else is missing then).",
+  valuesChangedLive: "The values of this job were changed in the office. It is only marked with the new values.", loadAgain: "Load again",
+  cellKept: "The value stays and is sent again after the mark (or press Enter).",
   saveActivate: "Save and activate", unsaved: "Unsaved changes", saved: "Saved", activated: "Activated",
   readyToActivate: "All done: this version can be activated.", isActive: "This version is active and used by the queue.",
   olderActive: "Version {v} is still active. It is replaced as soon as this version becomes active.",
@@ -224,7 +268,15 @@ Object.assign(T.en, {
   savedRestart: "Saved. Takes effect after the restart (Settings → Restart now).",
   details: "Technical details", needIdle: "Connect first.", onlyStationHere: "Only at the laser PC itself.",
   fieldsAfterRead: "The text objects appear here once the fields are read (step 1).",
-  laserIsError: "The laser reports an error:", laserBusy: "The laser is busy ({s}). Wait a moment.",
+  laserIsError: "The laser reports an error:", laserBusy: "The laser is busy ({s}): please try again after the run.",
+  laserNeedsConnectOffice: "The laser must be connected at the laser PC for this.",
+  notReadyOffice: "The laser is not connected (that is done at the laser PC). Templates and orders can still be edited.",
+  ownerHolds: "{name} has the laser. Templates and orders can still be edited. To laser with the portal: close {name}, then Connect.",
+  ownerHoldsOffice: "{name} has the laser at the laser PC. Templates and orders can still be edited; marking works once the laser PC connects again.",
+  releasedBy: "Released by {by} {where} at {time}{job}.", releasedJob: " – {job} was loaded",
+  releasedOffice: "in the office", releasedStation: "at the laser PC",
+  releaseAsk: "{job} is loaded at the laser right now{by}{red}. Releasing takes the laser away from the station; it has to connect and load again there.",
+  releaseAskBy: " (by {by})", releaseAskRed: ", the red light is on", releaseDo: "Release anyway",
   laserNeedsConnect: "The laser must be connected (Connect at the top).",
   noPlateSize: "No plate size yet. Only needed to mark several plates in one run.",
 });
@@ -233,7 +285,7 @@ Object.assign(T.en, {
 Object.assign(T.de, {
   orderNo: "Auftragsnr.", partOpt: "Teil (optional)", laserDate: "Laserdatum", tplPick: "Vorlage wählen …", noneOpt: "— keine —",
   psWait: "wartet", psWaitHint: "Noch nicht markiert: steht in der Warteschlange.", psMarked: "markiert",
-  psFailed: "fehlgeschlagen", psUnknown: "Ergebnis unklar", psClosed: "erledigt",
+  psFailed: "nicht fertig markiert", psUnknown: "Ergebnis unklar", psClosed: "erledigt",
   psClosedHint: "Von Hand als erledigt abgelegt, ohne Markieren: nicht in der Warteschlange.", openJob: "Markierauftrag öffnen",
   closeHint: "Als erledigt ablegen (ohne Markieren)", reopenHint: "Wieder öffnen (zurück in die Warteschlange)",
   noPart: "— kein Teil —", newPart: "Neues Teil …",
@@ -254,7 +306,8 @@ Object.assign(T.de, {
   partMixed: "verschiedene", tplOfOrder: "wie Auftrag", missingCols: "Gespeichert. Für diese Vorlage fehlt noch: {cols}",
   needOrderNo: "Bitte eine Auftragsnummer eingeben.", colsAfterTpl: "Die Spalten kommen aus der Vorlage: erst eine Vorlage wählen.",
   partTplHint: "Für dieses Teil gibt es keine Vorlage: alle Vorlagen stehen zur Wahl.", removeAssign: "Zuordnung entfernen",
-  changes: "Änderungen", orderChanges: "Änderungen am Auftrag", noChanges: "Keine Änderungen.",
+  changes: "Änderungen", orderChanges: "Änderungen am Auftrag", noChanges: "Keine Änderungen.", noHistory: "Keine Markierungen für diese Auswahl.",
+  historyCut: "Die neuesten {n} Einträge; es gibt mehr. Filter eingrenzen oder die CSV-Datei laden (sie enthält alle).",
   tabMarks: "Markierungen", tabChanges: "Änderungen", area: "Bereich", subject: "Gegenstand", field: "Feld", oldNew: "Alt → neu",
   "area.order": "Auftrag", "area.queue": "Warteschlange", "area.template": "Vorlage", "area.user": "Benutzer", "area.setting": "Einstellung", "area.job": "Markierauftrag",
   planRun: "Lauf {n}", planFill: "{k}/{c} Platten", planPos: "{n} Pos.", runOne: "Lauf", runMany: "Läufe", planCap: "{c} Platten je Lauf", planCap1: "1 Platte je Lauf",
@@ -280,7 +333,7 @@ Object.assign(T.de, {
 Object.assign(T.en, {
   orderNo: "Order no.", partOpt: "Part (optional)", laserDate: "Laser date", tplPick: "Choose a template …", noneOpt: "— none —",
   psWait: "waiting", psWaitHint: "Not marked yet: in the queue.", psMarked: "marked",
-  psFailed: "failed", psUnknown: "result unclear", psClosed: "done",
+  psFailed: "not finished", psUnknown: "result unclear", psClosed: "done",
   psClosedHint: "Set aside as done by hand, without marking: not in the queue.", openJob: "Open the marking job",
   closeHint: "Set aside as done (without marking)", reopenHint: "Open again (back into the queue)",
   noPart: "— no part —", newPart: "New part …",
@@ -301,7 +354,8 @@ Object.assign(T.en, {
   partMixed: "mixed", tplOfOrder: "as order", missingCols: "Saved. This template still needs: {cols}",
   needOrderNo: "Please enter an order number.", colsAfterTpl: "The columns come from the template: choose a template first.",
   partTplHint: "This part has no template: all templates are offered.", removeAssign: "Remove assignment",
-  changes: "Changes", orderChanges: "Changes to the order", noChanges: "No changes.",
+  changes: "Changes", orderChanges: "Changes to the order", noChanges: "No changes.", noHistory: "No marks for this selection.",
+  historyCut: "The newest {n} entries; there are more. Narrow the filter or download the CSV (it has all of them).",
   tabMarks: "Markings", tabChanges: "Changes", area: "Area", subject: "Subject", field: "Field", oldNew: "Old → new",
   "area.order": "Order", "area.queue": "Queue", "area.template": "Template", "area.user": "User", "area.setting": "Setting", "area.job": "Marking job",
   planRun: "Run {n}", planFill: "{k}/{c} plates", planPos: "{n} pos.", runOne: "run", runMany: "runs", planCap: "{c} plates per run", planCap1: "1 plate per run",
@@ -332,7 +386,7 @@ Object.assign(T.de, {
   layoutWarn: "Hinweise zur Lage", layoutWarnHint: "Nur Hinweise: die Vorlage kann trotzdem aktiviert werden.",
   "w.outside_field": "{obj} liegt außerhalb des Linsenfelds {fw} × {fh} mm (x {x0} … {x1}, y {y0} … {y1} mm).",
   "w.larger_than_plate": "Das Layout ist {w} × {h} mm groß, größer als die Platte ({pw} × {ph} mm).",
-  "w.run_outside_field": "Bei {cols} × {rows} Platten je Durchgang liegt die letzte Platte außerhalb des Linsenfelds.",
+  "w.run_outside_field": "Bei {cols} × {rows} Platten je Lauf liegt die letzte Platte außerhalb des Linsenfelds.",
   "w.no_units": "Die Zeichnung hat keine Einheit ($INSUNITS 0): wird als mm gelesen.",
   "w.units": "Die Zeichnung ist in {unit}. Liest EzCad die Zahlen als mm, ergibt Maßstab {ratio} die echte Größe.",
   "w.text": "EzCad lässt Texte oft weg oder zeichnet sie in anderer Schrift ({types}): im CAD-Programm in Konturen/Kurven umwandeln.",
@@ -373,7 +427,7 @@ Object.assign(T.de, {
   dxfChooseFile: "Bitte eine .dxf-Datei wählen.", unitNone: "keine",
   "al.0": "unten links", "al.1": "unten Mitte", "al.2": "unten rechts", "al.3": "rechts Mitte", "al.4": "oben rechts",
   "al.5": "oben Mitte", "al.6": "oben links", "al.7": "links Mitte", "al.8": "Mitte",
-  pensTitle: "Stifte (Laserparameter)", pensHint: "Aus der .ezd dieser Version, eingestellt in SIC Laser PC. Am Laser lassen sie sich für einen Durchgang in den Bereichen unten ändern; die .ezd bleibt dabei unverändert.",
+  pensTitle: "Stifte (Laserparameter)", pensHint: "Aus der .ezd dieser Version, eingestellt in SIC Laser PC. Am Laser lassen sie sich für einen Lauf in den Bereichen unten ändern; die .ezd bleibt dabei unverändert.",
   pensUnknown: "Die Stifte dieser Version sind noch nicht gelesen: „Felder neu lesen“ mit verbundenem Laser.",
   pensNone: "Keine Stifte bekannt.", penCol: "Stift", penName: "Name", penObjects: "Objekte", penOff: "aus",
   "pp.power": "Leistung %", "pp.speed": "Geschw. mm/s", "pp.freq": "Frequenz kHz", "pp.q_pulse": "Q-Puls µs",
@@ -381,9 +435,9 @@ Object.assign(T.de, {
   pensChanged: "Gegenüber v{v} geändert: {list}.", pensSame: "Gleich wie v{v}.", penNew: "neu",
   penUnnamed: "{n} Objekt(e) ohne Namen", "w.pen_disabled": "Stift {pen} ist in der .ezd ausgeschaltet: {objs} werden nicht markiert.",
   penWas: "vorher {v}",
-  penLimTitle: "Am Laser für einen Durchgang änderbar", penLimHint: "Bereich von–bis je Einstellung; leer = nicht änderbar. Gilt nur, wenn die Stiftänderung am Laser eingeschaltet ist (laser.pen_adjust).",
+  penLimTitle: "Am Laser für einen Lauf änderbar", penLimHint: "Bereich von–bis je Einstellung; leer = nicht änderbar. Gilt nur, wenn die Stiftänderung am Laser eingeschaltet ist (laser.pen_adjust).",
   penLimSave: "Bereiche speichern", penLimSaved: "Bereiche gespeichert.", penFrom: "von", penTo: "bis",
-  pensBtn: "Laserparameter …", pensTitle2: "Laserparameter für diesen Durchgang", pensDlgHint: "Gilt nur für diesen Durchgang: beim nächsten Laden gelten wieder die Werte der Vorlage. Das Rotlicht geht dabei aus.",
+  pensBtn: "Laserparameter …", pensTitle2: "Laserparameter für diesen Lauf", pensDlgHint: "Gilt nur für diesen Lauf: beim nächsten Laden gelten wieder die Werte der Vorlage. Das Rotlicht geht dabei aus.",
   pensApply: "Übernehmen", pensReset: "Vorlage-Werte", pensCancel: "Abbrechen", pensSet: "Laserparameter übernommen.",
   pensTpl: "Vorlage {v}", pensRange: "{lo} – {hi}", pensChangedRun: "Laser angepasst: {list}", pensOffLaser: "Stiftänderung ist an diesem Laser ausgeschaltet.",
   objBarcode: "Barcode", objFont: "{font}, {h} mm hoch, {w} mm breit",
@@ -583,7 +637,7 @@ function zoomViewer(box, img, opts = {}) {
   let pinch = null, moved = false, lastTap = 0;
   const clamp = () => {
     s = Math.min(ZOOM_MAX, Math.max(1, s));
-    const w = box.clientWidth, h = box.clientHeight;
+    const w = img.clientWidth || box.clientWidth, h = img.clientHeight || box.clientHeight;
     x = Math.min(0, Math.max(w - w * s, x));
     y = Math.min(0, Math.max(h - h * s, y));
   };
@@ -654,7 +708,9 @@ function zoomViewer(box, img, opts = {}) {
     zoomOut: () => zoomAt(1 / 1.6, ...centre()),
     fit: () => { s = 1; x = y = 0; apply(); },
   };
-  window.addEventListener("resize", apply);
+  // One listener per viewer, gone with it: the preview is drawn again on every agent change.
+  const onResize = () => { if (box.isConnected) apply(); else window.removeEventListener("resize", onResize); };
+  window.addEventListener("resize", onResize);
   apply();
   return api;
 }
@@ -707,13 +763,13 @@ new MutationObserver(() => enhancePreviews()).observe(document.body, { childList
 
 /* A touch-friendly dialog instead of prompt()/confirm(). Resolves to the chosen value, the typed
    text (input: true) or null when cancelled. */
-function ask({ title, body = "", input = false, choices = null, okLabel = null, danger = false }) {
+function ask({ title, body = "", input = false, choices = null, okLabel = null, danger = false, cancelLabel = null }) {
   const d = $("#dlg");
   if (d.open) return Promise.resolve(null);  // one question at a time (e.g. the foot switch pressed again)
   const btns = choices || [{ value: "ok", label: okLabel || t("ok"), cls: danger ? "danger" : "primary" }];
   d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ""}
     ${input ? `<textarea id="dlgIn" required></textarea>` : ""}
-    <div class="row"><button value="" formnovalidate>${t("cancel")}</button>
+    <div class="row"><button value="" formnovalidate>${esc(cancelLabel || t("cancel"))}</button>
     ${btns.map((b) => `<button value="${esc(b.value)}" class="${esc(b.cls || "")}">${esc(b.label)}</button>`).join("")}</div></form>`;
   return new Promise((resolve) => {
     d.onclose = () => {
@@ -727,6 +783,14 @@ function ask({ title, body = "", input = false, choices = null, okLabel = null, 
   });
 }
 
+// Signed out (session expired, password reset, user switched off): the page shown and its live
+// updates end with it, and the sign-in form comes up.
+function signedOut() {
+  me = null; current = {};
+  if (events) { events.close(); events = null; }
+  renderLogin();
+}
+
 async function api(method, path, body, isForm) {
   const opt = { method, headers: {} };
   if (body !== undefined) {
@@ -735,10 +799,7 @@ async function api(method, path, body, isForm) {
   }
   const r = await fetch(path, opt);
   if (r.status === 401 && path !== "/api/login") {
-    // Signed out (session expired): the page shown and its live updates end with it.
-    me = null; current = {};
-    if (events) { events.close(); events = null; }
-    renderLogin();
+    signedOut();
     throw new Error("401");
   }
   const ct = r.headers.get("content-type") || "";
@@ -764,16 +825,26 @@ async function api(method, path, body, isForm) {
       }
     }
     if (d && typeof d === "object" && "code" in d && "call" in d) detail = " " + explainError({ last_error: d });  // laser driver error
+    if (text === "values_changed") text = t("valuesChanged");  // the order changed after loading
     if (lang === "de") text = deMessage(text);
     const e = new Error(text + detail);
     e.data = data;
     e.status = r.status;
     throw e;
   }
+  if (Array.isArray(data) && r.headers.get("X-More-Rows")) data.more = true;  // the server cut the list
   return data;
 }
 /* German for the server's messages (they are English in the logs). [pattern, text]; $1.. are the matches. */
 const DE_MESSAGES = [
+  [/^template (.+) v(\d+) is not the active version$/, "Vorlage $1 v$2 ist nicht die aktive Version."],
+  [/^part type '(.*)' has several templates; choose one$/, "Teiletyp „$1“ hat mehrere Vorlagen: bitte eine auswählen."],
+  [/^no source record '(.*)'$/, "Kein Auftrag „$1“ in der Quelle."],
+  [/^the last active admin cannot lose the admin role or be deactivated$/, "Der letzte aktive Administrator kann die Rolle nicht abgeben und nicht abgeschaltet werden."],
+  [/^this job is being marked; stop the laser first$/, "Dieser Auftrag wird gerade markiert: zuerst den Laser stoppen."],
+  [/^job is not Unknown$/, "Das Ergebnis dieses Auftrags ist schon bekannt."],
+  [/^date: YYYY-MM-DD$/, "Datum: JJJJ-MM-TT, z. B. 2026-12-31."],
+  [/^language must be de or en$/, "Sprache: de oder en."],
   [/^only the Windows program \(sickshitserver\.exe\) updates itself$/, "Nur das Windows-Programm (sickshitserver.exe) aktualisiert sich selbst."],
   [/^not in the demo: start the program with 'run'$/, "Nicht in der Demo: das Programm mit „run“ starten."],
   [/^only when started with 'run' \(Autostart or menu 2\)$/, "Nur wenn das Programm mit „run“ läuft (Autostart oder Menü 2)."],
@@ -855,7 +926,17 @@ const DE_MESSAGES = [
   [/^only open or failed jobs can be cancelled$/, "Nur offene oder fehlgeschlagene Aufträge lassen sich abbrechen."],
   [/^(.+): the last attempt has no result; inspect the part and record it first$/, "$1: Der letzte Versuch hat kein Ergebnis. Teil prüfen und Ergebnis erfassen."],
   [/^(?:plate|position) (.+) has an attempt without result; resolve it first$/, "$1 hat einen Versuch ohne Ergebnis: erst klären."],
-  [/^every plate of this run is marked or cancelled$/, "Alle Platten dieses Durchgangs sind markiert oder abgebrochen."],
+  [/^position (.+) is already marked; its values can no longer change$/, "$1 ist schon markiert: die Werte lassen sich nicht mehr ändern."],
+  [/^position (.+) is already marked$/, "$1 ist schon markiert."],
+  [/^position (.+) is marked: close it instead of deleting it$/, "$1 ist markiert: abschließen statt löschen."],
+  [/^position (.+) is being marked right now: change it after the mark$/, "$1 wird gerade markiert: bitte nach dem Markieren ändern."],
+  [/^position (.+) is in run (\d+) loaded at the laser: plan it after that run$/, "$1 ist in Lauf $2, der am Laser geladen ist: erst nach diesem Lauf neu planen."],
+  [/^(.+) was changed in the office meanwhile: load again$/, "$1 wurde inzwischen im Büro geändert: bitte neu laden."],
+  [/^the laser is marking: restart after the mark$/, "Der Laser markiert gerade: bitte nach dem Markieren neu starten."],
+  [/^open: (.*) is neither 1 nor 0$/, "Spalte open: $1 ist weder 1 noch 0 – Zeile übersprungen."],
+  [/^missing (order_no|position|order_no, position)$/, (m) => "Es fehlt " + m[1].replace("order_no", "die Auftragsnummer").replace("position", "die Position").replace(", ", " und ") + "."],
+  [/^position must not contain '\/'$/, "Die Position darf kein „/“ enthalten."],
+  [/^every plate of this run is marked or cancelled$/, "Alle Platten dieses Laufs sind markiert oder abgebrochen."],
   [/^a (.+) mm plate does not fit the (.+) mm field$/, "Eine Platte $1 mm passt nicht ins Markierfeld $2 mm."],
   [/^no template assigned to part type '?(.+?)'?; choose one$/, "Dem Teiletyp $1 ist keine Vorlage zugeordnet: oben eine Vorlage wählen."],
   [/^template '?(.+?)'? has no active version$/, "Die Vorlage $1 hat keine aktive Version (Vorlagen → Aktivieren)."],
@@ -869,7 +950,8 @@ const DE_MESSAGES = [
   [/^(\w+): the name (.+) is taken$/, "$1: der Name $2 ist schon vergeben."],
   [/^(\w+): (\d+) objects are named (.+?):.*$/, "$1: $2 Objekte heißen $3 – in SIC Laser PC verschiedene Namen geben."],
   [/^two objects would have the same name$/, "Zwei Objekte hätten denselben Namen."],
-  [/^the laser must be connected and Idle \(Station → Verbinden\): the DLL changes the template$/, "Der Laser muss verbunden und bereit sein (Station → Verbinden): die DLL ändert die Vorlage."],
+  [/^the laser DLL cannot read this \.ezd$/, "Die Laser-DLL kann diese .ezd nicht lesen: in SIC Laser PC öffnen, speichern und erneut hochladen."],
+  [/^buttons and switches cannot be changed while marking: after the mark$/, "Tasten und Schalter lassen sich während des Markierens nicht ändern: bitte nach dem Markieren."],
   [/^template cannot be activated$/, "Die Vorlage kann noch nicht aktiviert werden (was fehlt, steht oben)."],
   [/^field validation failed$/, "Die Werte passen nicht zur Vorlage"],
   [/^the laser must be connected and Idle.*$/, () => laserNotReadyText()],
@@ -895,13 +977,34 @@ const DE_MESSAGES = [
   [/^.*this MarkEzd\.dll has no lmc1_AddFileToLib.*$/, "Diese MarkEzd.dll kann keine Dateien einfügen (lmc1_AddFileToLib fehlt): die DXF in SIC Laser PC einfügen."],
   [/^object name: .*$/, "Objektname: nur Buchstaben, Ziffern, - und _ (bis 60 Zeichen)."],
 ];
-// Why the laser cannot do it right now, from the live state.
+// Why the laser cannot do it right now, from the live state. The office has no Connect button:
+// it is not sent to one.
 function laserNotReadyText() {
   if (!agent) return t("err.unreachable");
   if (agent.state === "Error") return `${t("laserIsError")} ${explainError(agent)}`;
-  if (agent.state === "Offline") return t("notReady");
+  if (agent.state === "Offline") return offlineText(agent);
   if (["Marking", "Preview"].includes(agent.state)) return tf("laserBusy", { s: stLabel(agent.state) });
-  return t("laserNeedsConnect");
+  return t(me && me.is_station ? "laserNeedsConnect" : "laserNeedsConnectOffice");
+}
+// Offline: who released it, or that SIC Laser PC holds the board (seen at the last connect), and
+// that editing goes on regardless.
+let released = null;  // /api/station's "released": who pressed Freigeben / Zurücksetzen last
+function offlineText(a) {
+  const atStation = me && me.is_station;
+  const parts = [];
+  if (released) {
+    const time = new Date(released.at * 1000).toLocaleTimeString(lang === "de" ? "de-DE" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+    parts.push(tf("releasedBy", { by: released.by || "?", where: t(released.at_station ? "releasedStation" : "releasedOffice"),
+      time, job: released.job ? tf("releasedJob", { job: released.job }) : "" }));
+  }
+  const owner = a && a.board_owner ? String(a.board_owner.name || "").replace(/\.exe$/i, "") : "";
+  if (owner) parts.push(tf(atStation ? "ownerHolds" : "ownerHoldsOffice", { name: owner }));
+  else parts.push(t(atStation ? "notReady" : "notReadyOffice"));
+  return parts.join(" ");
+}
+function stationInfo(st) {  // what every /api/station answer brings besides the agent
+  agent = st.agent;
+  released = st.released || null;
 }
 
 function deMessage(msg) {
@@ -919,7 +1022,12 @@ function deMessage(msg) {
 const run = (fn) => async (...a) => {
   const ev = a[0];
   const tg = ev && typeof ev === "object" && "currentTarget" in ev ? ev.currentTarget : null;
-  const btn = tg && tg.tagName === "BUTTON" ? tg : (ev && ev.type === "submit" && ev.submitter) || null;
+  // A click handled for a whole list (e.g. the queue's runs) locks the button that was hit, so a
+  // double tap on "Laden" does not create the run twice.
+  const hit = tg && tg.tagName !== "BUTTON" && ev.type === "click" && ev.target && ev.target.closest
+    ? ev.target.closest("button") : null;
+  const btn = tg && tg.tagName === "BUTTON" ? tg
+    : (ev && ev.type === "submit" && ev.submitter) || (hit && tg.contains(hit) ? hit : null);
   if (btn) {
     if (btn.dataset.busy) { if (ev.type === "submit") ev.preventDefault(); return; }
     btn.dataset.busy = "1"; btn.disabled = true;
@@ -939,14 +1047,15 @@ function applyChrome() {
   if (me) $("#username").textContent = me.username;
   $("#lang").textContent = lang === "de" ? "EN" : "DE";
   $("#lang").setAttribute("aria-label", lang === "de" ? "English" : "Deutsch");
-  const h = location.hash.split("/")[1] || "queue";
+  let h = location.hash.split("/")[1] || "queue";
+  if (h === "manual") h = "queue";  // reached from the queue
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#/" + h));
 }
 
 // Signal tower: red = error / no laser service, yellow = laser active (blinks while marking), green = ready.
 function setTower(el, state) {
   if (!el) return;
-  el.querySelector(".r").classList.toggle("on", ["Error", "unreachable"].includes(state));
+  el.querySelector(".r").classList.toggle("on", ["Error", "unreachable", "noportal"].includes(state));
   el.querySelector(".y").classList.toggle("on", ["Preview", "Marking"].includes(state));
   el.querySelector(".y").classList.toggle("blink", state === "Marking");
   el.querySelector(".g").classList.toggle("on", ["Idle", "Loaded"].includes(state));
@@ -973,7 +1082,7 @@ const stationOp = () => me && me.is_station && isOperator();
 // Before an action that needs the laser: at the station, connect (or reconnect after an error) first.
 async function ensureConnected() {
   if (!stationOp()) return;
-  try { agent = (await api("GET", "/api/station")).agent; } catch (e) { /* keep the last known state */ }
+  try { stationInfo(await api("GET", "/api/station")); } catch (e) { /* keep the last known state */ }
   if (agent && ["Offline", "Error"].includes(agent.state)) {
     const st = await api("POST", "/api/station/reconnect");
     if (st && st.state) agent = st;
@@ -1012,7 +1121,7 @@ function showLoadedJob(state) {
 }
 
 function renderAgent() {
-  const state = agent ? agent.state : "unreachable";
+  const state = portalLost ? "noportal" : agent ? agent.state : "unreachable";
   setTower($("#agentbar .tower"), state);
   const s = $("#agentstate");
   s.textContent = stLabel(state);
@@ -1021,12 +1130,12 @@ function renderAgent() {
   const sub = [];
   if (agent && (agent.door_state || agent.door_open != null)) sub.push(doorText(agent));
   if (me) sub.push(me.is_station ? t("station") : t("office"));
-  $("#agentsub").textContent = sub.join(", ");
+  $("#agentsub").textContent = portalLost ? "" : sub.join(", ");
   const b = $("#statusAct");
   b.hidden = true;
   if (stationOp() && agent && ["Preview", "Marking"].includes(state)) {
     b.hidden = false; b.className = "small stopbtn"; b.textContent = t("stopShort");
-    b.onclick = run(() => api("POST", "/api/stop"));
+    b.onclick = () => run(() => api("POST", "/api/stop"))();  // never held back while an earlier Stop runs
   } else if (stationOp() && agent && ["Error", "Offline"].includes(state)) {
     b.hidden = false; b.className = "small primary"; b.textContent = state === "Error" ? t("reconnect") : t("connectShort");
     b.onclick = reconnect;
@@ -1039,7 +1148,7 @@ function laserBanner() {
   if (!stationOp()) return "";
   if (!agent) return `<div class="warn bad">${esc(t("err.unreachable"))}</div>`;
   if (agent.state === "Error") return `<div class="warn bad">${esc(stLabel("Error"))}: ${esc(explainError(agent))}</div>`;
-  if (agent.state === "Offline") return `<div class="warn">${esc(t("notReady"))}</div>`;
+  if (agent.state === "Offline") return `<div class="warn">${esc(offlineText(agent))}</div>`;
   return sigWarnings(agent).map((w) => `<div class="warn bad">${esc(w)}</div>`).join("");
 }
 
@@ -1052,7 +1161,9 @@ function onButton(ev) {
   if (ev.button !== "start") return;
   const b = document.querySelector("#bMark");
   // After a fault the button box takes START as its acknowledgement: the agent says so, nothing is marked.
-  const why = ev.ack ? t("btnStartAck") : $("#dlg").open ? t("btnStartDialog")  // a question is open (e.g. the re-mark reason)
+  // Any window open (a question, laser settings, pens, focus, alignment): START would mark with what
+  // is half set there. The operator closes it first. The enlarged preview only shows: no reason.
+  const why = ev.ack ? t("btnStartAck") : document.querySelector("dialog[open]:not(#pzDlg)") ? t("btnStartDialog")
     : !b ? t(agent && agent.job ? "btnStartNoPage" : "btnStartNoJob")
     : b.disabled ? t(agent && agent.door_open ? "btnStartDoor" : "btnStartNotReady") : null;
   // On record in the portal's log, next to the agent's own line for the same press number.
@@ -1063,13 +1174,44 @@ function onButton(ev) {
 }
 
 let events = null;
+// The portal cannot be reached (restarted, ended, network): nothing shown is current any more, so
+// the header says so instead of the last state (a green "Bereit" that is no longer true).
+let portalLost = false;
+function setPortalLost(lost) {
+  if (lost === portalLost) return;
+  portalLost = lost;
+  if (lost) agent = null;
+  renderAgent();
+  if (!lost && me) {  // back: live state again, and the page's data
+    startEvents();
+    api("GET", "/api/station").then((st) => { stationInfo(st); renderAgent(); }).catch(() => {});
+    if (current.onData && !pageBusy()) current.onData();
+  }
+}
 function startEvents() {
   if (events) events.close();
   events = new EventSource("/api/events");
+  // The browser tries again by itself after a dropped stream; until then the state is not known.
+  // A stream it gave up on (CLOSED) is opened again by the 4 s check once the portal answers.
+  events.onerror = () => {
+    if (agent) { agent = null; renderAgent(); }
+    if (events && events.readyState === EventSource.CLOSED) setPortalLost(true);
+  };
+  events.onopen = () => {  // (again): the state now, not only at its next change
+    api("GET", "/api/station").then((st) => { stationInfo(st); renderAgent(); }).catch(() => {});
+  };
   events.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     if (ev.type === "state") {
+      const was = agent ? agent.state : null;
       agent = ev;
+      if (ev.state === "Offline" && was !== "Offline")  // who released it, for the notice
+        api("GET", "/api/station").then((st) => {
+          released = st.released || null;
+          renderAgent();
+          if (current.onAgent) current.onAgent(agent, true);  // the page's notice says who released it
+        }).catch(() => {});
+      else if (ev.state !== "Offline") released = null;
       renderAgent();
       document.querySelectorAll(".camview").forEach(camDraw);  // a measurement shown ends when the layout moves
     }
@@ -1100,6 +1242,21 @@ let templatesCache = null;
 async function activeTemplates() {
   templatesCache = (await api("GET", "/api/templates")).templates.filter((x) => x.active);
   return templatesCache;
+}
+
+// Freigeben from the office while the station has a job loaded (or the red light on) takes the
+// operator's work away: asked first, naming the job and who loaded it.
+async function releaseLaser() {
+  try {
+    return await api("POST", "/api/station/disconnect");
+  } catch (e) {
+    const b = (e && e.data && typeof e.data === "object") ? e.data : {};
+    if (b.error !== "laser_in_use") throw e;
+    const body = tf("releaseAsk", { job: b.label || b.job_id, by: b.by ? tf("releaseAskBy", { by: b.by }) : "",
+      red: b.state === "Preview" ? t("releaseAskRed") : "" });
+    if (!(await ask({ title: t("release"), body, okLabel: t("releaseDo"), danger: true }))) return null;
+    return api("POST", "/api/station/disconnect?force=true");
+  }
 }
 
 // The body of a failed call ({error, missing, refs}), whether the server sends it flat or under "detail".
@@ -1227,7 +1384,7 @@ async function viewQueue() {
       ${canPlan ? `<button id="manualBtn">${t("manual")}</button>` : ""}</div>
       ${canPlan ? `<p class="muted small-text" style="margin:10px 0 0">${esc(t("dragHint"))}</p>` : ""}</div>
     <div id="qadd"></div>
-    <div id="qres" class="plan"></div>`;
+    <div id="qres" class="plan${canPlan ? "" : " readonly"}"></div>`;
 
   let plan = null;
   let refGroup = new Map();  // ref → group index
@@ -1255,7 +1412,7 @@ async function viewQueue() {
         : it.item_template_name && it.item_template_name !== it.order_template_name ? `<span class="badge">${t("ownTplBadge")}</span>` : ""}
       ${it.job_status === "Failed" ? `<span class="badge b-Failed">${t("psFailed")}</span>`
         : it.job_status === "Unknown" ? `<span class="badge b-Unknown">${t("psUnknown")}</span>` : ""}
-      ${canPlan ? `<span class="pact"><button class="small icon up" ${first ? "disabled" : ""} aria-label="${t("moveUp")}" title="${t("moveUp")}">▲</button><button class="small icon down" ${last ? "disabled" : ""} aria-label="${t("moveDown")}" title="${t("moveDown")}">▼</button><button class="small icon menu" aria-label="${t("more")}" title="${t("more")}">⋯</button></span>` : ""}
+      ${canPlan ? `<span class="pact">${first && last ? "" /* one run only: nowhere to move */ : `<button class="small icon up" ${first ? "disabled" : ""} aria-label="${t("moveUp")}" title="${t("moveUp")}">▲</button><button class="small icon down" ${last ? "disabled" : ""} aria-label="${t("moveDown")}" title="${t("moveDown")}">▼</button>`}<button class="small icon menu" aria-label="${t("more")}" title="${t("more")}">⋯</button></span>` : ""}
     </div>`;
 
   const blockHtml = (g, gi, b, perOrder, ri, nr) => {
@@ -1607,7 +1764,7 @@ async function viewQueue() {
     if (tg.closest(".up")) return step(ref, g, -1);
     if (tg.closest(".down")) return step(ref, g, 1);
     if (tg.closest(".menu")) return itemMenu(ref, g);
-    if (tg.closest("button")) return;
+    if (tg.closest("button") || !canPlan) return;  // viewers look only: opening creates a job
     if (!g.template_id) return toast(t("noTplItem"), 6000);
     await openRef(ref, g.template_id);
   });
@@ -1615,14 +1772,15 @@ async function viewQueue() {
   $("#q").oninput = () => { clearTimeout(timer); timer = setTimeout(load, 300); };
   // A barcode scanner types the order or reference and sends Enter: open its first position.
   $("#q").onkeydown = run(async (e) => {
-    if (e.key !== "Enter") return;
+    if (e.key !== "Enter" || !canPlan) return;
     clearTimeout(timer);
     const data = await api("GET", "/api/plan?q=" + encodeURIComponent(q()));
     const g = data.groups.find((x) => x.template_id && groupItems(x).length);
     if (g) await openRef(groupItems(g)[0].ref, g.template_id);
     else await load();
   });
-  if ($("#manualBtn")) $("#manualBtn").onclick = run(viewManual);
+  // A page of its own: Back returns to the queue, and a reload keeps it.
+  if ($("#manualBtn")) $("#manualBtn").onclick = () => { location.hash = "#/manual"; };
   current.onData = load;  // someone else changed something: show it
   await load();
 }
@@ -1694,7 +1852,22 @@ const agentKey = (a) => (a ? JSON.stringify([a.state, a.job && a.job.job_id, a.j
   a.door_open, a.door_state, (a.signal_warnings || []).join(","), a.door_close_supported, a.stop_supported, a.layout_supported, a.last_error && a.last_error.at,
   a.pen_adjust, a.job && JSON.stringify(a.job.pens || {}), a.job && (a.job.pens_off || []).join(","),
   a.job && (a.job.objects || []).length, a.preview && a.preview.mode, a.preview && a.preview.entity,
-  (a.red_light_modes || []).join(","), a.entity_supported]) : "offline");
+  (a.red_light_modes || []).join(","), a.entity_supported, a.job && JSON.stringify(a.job.values || {}),
+  a.board_owner && a.board_owner.name]) : "offline");
+// The preview picture's address changes only with what is loaded: a redraw for another reason
+// keeps the picture instead of fetching it again (no flicker, the zoom stays).
+function previewTs(a) {
+  const j = a && a.job;
+  if (!j) return String(Date.now());
+  const str = JSON.stringify([j.job_id, j.values, (j.slots || []).map((x) => [x.key, x.values, x.dx, x.dy]), j.align, j.pens, j.pens_off]);
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+// Values changed in the office since loading: said on the page, with a button to load again.
+function staleHtml(stale) {
+  return stale ? `<div class="warn">${esc(t("valuesChangedLive"))} <button id="bReload" class="small primary">${t("loadAgain")}</button></div>` : "";
+}
 function drawOnChange(draw) {
   let last = agentKey(agent);
   return (a, force = false) => {  // force: something on the page itself changed (e.g. the red-light object)
@@ -2334,9 +2507,9 @@ Object.assign(T.de, {
   redShows: "Rotlicht zeigt", "redMode.frame": "Rahmen", "redMode.contour": "Konturen", redObject: "Objekt",
   redAll: "alle Objekte", markOne: "Nur dieses Objekt lasern", markedOneOk: "{obj} gelasert. Der Auftrag bleibt geladen.",
   markOneHint: "Lasert nur {obj}. Der Auftrag bleibt geladen und gilt danach nicht als gelasert.",
-  pensOffBtn: "Stifte ausschalten …", pensOffTitle: "Stifte für diesen Durchgang ausschalten",
-  pensOffHint: "Objekte mit einem ausgeschalteten Stift werden nicht gelasert (z. B. ein Logo, das schon auf dem Teil ist). Gilt nur für diesen Durchgang; das Rotlicht geht dabei aus.",
-  pensOffRun: "Für diesen Durchgang ausgeschaltet: Stift {list}", pensOffSet: "Stifte übernommen.", pensOffAll: "Mindestens ein Stift muss an bleiben.",
+  pensOffBtn: "Stifte ausschalten …", pensOffTitle: "Stifte für diesen Lauf ausschalten",
+  pensOffHint: "Objekte mit einem ausgeschalteten Stift werden nicht gelasert (z. B. ein Logo, das schon auf dem Teil ist). Gilt nur für diesen Lauf; das Rotlicht geht dabei aus.",
+  pensOffRun: "Für diesen Lauf ausgeschaltet: Stift {list}", pensOffSet: "Stifte übernommen.", pensOffAll: "Mindestens ein Stift muss an bleiben.",
 });
 Object.assign(T.en, {
   redShows: "Red light shows", "redMode.frame": "Frame", "redMode.contour": "Shapes", redObject: "Object",
@@ -2427,7 +2600,7 @@ function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, ex
   const canClose = agent && agent.door_close_supported;
   const ready = loadedHere && ["Loaded", "Preview"].includes(st);
   return `<div class="card flow"><h2>${t("flowTitle")}</h2><ol>
-      <li class="${loadedHere ? "done" : "now"}"><button id="bLoad" ${loadDisabled ? "disabled" : ""}>${loadedHere ? t("loaded") : t("stepLoad")}</button>${extraLoad}</li>
+      <li class="${loadedHere ? "done" : "now"}"><button id="bLoad" ${loadDisabled ? "disabled" : ""} ${loadedHere ? 'data-loaded="1"' : ""}>${loadedHere ? t("loadedReload") : t("stepLoad")}</button>${extraLoad}</li>
       <li class="${door === false ? "done" : loadedHere ? "now" : ""}">
         ${canClose ? `<button id="bDoor" ${!agent || st === "Marking" ? "disabled" : ""}>${t("closeDoor")}</button>` : `<span>${t("stepDoorHand")}</span>`}
         <span class="hint doorline"><i class="dot ${door === false ? "go" : door ? "stop" : ""}"></i>${esc(doorText(agent))}</span></li>
@@ -2447,7 +2620,16 @@ function bindFlow({ load, markUrl, needsReason, st, templateId, pens = [] }) {
   refreshAlign();  // the page was drawn again after an agent change: follow it in the open window
   // Stop is never held back while an earlier Stop is on its way (no event passed: run() does not disable it).
   $("#bStop").onclick = () => run(() => api("POST", "/api/stop"))();
-  $("#bLoad").onclick = run(load);
+  $("#bLoad").onclick = run(async () => {
+    // Loading again puts the job back as the template has it: what was set for this run is gone.
+    const j = $("#bLoad").dataset.loaded && agent && agent.job;
+    const a = (j && j.align) || {};
+    if (j && (Object.keys(j.pens || {}).length || (j.pens_off || []).length || a.dx || a.dy || a.angle
+              || st === "Preview")) {
+      if (!(await ask({ title: t("reloadQ"), body: t("reloadBody"), okLabel: t("reloadOk") }))) return;
+    }
+    await load();
+  });
   if ($("#bDoor")) $("#bDoor").onclick = run(() => api("POST", "/api/door/close"));
   $("#bRed").onclick = run(() => (st === "Preview" ? api("POST", "/api/preview/stop")
     : api("POST", "/api/preview/start", { mode: redPick.mode, entity: redPick.entity || "" })));
@@ -2496,31 +2678,44 @@ async function viewBatch(id) {
       alignOk: !!(agent && agent.layout_supported),
       pensOk: !!(agent && agent.pen_adjust && (b.template.pen_adjust || []).length),
     }) : `<div class="card"><p>${t("notStation")}</p></div>`;
-    main.innerHTML = `${laserBanner()}
+    const slotValues = (j) => {  // as on the job page
+      const sl = loadedHere && (agent.job.slots || []).find((x) => x.key === String(j.id));
+      return sl ? sl.values : j.current_values || j.values;
+    };
+    const stale = loadedHere && b.jobs.some((j) => {
+      const sl = (agent.job.slots || []).find((x) => x.key === String(j.id));
+      return sl && j.current_values && !sameValues(sl.values, j.current_values);
+    });
+    main.innerHTML = `${laserBanner()}${station ? staleHtml(stale) : ""}
       ${allDone ? `<div class="warn">${t("runDone")} ${b.next_batch_id ? `<a href="#/batch/${b.next_batch_id}">${t("nextRun")}</a>` : ""}</div>` : ""}
       ${agent && agent.stop_supported === false ? `<div class="warn bad">${t("noStop")}</div>` : ""}
       <div class="work"><div>
         <div class="card"><div class="jobhead"><h1>${t("runOf")} ${b.id}</h1><span class="muted">${b.jobs.length} ${t("plates")}</span></div>
           <p class="muted">${t("template")}: ${esc(b.template.name)} v${b.template.version}, ${b.layout.cols} × ${b.layout.rows},
             ${esc(b.layout.plate.w)} × ${esc(b.layout.plate.h)} mm</p>
-          ${loadedHere ? `<img class="preview" src="/api/batches/${b.id}/preview?ts=${Date.now()}" alt="${t("preview")}">` : `<div class="preview-empty">${t("previewAfterLoad")}</div>`}
+          ${loadedHere ? `<img class="preview" src="/api/batches/${b.id}/preview?ts=${previewTs(agent)}" alt="${t("preview")}">` : `<div class="preview-empty">${t("previewAfterLoad")}</div>`}
           <table style="margin-top:14px"><thead><tr><th>${t("slot")}</th><th>${t("order")}</th><th>${t("values")}</th><th>${t("status")}</th></tr></thead><tbody>
           ${b.jobs.map((j) => `<tr><td><b>${j.slot + 1}</b>${loadedHere && !loadedKeys.includes(String(j.id)) ? ' <span class="muted">–</span>' : ""}</td>
             <td><a href="#/job/${j.id}">${esc(j.order_no || "#" + j.id)} ${esc(j.position || "")}</a></td>
-            <td><span class="val">${esc(Object.values(j.values).join(" | "))}</span>${Object.entries(j.validation).map(([k, v]) => `<div class="err">${esc(k)}: ${esc(v.join(", "))}</div>`).join("")}</td>
+            <td><span class="val">${esc(Object.values(slotValues(j)).join(" | "))}</span>${Object.entries(j.validation).map(([k, v]) => `<div class="err">${esc(k)}: ${esc(v.join(", "))}</div>`).join("")}</td>
             <td>${chip(j.status)}</td></tr>`).join("")}</tbody></table>
         </div>
         <div id="camSlot"></div>
       </div>${flow}</div>`;
     placeCamDock();
     if (!station) return;
+    if ($("#bReload")) $("#bReload").onclick = run(() => loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: $("#inclM").checked }));
     $("#inclM").onchange = () => draw();
     bindFlow({ load: () => loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: $("#inclM").checked }),
       markUrl: `/api/batches/${b.id}/mark`, needsReason: anyMarked, st, templateId: b.template.id, pens: b.template.pen_adjust || [] });
   };
 
   current.onAgent = drawOnChange(draw);  // not on every input change: the preview would flicker
-  current.onData = run(async () => { const nb = await api("GET", "/api/batches/" + id); if (left(here)) return; b = nb; draw(); });
+  current.onData = run(async () => {  // only when this run changed (see viewJob)
+    const nb = await api("GET", "/api/batches/" + id);
+    if (left(here) || JSON.stringify(nb) === JSON.stringify(b)) return;
+    b = nb; draw();
+  });
   current.onAttempt = run(async (ev) => {
     if (ev.job_id !== key || !ev.finished) return;
     await new Promise((r) => setTimeout(r, 500));
@@ -2537,7 +2732,8 @@ async function viewBatch(id) {
     } else toast(`${ev.result === "stopped" ? t("stopped") : t("failed")}: ${res.join(", ")}`, 8000, true);
   });
   draw();
-  const otherLoaded = agent && agent.state === "Loaded" && (!agent.job || agent.job.job_id !== key);
+  const otherLoaded = agent && agent.state === "Loaded" && (!agent.job || agent.job.job_id !== key
+    || b.jobs.some((j) => { const sl = (agent.job.slots || []).find((x) => x.key === String(j.id)); return sl && !sameValues(sl.values, j.current_values || j.values); }));
   if (station && agent && (agent.state === "Idle" || otherLoaded) && !b.jobs.every((j) => ["Marked", "Cancelled"].includes(j.status))
       && !b.jobs.some((j) => Object.keys(j.validation).length)) {
     run(() => loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: false }, { auto: true }))();
@@ -2550,6 +2746,7 @@ const ORDER_ST = ["review", "hold", "ready", "progress", "done"];
 // The order status is taken out for now: every open order is in the queue (ORDER_STATUS_ON in
 // backend/service.py). true here and there brings back the selectors and the filter.
 const ORDER_STATUS_ON = false;
+const USER_ROLES = ["viewer", "operator", "admin"];  // as auth.ROLES
 
 async function viewOrders() {
   const here = current;
@@ -2560,6 +2757,7 @@ async function viewOrders() {
   const [parts, tpls] = await Promise.all([api("GET", "/api/parts"), activeTemplates()]);
   if (left(here)) return;
   let listSeq = 0;  // only the newest search draws the list
+  const pending = new Map();  // "ref\0column" -> {value, why}: typed, refused, not saved yet
   const tplNames = [...new Set(tpls.map((x) => x.name))].sort((a, b) => a.localeCompare(b));
   main.innerHTML = `<div class="card"><h2>${t("newOrder")}</h2>
       <div class="row oform">
@@ -2667,7 +2865,7 @@ async function viewOrders() {
     });
     await api("POST", "/api/source/orders", { order_no, part_type: $("#oPart").value.trim(), template_name,
       laser_date: $("#oDate").value || null, status: ORDER_STATUS_ON ? $("#oStatus").value : undefined, positions: Object.values(rows) });
-    toast("OK");
+    toast(t("saved"));
     $("#oNo").value = "";
     grid();
     list();
@@ -2679,7 +2877,7 @@ async function viewOrders() {
     fd.append("file", inp.files[0]);
     try {
       const rep = await api("POST", "/api/source/import", fd, true);
-      toast(`${t("imported")}: +${rep.created} / ~${rep.updated}` + (rep.skipped.length ? ` · ${rep.skipped.map((x) => x.line + ": " + x.reason).join("; ")}` : ""), 9000);
+      toast(`${t("imported")}: +${rep.created} / ~${rep.updated}` + (rep.skipped.length ? ` · ${rep.skipped.map((x) => x.line + ": " + (lang === "de" ? deMessage(String(x.reason)) : x.reason)).join("; ")}` : ""), 9000);
     } finally { inp.value = ""; }  // the same file can be picked again after fixing it
     list();
   });
@@ -2770,16 +2968,41 @@ async function viewOrders() {
       await list();  // a new part joins the dropdowns; the order's part may now be mixed
     })));
     // Values are edited in place: saved when the field is left, logged like every change.
+    // A value refused (e.g. the position is being marked) stays typed in, marked unsaved, and is
+    // sent again when the laser has finished or Enter is pressed: nothing typed is lost.
+    document.querySelectorAll("#olist .ival").forEach((inp) => {
+      const p = pending.get(inp.dataset.ref + "\u0000" + inp.dataset.col);
+      if (p !== undefined) { inp.value = p.value; inp.classList.add("unsaved"); inp.title = p.why; }
+    });
+    document.querySelectorAll("#olist .ival").forEach((inp) => (inp.onkeydown = (e) => {
+      if (e.key === "Enter" && inp.classList.contains("unsaved")) inp.onchange();
+    }));
     document.querySelectorAll("#olist .ival").forEach((inp) => (inp.onchange = run(async () => {
       const x = byRef.get(inp.dataset.ref);
+      const key = inp.dataset.ref + "\u0000" + inp.dataset.col;
       let out;
       try {
         // Only this field: what others changed meanwhile in the same position stays.
         out = await api("PATCH", "/api/source/items/values", { ref: x.ref, values: { [inp.dataset.col]: inp.value } });
       } catch (e) {
-        inp.value = x.values[inp.dataset.col] || "";
+        // Only while the position is being marked: afterwards it is sent again. Any other refusal
+        // (e.g. marked meanwhile: its values are fixed now) puts the stored value back.
+        if (e.status === 409 && /is being marked right now/.test((e.data && e.data.error) || "")) {
+          e.message += " " + t("cellKept");
+          pending.set(key, { value: inp.value, why: e.message });
+          inp.classList.add("unsaved");
+          inp.title = e.message;
+        } else {
+          inp.value = x.values[inp.dataset.col] || "";
+          pending.delete(key);
+          inp.classList.remove("unsaved");
+          inp.removeAttribute("title");
+        }
         throw e;
       }
+      pending.delete(key);
+      inp.classList.remove("unsaved");
+      inp.removeAttribute("title");
       x.values = out.values;
       inp.closest("tr").querySelectorAll(".ival").forEach((i) => { if (i !== inp && document.activeElement !== i) i.value = x.values[i.dataset.col] || ""; });
       inp.closest("tr").querySelectorAll(".ival").forEach((i) => (i.className = "ival " + cellCls(x, i.dataset.col)));
@@ -2812,11 +3035,13 @@ async function viewOrders() {
       await list();  // its columns may change
     })));
     document.querySelectorAll(".tog").forEach((bt) => (bt.onclick = run(async () => {
+      // Closing takes the position out of the queue: asked first. Opening again is harmless.
+      if (bt.dataset.open !== "1" && !(await ask({ title: tf("closeQ", { ref: bt.dataset.ref }), body: t("closeBody"), okLabel: t("close") }))) return;
       await api("POST", `/api/source/items/open?ref=${encodeURIComponent(bt.dataset.ref)}&open=${bt.dataset.open === "1"}`);
       list();
     })));
     document.querySelectorAll(".delb").forEach((bt) => (bt.onclick = run(async () => {
-      if (!confirm(t("del") + " " + bt.dataset.ref + "?")) return;
+      if (!(await ask({ title: tf("delQ", { ref: bt.dataset.ref }), body: t("delBody"), okLabel: t("del"), danger: true }))) return;
       await api("DELETE", "/api/source/items?ref=" + encodeURIComponent(bt.dataset.ref));
       list();
     })));
@@ -2826,6 +3051,15 @@ async function viewOrders() {
   $("#fClosed").onchange = list;
   if (ORDER_STATUS_ON) $("#fStatus").onchange = list;
   current.onData = list;  // someone else changed something: show it
+  here.unsaved = () => !left(here) && pending.size > 0;
+  // The laser finished: the values kept while it marked are sent again.
+  let lastState = agent ? agent.state : null;
+  here.onAgent = (a) => {
+    const was = lastState;
+    lastState = a ? a.state : null;
+    if (left(here) || !pending.size || was !== "Marking" || lastState === "Marking") return;
+    document.querySelectorAll("#olist .ival.unsaved").forEach((inp) => inp.onchange());
+  };
   fillTpl();
   grid();
   await list();
@@ -2837,7 +3071,8 @@ async function viewManual() {
   if (left(here)) return;
   const active = data.templates.filter((x) => x.active);
   const main = $("#main");
-  main.innerHTML = `<div class="card"><h1>${t("manual")}</h1>
+  main.innerHTML = `<p><a href="#/queue">← ${t("nav.queue")}</a></p><div class="card"><h1>${t("manual")}</h1>
+    ${active.length ? "" : `<p class="err">${t("noActiveTpl")}</p>`}
     <div class="row"><select id="tpl">${active.map((x) => `<option value="${x.id}">${esc(x.name)} v${x.version}</option>`).join("")}</select>
     <input id="ord" placeholder="${t("order")}"></div><div id="flds" style="margin-top:12px"></div>
     <button class="primary" id="mk" style="margin-top:12px">${t("create_job")}</button></div>`;
@@ -2884,7 +3119,10 @@ async function viewJob(id) {
       pensOk: !!(agent && agent.pen_adjust && (job.template.pen_adjust || []).length),
       oneObjOk: job.status !== "Unknown",
     }) : `<div class="card"><p>${t("notStation")}</p>${cancel}</div>`;
-    main.innerHTML = `${laserBanner()}
+    const stale = loadedHere && job.current_values && !sameValues(agent.job.values, job.current_values);
+    // What the laser holds, or what loading would take: not the values stored when the page opened.
+    const shown = loadedHere ? agent.job.values : job.current_values || job.values;
+    main.innerHTML = `${laserBanner()}${station ? staleHtml(stale) : ""}
       ${job.status === "Unknown" ? `<div class="warn">${t("unknown")}<div class="row">
         <button id="resM">${t("wasMarked")}</button><button id="resF">${t("wasNotMarked")}</button></div></div>` : ""}
       ${job.already_marked ? `<div class="warn">${t("alreadyMarked")}</div>` : ""}
@@ -2892,8 +3130,8 @@ async function viewJob(id) {
       <div class="work"><div>
         <div class="card"><div class="jobhead"><h1>${esc(job.order_no || "#" + job.id)}${job.position ? " / " + esc(job.position) : ""}</h1>${chip(job.status)}</div>
           <p class="muted">${t("template")}: ${esc(job.template.name)} v${job.template.version}${job.manual ? ", " + t("manual") : ""}</p>
-          ${loadedHere ? `<img class="preview" src="/api/jobs/${job.id}/preview?ts=${Date.now()}" alt="${t("preview")}">` : `<div class="preview-empty">${t("previewAfterLoad")}</div>`}
-          <table class="values">${job.fields.filter((f) => f.source_column).map((f) => `<tr><th>${esc(f.object_name)}</th><td><span class="val">${esc(job.values[f.object_name])}</span>
+          ${loadedHere ? `<img class="preview" src="/api/jobs/${job.id}/preview?ts=${previewTs(agent)}" alt="${t("preview")}">` : `<div class="preview-empty">${t("previewAfterLoad")}</div>`}
+          <table class="values">${job.fields.filter((f) => f.source_column).map((f) => `<tr><th>${esc(f.object_name)}</th><td><span class="val">${esc(shown[f.object_name])}</span>
             ${(job.validation[f.object_name] || []).map((e) => `<div class="err">${esc(e)}</div>`).join("")}</td></tr>`).join("")}</table>
         </div>
         <div id="camSlot"></div>
@@ -2902,19 +3140,33 @@ async function viewJob(id) {
       </div>${flow}</div>`;
 
     placeCamDock();
+    if ($("#bReload")) $("#bReload").onclick = run(() => loadOnLaser(`/api/jobs/${job.id}/load`));
     if (station) {
       bindFlow({ load: () => loadOnLaser(`/api/jobs/${job.id}/load`), markUrl: `/api/jobs/${job.id}/mark`,
         needsReason: job.already_marked, st, templateId: job.template.id, pens: job.template.pen_adjust || [] });
     }
-    if ($("#bCancel")) $("#bCancel").onclick = run(async () => { job = await api("POST", `/api/jobs/${job.id}/cancel`); draw(); });
-    if ($("#resM")) {
-      $("#resM").onclick = run(async () => { job = await api("POST", `/api/jobs/${job.id}/resolve`, { result: "marked" }); draw(); });
-      $("#resF").onclick = run(async () => { job = await api("POST", `/api/jobs/${job.id}/resolve`, { result: "failed" }); draw(); });
-    }
+    // Each of these is on record at once and cannot be taken back here: asked first.
+    if ($("#bCancel")) $("#bCancel").onclick = run(async () => {
+      if (!(await ask({ title: t("cancelQ"), body: t("cancelBody"), okLabel: t("cancelJob"), danger: true, cancelLabel: t("keepJob") }))) return;
+      job = await api("POST", `/api/jobs/${job.id}/cancel`); draw();
+    });
+    const resolve = (result) => run(async () => {
+      const marked = result === "marked";
+      if (!(await ask({ title: marked ? t("wasMarked") + "?" : t("wasNotMarked") + "?", body: t("resolveBody"),
+        okLabel: marked ? t("wasMarked") : t("wasNotMarked") }))) return;
+      job = await api("POST", `/api/jobs/${job.id}/resolve`, { result }); draw();
+    });
+    if ($("#resM")) { $("#resM").onclick = resolve("marked"); $("#resF").onclick = resolve("failed"); }
   };
 
   current.onAgent = drawOnChange(draw);  // not on every input change: the preview would flicker
-  current.onData = run(async () => { const nj = await api("GET", "/api/jobs/" + id); if (left(here)) return; job = nj; draw(); });
+  // Only when this job changed (or its position's values): other changes elsewhere must not
+  // redraw the station's page under the operator's finger.
+  current.onData = run(async () => {
+    const nj = await api("GET", "/api/jobs/" + id);
+    if (left(here) || JSON.stringify(nj) === JSON.stringify(job)) return;
+    job = nj; draw();
+  });
   current.onAttempt = run(async (ev) => {
     if (ev.job_id !== String(job.id) || !ev.finished) return;
     // The back-end logs the result before acking; give it a moment, then reload.
@@ -2942,19 +3194,29 @@ async function viewJob(id) {
       changes = []; if (current === here) draw();
     });
   }
-  // On the station, load the job at once so the preview shows.
-  const otherLoaded = agent && agent.state === "Loaded" && (!agent.job || agent.job.job_id !== String(job.id));
+  // On the station, load the job at once so the preview shows; also when this job is on the laser
+  // with values the order no longer has (changed in the office after it was loaded).
+  const otherLoaded = agent && agent.state === "Loaded" && (!agent.job || agent.job.job_id !== String(job.id)
+    || !sameValues(agent.job.values, job.current_values || job.values));
   if (station && agent && (agent.state === "Idle" || otherLoaded) && !Object.keys(job.validation).length
       && ["Open", "Failed", "Marked"].includes(job.status)) {
     run(() => loadOnLaser(`/api/jobs/${job.id}/load`, undefined, { auto: true }))();
   }
 }
 
+// The values on the laser and the job's: the same strings, field by field.
+function sameValues(a, b) {
+  a = a || {}; b = b || {};
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => String(a[k] ?? "") === String(b[k] ?? ""));
+}
+
 function attemptsTable(rows) {
   if (!rows.length) return `<p class="muted">—</p>`;
   return `<table><thead><tr><th>${t("time")}</th><th>${t("order")}</th><th>${t("operator")}</th><th>${t("result")}</th><th>${t("values")}</th><th>${t("duration")}</th><th>${t("note")}</th></tr></thead><tbody>
     ${rows.map((a) => `<tr><td>${fmtTime(a.started_at)}</td><td>${esc(a.order_no || "")} ${esc(a.position || "")}</td><td>${esc(a.operator)}</td>
-      <td>${a.result ? chip(a.result) : `<span class="badge b-Unknown">${t("open")}</span>`}</td>
+      <td>${!a.result ? `<span class="badge b-Unknown">${t("open")}</span>`
+        : a.result === "failed" && /^not fired/.test(a.note || "") ? `<span class="badge b-Open">${esc(jsLabel("not_fired"))}</span>`  // the laser never reached it
+        : chip(a.result)}</td>
       <td><span class="val">${esc(Object.values(a.values_marked).join(" | "))}</span></td><td>${a.duration_ms != null ? (a.duration_ms / 1000).toFixed(1) + " s" : ""}</td>
       <td>${esc([a.remark_reason, a.note, a.agent_error].filter(Boolean).join("; "))}</td></tr>`).join("")}</tbody></table>`;
 }
@@ -3004,15 +3266,18 @@ async function viewHistory(tab) {
   main.innerHTML = `${historyTabs("marks")}<div class="card"><form id="hf" class="row">
       <label>${t("from")} <input type="date" name="date_from"></label><label>${t("to")} <input type="date" name="date_to"></label>
       <input name="order" placeholder="${t("order")}"><input name="operator" placeholder="${t("operator")}">
-      <select name="result"><option value="">${t("result")}: ${t("any")}</option><option>marked</option><option>failed</option><option>stopped</option><option value="open">${t("open")}</option></select>
+      <select name="result"><option value="">${t("result")}: ${t("any")}</option>${["marked", "failed", "stopped"].map((r) => `<option value="${r}">${esc(jsLabel(r))}</option>`).join("")}<option value="open">${t("open")}</option></select>
       <button class="primary">${t("filter")}</button><a class="btn" id="csv" style="display:inline-flex;align-items:center">${t("csv")}</a></form></div>
     <div class="card" id="hres"></div>`;
   const query = () => new URLSearchParams([...new FormData($("#hf")).entries()].filter(([, v]) => v)).toString();
+  let seq = 0;
   const load = run(async () => {
-    const rows = await api("GET", "/api/history?" + query());
-    if (!$("#hres")) return;
-    $("#hres").innerHTML = attemptsTable(rows);
-    $("#csv").href = "/api/history?format=csv&" + query();
+    const my = ++seq, qs = query();
+    const rows = await api("GET", "/api/history?" + qs);
+    if (!$("#hres") || my !== seq) return;  // only the newest answer: an older search may arrive last
+    $("#hres").innerHTML = !rows.length ? `<p class="muted">${t("noHistory")}</p>`
+      : (rows.more ? `<p class="muted">${tf("historyCut", { n: rows.length })}</p>` : "") + attemptsTable(rows);
+    $("#csv").href = "/api/history?format=csv&" + qs;
   });
   $("#hf").onsubmit = (e) => { e.preventDefault(); load(); };
   await load();
@@ -3034,9 +3299,11 @@ async function viewChanges() {
     ["user", "subject"].forEach((k) => { const v = String(f.get(k) || "").trim(); if (v) p.set(k, v); });
     return p.toString();
   };
+  let seq = 0;
   const load = run(async () => {
+    const my = ++seq;
     const rows = await api("GET", "/api/changes?" + query());
-    if (!$("#cres")) return;
+    if (!$("#cres") || my !== seq) return;  // only the newest answer
     $("#cres").innerHTML = changesTable(rows);
     $("#csv").href = "/api/changes.csv?" + query();
   });
@@ -3049,7 +3316,7 @@ async function viewChanges() {
 // [badge class, text] for a template version.
 function tplState(tp) {
   if (tp.active) return ["Marked", t("tplStateActive")];
-  if (!tp.fields_read) return ["Unknown", t("fieldsPending")];
+  if (!tp.fields_read) return tp.read_error ? ["Failed", t("fileUnreadable")] : ["Unknown", t("fieldsPending")];
   const n = Object.keys(tp.problems || {}).length;
   return n ? ["Failed", tf("tplStateOpen", { n })] : ["Open", t("tplStateReady")];
 }
@@ -3060,7 +3327,8 @@ async function uploadTemplate(form) {
   const r = out.import_report;
   if (r) toast(`${t("imported")}: ${r.from}, ${out.name} v${out.version}`
     + (r.objects_not_in_package.length ? `; ${r.objects_not_in_package.join(", ")}: ${t("notInPackage")}` : "")
-    + (r.package_fields_not_in_ezd.length ? `; ${r.package_fields_not_in_ezd.join(", ")}: ${t("notInEzd")}` : ""), 9000);
+    + (r.package_fields_not_in_ezd.length ? `; ${r.package_fields_not_in_ezd.join(", ")}: ${t("notInEzd")}` : "")
+    + (r.fields_pending ? `; ${t("pkgFieldsLater")}` : ""), 9000);
   if (out.renamed && out.renamed.length) toast(tf("renamedToast", { names: out.renamed.join(", ") }), 9000);
   location.hash = "#/templates/" + out.id;
 }
@@ -3122,7 +3390,7 @@ function fieldProblem(f, probs) {
 function generalProblems(tp) {
   const p = tp.problems || {}, out = [];
   if (p.file) out.push(/missing/.test(p.file) ? t("probFileMissing") : t("probFileChanged"));
-  if (p.fields) out.push(tp.fields_read ? t("noFields") : t("fieldsPendingHint"));
+  if (p.fields) out.push(tp.fields_read ? t("noFields") : tp.read_error ? tf("fileUnreadableHint", { why: tp.read_error }) : t("fieldsPendingHint"));
   const nf = Object.keys(p).filter((k) => !["file", "fields"].includes(k)).length;
   if (nf) out.push(tf("probFields", { n: nf }));
   return out;
@@ -3164,7 +3432,7 @@ async function viewTemplate(id) {
       <section class="card">${stepHead(1, "tplStep1")}
         <p><span class="val">${esc(tp.ezd_file)}</span> <span class="muted small-text">(${esc(tp.file_hash.slice(0, 12))})</span></p>
         ${probs.file ? `<div class="warn bad">${esc(/missing/.test(probs.file) ? t("probFileMissing") : t("probFileChanged"))}</div>` : ""}
-        ${tp.fields_read ? "" : `<div class="warn">${esc(t("fieldsPendingHint"))}</div>`}
+        ${tp.fields_read ? "" : `<div class="warn">${esc(t("fieldsPendingHint"))}${tp.activate_when_read ? " " + esc(t("activatesWhenRead")) : ""}</div>`}
         ${insp.renamed && insp.renamed.length ? `<p class="muted small-text">${esc(tf("renamedNote", { names: insp.renamed.join(", ") }))}${insp.original ? " " + esc(tf("originalKept", { file: insp.original })) : ""}</p>` : ""}
         ${insp.naming ? `<div class="warn">${esc(tf("namingFailed", { msg: insp.naming }))}</div>` : ""}
         <div class="row"><button id="reread" class="small">${tp.fields_read ? t("reread") : t("readFields")}</button>
@@ -3214,6 +3482,7 @@ async function viewTemplate(id) {
   };
 
   let dirty = false;
+  here.unsaved = () => !left(here) && dirty;  // leaving the page asks first
   main.oninput = (e) => { if (e.target.closest(".tpledit") && !e.target.closest("#pf")) { dirty = true; $("#dirty").textContent = t("unsaved"); } };
   const collect = () => {
     const confirmed = $("#confirmVar") && $("#confirmVar").checked;
@@ -3243,7 +3512,10 @@ async function viewTemplate(id) {
     try {
       if (tp.active) toast(t("saved"));
       else {
-        try { await api("POST", `/api/templates/${tp.id}/activate`); toast(t("savedActivated")); }
+        try {
+          const out = await api("POST", `/api/templates/${tp.id}/activate`);
+          toast(out && !out.active && out.activate_when_read ? t("activatesWhenRead") : t("savedActivated"), 7000);
+        }
         catch (e) { if (e.status !== 422) throw e; toast(t("savedNotActive"), 6000); }
       }
     } finally { viewTemplate(tp.id); }
@@ -3429,12 +3701,14 @@ async function viewTplEdit(baseId) {
     check();
   };
   $("#edReset").onclick = () => viewTplEdit(baseId);
+  here.unsaved = () => !left(here) && ops().length > 0;  // leaving the page asks first
   $("#edSave").onclick = run(async () => {
     const list = ops();
     if (!list.length) return;
     await ensureConnected();
     const out = await api("POST", `/api/templates/${tp.id}/edit`, { ops: list });
     toast(tf("edDone", { name: out.name, v: out.version }), 8000);
+    here.unsaved = null;  // saved as the new version
     location.hash = "#/templates/" + out.id;
   });
 }
@@ -3813,7 +4087,7 @@ async function viewStation() {
   const here = current;
   const s = await api("GET", "/api/station");
   const users = isAdmin() ? await api("GET", "/api/users") : [];
-  if (s.agent !== undefined) agent = s.agent;
+  if (s.agent !== undefined) stationInfo(s);
   if (left(here)) return;  // the agent's answer was slow and the user went on
   const main = $("#main");
   const station = s.is_station;
@@ -3837,16 +4111,19 @@ async function viewStation() {
     <div class="grid2"><div class="card" id="boardBox"></div>${isAdmin() ? `<div class="card" id="burnBox"></div>` : ""}</div>
     <div class="card"><details><summary>${t("details")}</summary><div id="techBox" style="margin-top:12px"></div></details></div>
     ${isAdmin() ? `<div class="card"><h2>${t("users")}</h2><table><thead><tr><th>${t("user")}</th><th>${t("role")}</th><th></th></tr></thead><tbody>
-      ${users.map((u) => `<tr><td>${esc(u.username)}</td><td>${esc(u.role)}</td><td>${u.active ? "" : "inactive"}</td></tr>`).join("")}</tbody></table>
+      ${users.map((u) => `<tr${u.active ? "" : ' class="off"'}><td>${esc(u.username)}${u.active ? "" : ` <span class="badge b-Cancelled">${t("userOff")}</span>`}</td>
+        <td><select class="uRole" data-id="${u.id}" aria-label="${t("role")} ${esc(u.username)}">${USER_ROLES.map((r) => `<option value="${r}" ${r === u.role ? "selected" : ""}>${esc(t("roleName." + r))}</option>`).join("")}</select></td>
+        <td><button class="small uAct" data-id="${u.id}" data-name="${esc(u.username)}" data-on="${u.active ? 0 : 1}">${u.active ? t("userDisable") : t("userEnable")}</button></td></tr>`).join("")}</tbody></table>
+      <p class="muted small-text">${t("userOffHint")}</p>
       <form id="nu" class="row" style="margin-top:12px"><input name="u" placeholder="${t("user")}" aria-label="${t("user")}" required>
       <input name="p" type="password" placeholder="${t("password")}" aria-label="${t("password")}" minlength="8" required>
-      <select name="r" aria-label="${t("role")}"><option>viewer</option><option selected>operator</option><option>admin</option></select><button>${t("create")}</button></form></div>` : ""}`;
+      <select name="r" aria-label="${t("role")}">${USER_ROLES.map((r) => `<option value="${r}" ${r === "operator" ? "selected" : ""}>${esc(t("roleName." + r))}</option>`).join("")}</select><button>${t("create")}</button></form></div>` : ""}`;
 
   camStationCard(station);
 
   const drawLaser = (a) => {
     const state = a ? a.state : "unreachable";
-    const why = state === "Error" || !a ? explainError(a) : "";
+    const why = state === "Error" || !a ? explainError(a) : state === "Offline" ? offlineText(a) : "";
     $("#laserBox").innerHTML = `<h2>${t("laserPanel")}</h2>
       <div class="state-big">${towerHtml()}<div><b class="st-${esc(state)}">${esc(stLabel(state))}</b>
         <span class="muted">${a && a.job ? esc(t("template")) + ": " + esc(a.job.template) : ""}</span></div></div>
@@ -3858,7 +4135,7 @@ async function viewStation() {
       </div>`;
     setTower($("#laserBox .tower"), state);
     if ($("#sReconnect")) $("#sReconnect").onclick = reconnect;
-    if ($("#sRelease")) $("#sRelease").onclick = run(() => api("POST", "/api/station/disconnect"));
+    if ($("#sRelease")) $("#sRelease").onclick = run(releaseLaser);
   };
 
   const drawDoor = (a) => {
@@ -3976,7 +4253,8 @@ async function viewStation() {
       $("#burnBox").querySelectorAll(".bval").forEach((el) => { params[el.dataset.k] = Number(el.value); });
       if (!(await ask({ title: t("burnTitle"), body: tf("burnConfirm", { what: t("burn." + burnKind) }), okLabel: t("burnGo"), danger: true }))) return;
       const r = await api("POST", "/api/station/test-burn", { kind: burnKind, params });
-      toast(r.result === "stopped" ? t("burnStopped") : t("burnDone"));
+      if (r.result === "interrupted") toast(t("burnInterrupted"), 8000, true);  // the door opened: not done
+      else toast(r.result === "stopped" ? t("burnStopped") : t("burnDone"));
     });
   };
 
@@ -4001,6 +4279,17 @@ async function viewStation() {
     const yes = await ask({ title: tf("pulseAsk", { n: bit }), choices: [{ value: "no", label: t("noOther") }, { value: "yes", label: t("yesDoor"), cls: "primary" }] });
     if (yes === "yes") await saveSettings({ "laser.door_close_output_bit": bit, "laser.door_close_pulse_ms": ms });
   });
+  // Users are switched off, never deleted: their name stays readable in the history.
+  main.querySelectorAll(".uRole").forEach((sel) => (sel.onchange = run(async () => {
+    try { await api("PATCH", "/api/users/" + sel.dataset.id, { role: sel.value }); toast(t("saved")); }
+    finally { viewStation(); }  // refused (the last admin): show what is stored
+  })));
+  main.querySelectorAll(".uAct").forEach((b) => (b.onclick = run(async () => {
+    const on = b.dataset.on === "1";
+    if (!on && !(await ask({ title: tf("userDisableQ", { name: b.dataset.name }), body: t("userOffHint"), okLabel: t("userDisable"), danger: true }))) return;
+    await api("PATCH", "/api/users/" + b.dataset.id, { active: on });
+    viewStation();
+  })));
   if ($("#nu")) $("#nu").onsubmit = run(async (e) => {
     e.preventDefault();
     await api("POST", "/api/users", { username: e.target.u.value, password: e.target.p.value, role: e.target.r.value, language: lang });
@@ -4025,7 +4314,7 @@ Object.assign(T.de, {
   "burnHint.check_lines": "Das eingebaute Prüfmuster über das ganze Feld. Ohne die Lizenzfunktion der DLL passiert nichts.",
   "bp.x1": "x1", "bp.y1": "y1", "bp.x2": "x2", "bp.y2": "y2", "bp.x": "x", "bp.y": "y", "bp.ms": "Zeit ms", "bp.pen": "Stift",
   "bp.n": "je Reihe", "bp.pitch": "Abstand mm", "bp.half": "Arm mm",
-  burnGo: "Testbrand starten", burnConfirm: "{what} jetzt lasern? Ausschuss eingelegt, Tür zu?", burnDone: "Testbrand fertig.", burnStopped: "Testbrand gestoppt.",
+  burnGo: "Testbrand starten", burnConfirm: "{what} jetzt lasern? Ausschuss eingelegt, Tür zu?", burnDone: "Testbrand fertig.", burnStopped: "Testbrand gestoppt.", burnInterrupted: "Testbrand unterbrochen: die Tür ging auf. Teil prüfen, dann neu starten.",
   burnNoDoor: "Testbrand gesperrt: kein Tür-Eingang eingestellt. Erst oben bei „Eingänge“ die Tür finden und speichern.",
   burnDoorOpen: "Testbrand gesperrt: die Tür ist offen.",
 });
@@ -4046,7 +4335,7 @@ Object.assign(T.en, {
   "burnHint.check_lines": "The built-in check pattern over the whole field. Without the DLL's licence feature nothing happens.",
   "bp.x1": "x1", "bp.y1": "y1", "bp.x2": "x2", "bp.y2": "y2", "bp.x": "x", "bp.y": "y", "bp.ms": "time ms", "bp.pen": "pen",
   "bp.n": "per row", "bp.pitch": "pitch mm", "bp.half": "arm mm",
-  burnGo: "Start test burn", burnConfirm: "Mark {what} now? Scrap in place, door shut?", burnDone: "Test burn done.", burnStopped: "Test burn stopped.",
+  burnGo: "Start test burn", burnConfirm: "Mark {what} now? Scrap in place, door shut?", burnDone: "Test burn done.", burnStopped: "Test burn stopped.", burnInterrupted: "Test burn interrupted: the door opened. Check the part, then start again.",
   burnNoDoor: "Test burn locked: no door input set. First find the door under Inputs above and save it.",
   burnDoorOpen: "Test burn locked: the door is open.",
 });
@@ -4320,7 +4609,9 @@ async function viewSettings() {
   })));
   $("#search").onclick = run(async () => {
     $("#found").innerHTML = `<p class="muted">${t("setSearching")}</p>`;
-    const r = await api("POST", "/api/settings/search");
+    let r;
+    try { r = await api("POST", "/api/settings/search"); }
+    catch (e) { if ($("#found")) $("#found").innerHTML = `<p class="err">${esc(e.message)}</p>`; throw e; }
     if (!$("#found")) return;
     const cands = r.candidates.map((c, i) => `<tr><td><code>${esc(c.dir)}</code>
         ${i === 0 ? `<span class="badge b-Marked">${t("setBest")}</span>` : ""}${c.running ? ` <span class="badge b-Open">${t("setRunning")}</span>` : ""}</td>
@@ -4353,6 +4644,8 @@ async function viewSettings() {
     if (r && !r.disabled) r.classList.add("primary");
   });
   $("#restart").onclick = run(async () => {
+    const busy = agent && agent.state === "Marking";
+    if (!(await ask({ title: t("restartQ"), body: busy ? t("restartBusy") : t("restartBody"), okLabel: t("setRestart"), danger: busy }))) return;
     await api("POST", "/api/restart");
     current = {};
     main.innerHTML = `<div class="card"><p>${t("setRestarting")}</p></div>`;
@@ -4464,7 +4757,13 @@ const pageBusy = () => {
 setInterval(async () => {
   if (!me || document.hidden) return;
   let r;
-  try { r = (await (await fetch("/api/rev")).json()).rev; } catch (e) { return; }
+  try {
+    const res = await fetch("/api/rev");
+    if (res.status === 401) return signedOut();  // e.g. session ended: not only at the next click
+    if (!res.ok) throw new Error(String(res.status));
+    r = (await res.json()).rev;
+  } catch (e) { setPortalLost(true); return; }
+  setPortalLost(false);
   if (r == null) return;
   if (seenRev === null || !current.onData) { seenRev = r; return; }
   if (r === seenRev || pageBusy()) return;
@@ -4473,6 +4772,7 @@ setInterval(async () => {
 }, 4000);
 
 const route = run(async () => {
+  shownHash = location.hash;
   if (!me) return renderLogin();
   stopAllCams();  // the live pictures of the page left
   current = {};
@@ -4482,6 +4782,7 @@ const route = run(async () => {
   if (view === "job" && arg) await viewJob(arg);
   else if (view === "batch" && arg) await viewBatch(arg);
   else if (view === "orders" && isOperator()) await viewOrders();
+  else if (view === "manual" && isOperator()) await viewManual();
   else if (view === "history") await viewHistory(arg);
   else if (view === "templates" && isAdmin() && arg === "dxf") await viewDxf(arg2);
   else if (view === "templates" && isAdmin() && arg === "edit") await viewTplEdit(arg2);
@@ -4496,15 +4797,43 @@ const route = run(async () => {
 async function boot() {
   try {
     me = await api("GET", "/api/me");
-  } catch (e) { return; }
+  } catch (e) {
+    // 401: the sign-in form is up. Anything else: the portal is not there (yet), e.g. the station's
+    // browser started before the program: say so and try again, instead of an empty page.
+    if (e.message !== "401") {
+      $("#main").innerHTML = `<div class="card"><p>${esc(t("noPortal"))}</p></div>`;
+      setTimeout(boot, 3000);
+    }
+    return;
+  }
   if (!localStorage.getItem("lang")) lang = me.language || "de";
   startEvents();
-  try { agent = (await api("GET", "/api/station")).agent; } catch (e) { agent = null; }
+  try { stationInfo(await api("GET", "/api/station")); } catch (e) { agent = null; }
   await loadCam();
   route();
 }
 
-window.addEventListener("hashchange", route);
+// Leaving a page with edits not saved (template fields, the template editor) asks first. The address
+// goes back to the page until it is answered, so the page and the address always agree.
+let shownHash = location.hash, revertingHash = false;
+window.addEventListener("hashchange", async () => {
+  if (revertingHash) { revertingHash = false; return; }
+  const u = current.unsaved;
+  if (u && u()) {
+    const to = location.hash;
+    revertingHash = true;
+    location.hash = shownHash;
+    if (!(await ask({ title: t("leaveQ"), body: t("leaveBody"), okLabel: t("leaveOk"), cancelLabel: t("leaveStay"), danger: true }))) return;
+    current.unsaved = null;
+    location.hash = to;
+    return;
+  }
+  route();
+});
+window.addEventListener("beforeunload", (e) => {
+  const u = current.unsaved;
+  if (u && u()) { e.preventDefault(); e.returnValue = ""; }  // the browser asks in its own words
+});
 $("#logout").onclick = run(async () => {
   await api("POST", "/api/logout");
   me = null; current = {};

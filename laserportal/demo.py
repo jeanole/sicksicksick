@@ -33,10 +33,9 @@ MARKER = ".sickshitserver-demo"
 def main(root: str = "demo-data", open_browser: bool = False) -> None:
     ROOT = os.path.abspath(root)
     marker = os.path.join(ROOT, MARKER)
-    demo_files = {MARKER, "templates", "logs", "portal.sqlite", "portal.sqlite-wal", "portal.sqlite-shm",
-                  "demo_logo.dxf"}
-    if os.path.isdir(ROOT) and not os.path.isfile(marker) and not set(os.listdir(ROOT)) <= demo_files:
-        # Rebuilt on every start: never delete a folder the demo did not make.
+    if os.path.isdir(ROOT) and not os.path.isfile(marker) and os.listdir(ROOT):
+        # Rebuilt on every start: never delete a folder the demo did not make. Not even one that only
+        # holds portal.sqlite, templates and logs: that is exactly what the real data folder holds.
         raise SystemExit("%s is not a demo folder (no %s in it): choose another --dir" % (ROOT, MARKER))
     shutil.rmtree(ROOT, ignore_errors=True)
     tdir = os.path.join(ROOT, "templates")

@@ -351,11 +351,10 @@ def test_failed_dxf_import_leaves_no_file_that_blocks_the_next(portal, monkeypat
 
     monkeypatch.setattr(ctl.driver, "load_ezd", load)
     r = c.post("/api/templates/dxf", data=dxf_form(base["id"]), files={"file": ("l.dxf", make_dxf())})
-    assert r.status_code == 502
+    # The new file's error, not a laser fault: the laser stays ready.
+    assert r.status_code == 422 and ctl.status()["state"] == "Idle", r.text
     assert not os.path.exists(os.path.join(c.tdir, "plate_v2.ezd"))  # saved by the DLL, removed again
     monkeypatch.setattr(ctl.driver, "load_ezd", real_load)
-    ctl.reset()
-    ctl.connect()
     # A file left behind anyway (e.g. the DLL saved it after a hang): the portal clears it first.
     with open(os.path.join(c.tdir, "plate_v2.ezd"), "wb") as f:
         f.write(b"half")

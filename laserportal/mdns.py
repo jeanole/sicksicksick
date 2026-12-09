@@ -7,6 +7,9 @@ the PC's own name, http://LASERPC, works through Windows name resolution).
 Only A records (IPv4) are answered. The address given is the laser PC's address on the network
 card the question came in on (found by asking the routing table which local address reaches
 the asker), so a PC with several cards (WLAN, LAN, WSL, VPN) still answers with one that works.
+
+Answers go out from port 5353, the socket the questions come in on: RFC 6762 section 6 says a
+response from any other port must be ignored, and Linux (Avahi, systemd-resolved) and macOS do.
 """
 
 import logging
@@ -128,7 +131,8 @@ class Responder:
             self.host = self.host[:-6]
         self.fqdn = self.host + ".local"
         self._sock: Optional[socket.socket] = None
-        self._out: Optional[socket.socket] = None
+        self._out: Optional[socket.socket] = None  # only if sending from port 5353 fails
+        self._send_lock = threading.Lock()  # IP_MULTICAST_IF and the send that uses it go together
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self.joined: Set[str] = set()
@@ -148,6 +152,10 @@ class Responder:
             s.close()
             raise OSError("could not join the mDNS group on any network card")
         s.settimeout(1.0)
+        try:
+            s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+        except OSError as e:
+            log.debug("mdns: cannot set the multicast TTL: %s", e)
         self._sock = s
         self._out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         self._out.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
@@ -181,12 +189,23 @@ class Responder:
                 pass
         self._sock = None
 
+    def _send(self, packet: bytes, addr: Tuple[str, int], via_ip: Optional[str] = None) -> None:
+        """Send from port 5353 (RFC 6762 6: other ports are ignored by Linux and macOS). Should
+        that socket refuse, from the spare socket, as before: Windows' resolver takes that too."""
+        with self._send_lock:
+            for sock in (self._sock, self._out):
+                if sock is None:
+                    continue
+                try:
+                    if via_ip is not None:
+                        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(via_ip))
+                    sock.sendto(packet, addr)
+                    return
+                except OSError as e:
+                    log.debug("mdns: send to %s via %s failed: %s", addr[0], via_ip or "-", e)
+
     def _send_multicast(self, packet: bytes, via_ip: str) -> None:
-        try:
-            self._out.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(via_ip))
-            self._out.sendto(packet, (GROUP, PORT))
-        except OSError as e:
-            log.debug("mdns: send via %s failed: %s", via_ip, e)
+        self._send(packet, (GROUP, PORT), via_ip)
 
     REJOIN_SECONDS = 30.0
 
@@ -245,11 +264,11 @@ class Responder:
                 return
             if sport != PORT:  # legacy unicast query (RFC 6762 6.7): reply to it directly, with its id
                 if qtype != TYPE_AAAA:  # nothing to say about IPv6 in that old format
-                    self._out.sendto(answer_packet(self.fqdn, ip, 10, qid, question=True), (src, sport))
+                    self._send(answer_packet(self.fqdn, ip, 10, qid, question=True), (src, sport))
                 return
             time.sleep(random.uniform(0.02, 0.12))  # RFC 6762 6: small random delay for shared answers
             shared = answer_packet(self.fqdn, ip, only_ipv4=True)  # also the answer to an IPv6 question
             self._send_multicast(shared, ip)
             if qclass & 0x8000:  # QU bit: the asker also wants a direct answer
-                self._out.sendto(shared, (src, sport))
+                self._send(shared, (src, sport))
             return

@@ -488,7 +488,7 @@ def test_move_to_another_template_refused_while_the_position_is_marking(env):
     try:
         resp = c.post("/api/plan/move", json={"refs": [r[0]], "template_name": "mat_plate", "run_index": 0,
                                                "scope": "once"})
-        assert resp.status_code == 409 and "without result" in resp.json()["error"]
+        assert resp.status_code == 409 and "being marked right now" in resp.json()["error"]
         assert c.get("/api/jobs/%d" % job["id"]).json()["status"] != "Cancelled"
         # Within its own group it may still move (nothing about the position changes).
         resp = c.post("/api/plan/move", json={"refs": [r[0]], "template_name": "tag_plate", "after_ref": r[1]})

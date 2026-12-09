@@ -169,3 +169,18 @@ def test_demo_never_deletes_a_folder_it_did_not_make(tmp_path):
     with pytest.raises(SystemExit):
         demo.main(str(tmp_path))
     assert keep.read_text(encoding="utf-8") == "keep me"
+
+
+def test_demo_never_deletes_a_real_data_folder(tmp_path):
+    """The real data folder holds just what the demo makes (portal.sqlite, templates, logs): only the
+    demo's marker file may make a folder the demo's to delete."""
+    from laserportal import demo
+
+    (tmp_path / "templates").mkdir()
+    (tmp_path / "templates" / "typenschild_v3.ezd").write_bytes(b"ezd")
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "portal.sqlite").write_bytes(b"db")
+    with pytest.raises(SystemExit, match="not a demo folder"):
+        demo.main(str(tmp_path))
+    assert (tmp_path / "portal.sqlite").read_bytes() == b"db"
+    assert (tmp_path / "templates" / "typenschild_v3.ezd").exists()

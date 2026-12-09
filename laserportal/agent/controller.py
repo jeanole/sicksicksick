@@ -33,7 +33,7 @@ from ..common import pens as pen_rules
 from ..common import states as S
 from ..common.preview import layout_svg, values_svg
 from ..common.validation import FieldSpec, validate_fields
-from .driver_host import DIED, HUNG, NOT_RUNNING
+from .driver_host import DIED, HUNG, LOAD_FAILED, NOT_RUNNING
 from .drivers.base import RED_LIGHT_MODES, TEST_TEXTS, Driver, DriverError
 
 log = logging.getLogger("laserportal.agent")
@@ -249,6 +249,9 @@ class Controller:
         self.door_close_pulse_ms = door_close_pulse_ms
         self.outputs: Optional[int] = None
         self.board_owner_check = board_owner_check
+        # The other program found holding the board at the last connect attempt (None: none found
+        # or not checked): the screens say then that SIC Laser PC has the laser, not "a fault".
+        self.board_owner: Optional[Dict] = None
         self.call_timeout = call_timeout
         self.keep_attempts = keep_attempts
         # Seconds per plate after which a mark that has not returned is ended (fault). Only needed
@@ -317,6 +320,8 @@ class Controller:
         self._cycle_unsupported_logged = False
         self.attempts: Dict[str, Attempt] = {}
         self._current_attempt: Optional[Attempt] = None
+        # Set while a test burn runs (it has no attempt): Stop repeats until it is set, as for a mark.
+        self._burn_done: Optional[threading.Event] = None
         self._stop_requested = False
         self._preview_stop = threading.Event()
         self._preview_future: Optional[concurrent.futures.Future] = None
@@ -772,6 +777,10 @@ class Controller:
         except ValueError as e:
             raise AgentError(422, str(e))
         with self._lock:
+            # Not under a running mark: a door or stop input assigned now would count as opened or
+            # pressed in the middle of it, and a good mark would be logged as failed.
+            if self.state == S.MARKING:
+                raise AgentError(409, "buttons and switches cannot be changed while marking: after the mark")
             self.io_signals = new
             self._track_door(self._inputs)
             # A newly assigned button counts once it was seen released: now, if the last reading
@@ -896,9 +905,11 @@ class Controller:
         the board has them (to see what the DLL itself switches around a mark) and sets the
         cycle-in-progress output when one is set up. Never fails the mark."""
         bit = self.cycle_output_bit
+        # Any exception, not only DriverError: without the driver process an access violation in
+        # the DLL comes as OSError, and from the mark's finally it would skip ending the attempt.
         try:
             before = self.driver.read_outputs()
-        except DriverError as e:
+        except Exception as e:  # noqa: BLE001
             if not self._cycle_unsupported_logged or bit is not None:
                 log.info("outputs %s: cannot be read (%s)%s", what, e,
                          "; cycle output %d NOT switched" % bit if bit is not None else "")
@@ -914,7 +925,7 @@ class Controller:
         try:
             self.driver.write_outputs(want)
             after = self.driver.read_outputs()
-        except DriverError as e:
+        except Exception as e:  # noqa: BLE001
             log.warning("cycle in progress %s: output %d could not be switched %s (%s); outputs were %s",
                         what, bit, "on" if high else "off", e, format(before, "016b"))
             return
@@ -1026,6 +1037,7 @@ class Controller:
                 "used_pens": None if job.used_pens is None else list(job.used_pens),
                 "pen_objects": {str(k): list(v) for k, v in job.pen_objects.items()}},
             "pen_adjust": self.pen_adjust,
+            "board_owner": None if self.board_owner is None else dict(self.board_owner),
             "layout_supported": getattr(self.driver, "layout_supported", False),
             "red_light_modes": list(getattr(self.driver, "red_light_modes", ("frame",))),
             "entity_supported": bool(getattr(self.driver, "entity_supported", False)),
@@ -1062,10 +1074,20 @@ class Controller:
     def connect(self) -> Dict:
         with self._lock:
             self._require(S.OFFLINE)
-            if self.board_owner_check is not None:
+        # Outside _lock: tasklist can take seconds, and status, Stop and the event stream need the
+        # lock meanwhile. The command lock (_serialised) keeps a second connect out.
+        if self.board_owner_check is not None:
+            try:
                 owner = self.board_owner_check()
-                if owner:
-                    raise AgentError(409, "%s is running; close it before connecting the agent" % owner)
+            except Exception as e:  # noqa: BLE001
+                # Not knowing is refused, not taken as "not running": two programs driving the board
+                # at once is what the check is there to prevent. A retry usually gets an answer.
+                log.warning("connect: cannot tell whether SIC Laser PC is running: %s", e)
+                raise AgentError(503, "cannot tell whether SIC Laser PC is running (%s); try again" % e)
+            self.board_owner = {"name": owner, "at": time.time()} if owner else None
+            if owner:
+                self._emit({"type": "state", **self.status()})
+                raise AgentError(409, "%s is running; close it before connecting the agent" % owner)
         self._dll(self.driver.initialise)
         self._set_state(S.IDLE)
         self.inputs = self._dll(self.driver.read_inputs)
@@ -1304,28 +1326,54 @@ class Controller:
 
         def work():
             try:
-                self.driver.load_ezd(path)
-                renamed, naming, original = [], None, None
-                if name_texts:
-                    try:
-                        renamed = self.driver.name_unnamed_texts("T")
-                        if renamed:
-                            original = self._keep_original(path)
-                            self.driver.save_ezd(path)
-                    except DriverError as e:
-                        # Naming and saving are file work: an error here says nothing about the board.
-                        log.warning("naming unnamed text objects of %s failed: %s", template, e)
-                        naming, renamed = str(e), []
-                        self.driver.load_ezd(path)  # what the file holds, not half-named objects
-                out = self._read_loaded()
-                out.update(renamed=renamed, naming=naming, original=original)
-                return out
+                try:
+                    return file_work()
+                except DriverError as e:
+                    err = self._file_error(e, template)
+                    if err is None:
+                        raise
+                    log.warning("reading %s failed: %s", template, e)
+                    return err
             finally:
                 if restore:
-                    restore()
+                    restore()  # a failure here is a fault: the job in the DLL is not the one loaded
+
+        def file_work():
+            self.driver.load_ezd(path)
+            renamed, naming, original = [], None, None
+            if name_texts:
+                try:
+                    renamed = self.driver.name_unnamed_texts("T")
+                    if renamed:
+                        original = self._keep_original(path)
+                        self.driver.save_ezd(path)
+                except DriverError as e:
+                    # Naming and saving are file work: an error here says nothing about the board.
+                    log.warning("naming unnamed text objects of %s failed: %s", template, e)
+                    naming, renamed = str(e), []
+                    self.driver.load_ezd(path)  # what the file holds, not half-named objects
+            out = self._read_loaded()
+            out.update(renamed=renamed, naming=naming, original=original)
+            return out
 
         out = self._dll(work)
+        if isinstance(out, AgentError):
+            raise out
         return {"template": template, **out}
+
+    @staticmethod
+    def _file_error(e: DriverError, what: str) -> Optional[AgentError]:
+        """A DLL error while reading or writing a template file (inspect, editor, DXF import).
+
+        Loading, reading and saving an .ezd is file work: the board is not touched, so a file the
+        DLL cannot read (damaged, made by a newer EzCad) is that file's error, not a laser fault.
+        The loaded job and the laser's state stay as they are. None: the driver process itself
+        died or could not be loaded; that is a fault like any other."""
+        if e.code in (DIED, HUNG, NOT_RUNNING, LOAD_FAILED):
+            return None
+        if e.code in (-2, -3):  # not supported by this DLL/driver
+            return AgentError(501, str(e))
+        return AgentError(422, "%s: the laser DLL cannot process this file (%s)" % (what, e))
 
     @staticmethod
     def _keep_original(path: str) -> str:
@@ -1384,6 +1432,12 @@ class Controller:
                     raise
                 self.driver.load_ezd(out_path)
                 return self._read_loaded()
+            except DriverError as e:  # e.g. the base .ezd or the DXF cannot be read: that file's error
+                err = self._file_error(e, base)
+                if err is None:
+                    raise
+                log.warning("DXF import into %s failed: %s", base, e)
+                return err
             finally:
                 if restore:
                     restore()
@@ -1471,13 +1525,14 @@ class Controller:
             ops = ezd_edit.normalise(ops)
         except ezd_edit.EditError as e:
             raise AgentError(422, str(e))
-        for o in ops:
-            why = self.driver.check_text(o["text"]) if "text" in o else None
-            if why:
-                raise AgentError(422, "%s %s: %s" % (o["op"], o.get("name", ""), why))
-        restore = self._keep_loaded_job()
+        restore = self._keep_loaded_job()  # refuses before anything else outside Idle / Loaded
 
         def work():
+            # check_text goes to the driver process: only ever on the worker, like every driver call.
+            for o in ops:
+                why = self.driver.check_text(o["text"]) if "text" in o else None
+                if why:
+                    return AgentError(422, "%s %s: %s" % (o["op"], o.get("name", ""), why))
             try:
                 self.driver.load_ezd(base_path)
                 before = self._snapshot()
@@ -1512,6 +1567,12 @@ class Controller:
                 res = self._read_loaded()
                 res["ops"] = ops
                 return res
+            except DriverError as e:  # e.g. the base .ezd cannot be read: that file's error, not a fault
+                err = self._file_error(e, base)
+                if err is None:
+                    raise
+                log.warning("editing %s failed: %s", base, e)
+                return err
             finally:
                 if restore:
                     restore()
@@ -2044,6 +2105,15 @@ class Controller:
                         self.driver.set_offset(0, 0)
                     except DriverError as e:
                         fault = (e.call, e.code, str(e))
+            except Exception as e:  # noqa: BLE001
+                # Whatever escapes the plate loop is a fault of the board, never a Stop: without it
+                # the plates left unmarked would make the attempt look stopped.
+                if fault is None:
+                    fault = ((e.call, e.code, str(e)) if isinstance(e, DriverError) else ("mark", -1, repr(e)))
+                log.error("mark %s: %s", attempt_id, fault[2])
+                for rec in attempt.slots:
+                    if rec["result"] is None:
+                        rec["result"] = S.RESULT_FAILED if rec["started_at"] else "not_fired"
             finally:
                 self._cycle_output(False, "after mark %s" % attempt_id)
                 if not self._close(attempt):
@@ -2136,6 +2206,8 @@ class Controller:
         if state == S.MARKING:
             self._stop_requested = True
             attempt = self._current_attempt
+            # A test burn has no attempt: wait on its own event instead.
+            done = attempt.done if attempt is not None else self._burn_done
             # Second thread, by design. Repeat while the attempt runs, so a stop sent in
             # the instant before lmc1_Mark starts is not lost.
             deadline = time.time() + 3.0
@@ -2150,7 +2222,7 @@ class Controller:
                         break
                     self._stop_requested = False  # the mark runs on: it must not be logged as stopped
                     raise AgentError(501, "this laser DLL cannot stop a mark: use the emergency stop", str(e))
-                if attempt is None or attempt.done.wait(0.1) or time.time() > deadline:
+                if done is None or done.wait(0.1) or time.time() > deadline:
                     break
         elif state == S.PREVIEW:
             self.preview_stop()
@@ -2238,14 +2310,19 @@ class Controller:
             self._current_attempt = None
             self._stop_requested = False
             self._live_door_open = False
+            burn_done = self._burn_done = threading.Event()
             self.state = S.MARKING
         log.info("state %s -> %s (test burn %s %s)", before, S.MARKING, kind, params or "")
         self._emit({"type": "state", **self.status()})
-        burn_done = threading.Event()
         if self.inputs_while_marking:
             threading.Thread(target=self._watch_inputs, args=(burn_done,), name="burn-inputs", daemon=True).start()
+        not_fired = object()
 
         def work():
+            # A Stop that came after the state went Marking but before the DLL started: the DLL
+            # forgets a stop sent before the burn, so do not fire at all.
+            if self._stop_requested:
+                return not_fired
             try:
                 fn()
             except DriverError as e:
@@ -2259,6 +2336,9 @@ class Controller:
                 out = self.worker.run(work, timeout=max(self.call_timeout, BURN_TIMEOUT))
             finally:
                 burn_done.set()
+                with self._lock:
+                    if self._burn_done is burn_done:
+                        self._burn_done = None
         except DriverError as e:
             self._fault(e.call, e.code, str(e))
             raise AgentError(502, "laser driver error", self.last_error)
@@ -2269,11 +2349,20 @@ class Controller:
             self._fault("test_burn", -1, repr(e))
             raise AgentError(502, "laser driver error", self.last_error)
         stopped = self._stop_requested
+        door = self._live_door_open
         with self._lock:
             back = S.LOADED if before == S.LOADED and self.job is not None else S.IDLE
         self._set_state(back)
         if isinstance(out, DriverError):
             raise AgentError(501, str(out))
+        if out is not_fired:
+            log.info("test burn %s stopped before it fired", kind)
+            return {"kind": kind, "result": S.RESULT_STOPPED, "fired": False, **self.status()}
+        if door and not stopped:
+            # The door watch cut the laser: the pattern is not complete, so it is not "done".
+            msg = "the door was opened during the test burn: the laser was cut off"
+            log.warning("test burn %s interrupted: %s", kind, msg)
+            return {"kind": kind, "result": "interrupted", "message": msg, **self.status()}
         return {"kind": kind, "result": S.RESULT_STOPPED if stopped else "done", **self.status()}
 
     def _trim_attempts(self) -> None:

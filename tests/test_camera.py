@@ -165,6 +165,23 @@ def test_a_taught_target_is_reproduced_on_a_part_lying_elsewhere():
     assert abs(c["dx"] - (10.0 + x)) < 1e-6 and abs(c["dy"] - y) < 1e-6
 
 
+def test_a_target_near_a_quarter_turn_is_not_taken_for_a_half_turn_off():
+    """Taught at 89 degrees to the plate, now seen at 91 (noise): 2 degrees off, not 178. A rectangle
+    looks the same every 180 degrees, a square every 90, so the offset turns with it."""
+    target = {"ox": 3.0, "oy": 4.0, "angle": 89.0}
+    for plate_angle, square, period in ((0.0, False, 180.0), (0.0, True, 90.0), (30.0, False, 180.0)):
+        plate = {"cx": 10.0, "cy": 0.0, "angle": plate_angle, "square": square}
+        for seen in (88.0, 90.5, 91.0):
+            outline = {"cx": 0.0, "cy": 0.0, "angle": plate_angle + seen}
+            c = V.correction(outline, plate, plate_angle + seen, target)
+            assert abs(c["angle"] - (89.0 - seen)) < 1e-6, (plate_angle, square, seen, c["angle"])
+            assert c["off"]["deg"] <= period / 2
+            # The frame belongs 3 along and 4 across the plate's axes, as the angle reads them.
+            x, y = V.rotate(3.0, 4.0, c["plate_angle"])
+            assert abs(c["dx"] - (10.0 + x)) < 1e-6 and abs(c["dy"] - y) < 1e-6
+            assert abs(((c["plate_angle"] - plate_angle) / period) - round((c["plate_angle"] - plate_angle) / period)) < 1e-9
+
+
 def test_angles_of_rectangles():
     assert V.norm180(190) == 10 and V.norm180(-90) == 90 and V.norm180(90) == 90
     assert V.nearest_turn(85, 0, 90) == -5 and V.nearest_turn(-170, 5, 180) == 10

@@ -304,8 +304,10 @@ def test_upload_without_laser_keeps_the_file_and_reads_fields_on_connect(env):
     assert r.status_code == 200, r.text
     t = r.json()
     assert t["fields_read"] == 0 and t["fields"] == [] and not t["file_missing"]
+    assert "not been read" in t["problems"]["fields"]
+    # Activating now is remembered: done once the fields are read (if nothing else is missing).
     r = a.post("/api/templates/%d/activate" % t["id"])
-    assert r.status_code == 422 and "not been read" in r.text
+    assert r.status_code == 200 and r.json()["active"] == 0 and r.json()["activate_when_read"] == "admin"
     r = a.post("/api/templates/read-fields", params={"template_id": t["id"]})
     assert r.status_code == 409 and "Verbinden" in r.text
     # Connecting reads them.
@@ -313,6 +315,24 @@ def test_upload_without_laser_keeps_the_file_and_reads_fields_on_connect(env):
     t = [x for x in a.get("/api/templates").json()["templates"] if x["id"] == t["id"]][0]
     assert t["fields_read"] == 1 and [f["object_name"] for f in t["fields"]] == ["SERIAL", "TAG"]
     assert a.post("/api/templates/read-fields").json() == {"read": [], "pending": 0}
+    # Nothing else missing (unmapped texts are fixed text): activated as asked, and no longer waiting.
+    assert t["active"] == 1 and t["activate_when_read"] is None and t["problems"] == {}
+
+
+def test_version_saved_while_offline_is_activated_once_its_fields_are_read(env):
+    """The new version used to stay inactive without a word once its fields were read later."""
+    setup_template(env)
+    a = login(env["station"], "admin", "admin-pass")
+    a.post("/api/station/disconnect")
+    t = a.post("/api/templates", data={"name": "plate"}, files={"file": ("plate.ezd", PLATE)}).json()
+    assert t["version"] == 2 and t["fields_read"] == 0
+    r = a.post("/api/templates/%d/activate" % t["id"])
+    assert r.status_code == 200 and r.json()["active"] == 0
+    a.post("/api/station/connect")  # reads the fields, takes v1's mapping, activates v2
+    tpls = {x["version"]: x for x in a.get("/api/templates").json()["templates"] if x["name"] == "plate"}
+    assert tpls[2]["active"] == 1 and tpls[1]["active"] == 0 and tpls[2]["activate_when_read"] is None
+    rows = [c for c in a.get("/api/changes", params={"subject": "plate"}).json() if c["field"] == "active"]
+    assert rows and rows[0]["new_value"] == "v2" and "by itself" in (rows[0]["note"] or "")
 
 
 def test_pending_fields_keep_the_mapping_of_the_previous_version(env):
@@ -435,3 +455,158 @@ def test_station_screen_reports_what_it_did_with_a_start_press(env, caplog):
                                                      "reason": "No job is loaded.", "page": "#/queue"})
     assert r.status_code == 200
     assert "press #7" in caplog.text and "NOT marked: No job is loaded." in caplog.text and "user op" in caplog.text
+
+
+def test_mark_waits_longer_than_the_agent_may_before_firing():
+    """The agent may wait for its command lock, the door and the start condition before it fires:
+    the default 15 s would report "not reachable" for a mark that then happens."""
+    seen = {}
+
+    class Http:
+        def request(self, method, path, headers=None, **kw):
+            seen.update(kw, path=path)
+
+            class R:
+                status_code = 200
+
+                @staticmethod
+                def json():
+                    return {"attempt_id": "a1"}
+            return R()
+
+    AgentClient(http=Http()).mark("a1")
+    assert seen["path"] == "/mark" and seen["timeout"] >= 90
+
+
+def test_one_object_found_on_inspection_leaves_the_plate_open(env):
+    """Resolving an Unknown attempt that marked one object only says nothing about the rest of the plate."""
+    t = setup_template(env)
+    s = login(env["station"], "op", "operator-pass")
+    jid = s.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()["id"]
+    with env["db"].connect() as conn:
+        conn.execute("INSERT INTO mark_log (job_id, attempt_id, entry, timestamp, operator, template_id,"
+                     " template_version, values_marked, app_version, entity) VALUES (?, 'lost2', 'started', ?,"
+                     " 'op', ?, 1, '{}', 'test', 'TAG')", (jid, time.time(), t["id"]))
+    env["portal"].recover()
+    assert s.get("/api/jobs/%d" % jid).json()["status"] == "Unknown"
+    r = s.post("/api/jobs/%d/resolve" % jid, json={"result": "marked"})
+    assert r.status_code == 200 and r.json()["status"] == "Open", r.text
+    assert r.json()["attempts"][0]["result"] == "marked"
+
+
+def test_dates_out_of_range_are_refused_not_crashed(env):
+    a = login(env["office"], "admin", "admin-pass")
+    for url in ("/api/history", "/api/changes"):
+        r = a.get(url, params={"date_to": "9999-12-31"})
+        assert r.status_code == 422, (url, r.status_code, r.text)
+
+
+def test_user_language_is_de_or_en(env):
+    a = login(env["office"], "admin", "admin-pass")
+    uid = [u for u in a.get("/api/users").json() if u["username"] == "op"][0]["id"]
+    assert a.patch("/api/users/%d" % uid, json={"language": "fr"}).status_code == 422
+    assert a.patch("/api/users/%d" % uid, json={"language": "en"}).status_code == 200
+
+
+def test_button_report_from_the_browser_is_one_log_line(env, caplog):
+    s = login(env["station"], "op", "operator-pass")
+    with caplog.at_level("INFO", logger="laserportal.backend"):
+        r = s.post("/api/station/button-seen", json={"seq": 1, "button": "start", "action": "none",
+                                                      "reason": "x\nERROR forged line", "page": "#/a\r\nb"})
+    assert r.status_code == 200
+    lines = [m for m in caplog.messages if "press #1" in m]
+    assert lines and all("\n" not in m and "\r" not in m for m in lines)
+
+
+def test_saved_io_signals_are_on_record_when_the_agent_is_away(env):
+    saved = []
+    env["portal"].agent.set_io_signals = lambda signals: (_ for _ in ()).throw(
+        __import__("laserportal.backend.agent_client", fromlist=["AgentUnavailable"]).AgentUnavailable("down"))
+    with pytest.raises(Exception):
+        env["portal"].set_io_signals({"start": {"bit": 3}}, {"username": "admin"}, save=saved.append)
+    assert saved
+    with env["db"].connect() as conn:
+        rows = conn.execute("SELECT * FROM change_log WHERE field = 'io_signals'").fetchall()
+    assert len(rows) == 1
+
+
+def test_history_says_when_it_is_cut_and_the_csv_has_everything(env):
+    t = setup_template(env)
+    s = login(env["office"], "op", "operator-pass")
+    job_id = s.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()["id"]
+    with env["db"].connect() as conn:
+        conn.executemany("INSERT INTO mark_log (job_id, attempt_id, entry, timestamp, operator, template_id,"
+                         " template_version, values_marked, app_version) VALUES (?, ?, 'started', ?, 'Meier', ?,"
+                         " 1, '{}', 'test')", [(job_id, "h%d" % i, time.time() - i, t["id"]) for i in range(502)])
+    r = s.get("/api/history")
+    assert r.status_code == 200 and len(r.json()) == 500 and r.headers.get("X-More-Rows") == "1"
+    assert s.get("/api/history", params={"operator": "eie"}).headers.get("X-More-Rows") == "1"  # part of the name
+    assert s.get("/api/history", params={"operator": "Schulz"}).json() == []
+    csv = s.get("/api/history", params={"format": "csv"}).text
+    assert len(csv.strip().splitlines()) == 503  # header + every entry
+    r = s.get("/api/history", params={"order": "nothing"})
+    assert r.json() == [] and "X-More-Rows" not in r.headers
+
+
+def _unreadable(env, marker="broken"):
+    """The DLL refuses files whose name contains MARKER (as with a damaged or newer-format .ezd)."""
+    from laserportal.agent.drivers.base import DriverError
+    drv, orig = env["driver"], env["driver"].load_ezd
+
+    def load(path):
+        if marker in path:
+            raise DriverError("load_ezd", 12, "lmc1_LoadEzdFile returned 12")
+        return orig(path)
+    drv.load_ezd = load
+
+
+def test_unreadable_upload_leaves_the_loaded_job_and_the_laser_alone(env):
+    setup_template(env)
+    s = login(env["station"], "op", "operator-pass")
+    jid = s.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()["id"]
+    assert s.post("/api/jobs/%d/load" % jid).status_code == 200
+    _unreadable(env)
+    a = login(env["office"], "admin", "admin-pass")
+    r = a.post("/api/templates", data={"name": "broken"}, files={"file": ("broken.ezd", b"\x00garbage")})
+    assert r.status_code == 200, r.text
+    t = r.json()
+    assert not t["fields_read"] and "cannot process this file" in t["read_error"]
+    assert "cannot read this .ezd" in t["problems"]["fields"]
+    st = env["ctl"].status()
+    assert st["state"] == "Loaded" and st["job"]["job_id"] == str(jid) and st["last_error"] is None
+    # The 30 s loop leaves it alone: every try would reload the station's job in the DLL.
+    calls = []
+    real = env["portal"].agent.inspect_template
+    env["portal"].agent.inspect_template = lambda *a, **k: calls.append(a) or real(*a, **k)
+    assert env["portal"].read_template_fields() == {"read": [], "pending": 1}
+    assert calls == []
+    # Asked for on the screen: tried, and refused as the file's error, not the laser's.
+    r = a.post("/api/templates/read-fields", params={"template_id": t["id"]})
+    assert r.status_code == 422 and calls, r.text
+    assert env["ctl"].status()["state"] == "Loaded"
+    # The job is still the one loaded: it marks.
+    assert s.post("/api/jobs/%d/mark" % jid, json={}).status_code == 200
+    assert wait_status(s, jid, "Marked")["status"] == "Marked"
+
+
+def test_editor_on_an_unreadable_base_is_refused_without_a_fault(env):
+    ctl = env["ctl"]
+    path = ctl.template_dir + "/broken_base.ezd"
+    open(path, "w").write(PLATE.decode())
+    _unreadable(env)
+    from laserportal.agent.controller import AgentError
+    for call in (lambda: ctl.edit_template("broken_base.ezd", "out1.ezd", [{"op": "move", "name": "TAG", "dx": 1, "dy": 0}]),
+                 lambda: ctl.inspect_template("broken_base.ezd")):
+        with pytest.raises(AgentError) as e:
+            call()
+        assert e.value.status_code == 422
+        assert ctl.status()["state"] == "Idle" and ctl.status()["last_error"] is None
+
+
+def test_io_signals_are_not_saved_during_a_mark(env):
+    saved = []
+    real = env["portal"].agent.status
+    env["portal"].agent.status = lambda: dict(real(), state="Marking")
+    with pytest.raises(Exception) as e:
+        env["portal"].set_io_signals({"start": {"bit": 3}}, {"username": "admin"}, save=saved.append)
+    assert getattr(e.value, "status_code", None) == 409 and saved == []

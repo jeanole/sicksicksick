@@ -26,13 +26,22 @@ if [ ! -f "$WINEPREFIX/drive_c/Python38/python.exe" ]; then
 fi
 
 echo "== dependencies"
-wpy -m pip install -q "$WROOT[backend,camera]" pyinstaller "frida==17.15.5" | grep -v "not on PATH\|Consider adding" || true
+# grep may print nothing (pip -q): its status is ignored, pip's is not (pipefail stops the build).
+wpy -m pip install -q "$WROOT[backend,camera]" pyinstaller "frida==17.15.5" \
+  | { grep -v "not on PATH\|Consider adding" || true; }
 VERSION=$(wpy -c "import laserportal; print(laserportal.__version__)" | tr -d '\r' | grep -E '^[0-9]+(\.[0-9]+)+$' | tail -1)
 [ -n "$VERSION" ] || { echo "could not read the version"; exit 1; }   # Wine may print warnings first
 
 echo "== build $VERSION"
 rm -rf "$ROOT/dist" "$ROOT/build"
-wpy "$WROOT\\packaging\\build.py" | grep -E "Build complete|built:|ERROR" || true
+# Only the summary is shown, with the camera line ("built WITHOUT OpenCV" must not go unseen);
+# on failure the end of the output says why.
+BUILD_LOG=$(mktemp)
+if ! wpy "$WROOT\\packaging\\build.py" > "$BUILD_LOG"; then
+  tail -n 40 "$BUILD_LOG"; echo "packaging/build.py failed"; exit 1
+fi
+grep -E "Build complete|built:|camera:|ERROR" "$BUILD_LOG" || true
+rm -f "$BUILD_LOG"
 test -f "$ROOT/dist/SickShitServer/sickshitserver.exe"
 rm -rf "$ROOT/release" && mkdir -p "$ROOT/release"
 cp -r "$ROOT/dist/SickShitServer" "$ROOT/release/SickShitServer"     # clean copy, before the test touches dist

@@ -224,9 +224,11 @@ def lan_urls(host: str, port: int, mdns_name: str = "", scheme: str = "http") ->
 
 
 def port_taken_message(port: int, error: Exception) -> str:
+    other = 8700 if port != 8700 else port + 10  # never suggest the port that is taken
     return ("Port %d is already in use by another program on this PC (%s).\n"
             "Either end that program, or give the portal another port: station.port in %s.json "
-            "or on the Settings screen, e.g. 8700 (addresses then end in :8700)." % (port, error, APP_NAME.lower()))
+            "or on the Settings screen, e.g. %d (addresses then end in :%d)."
+            % (port, error, APP_NAME.lower(), other, other))
 
 
 def listen_sockets(port: int, v4: str = "0.0.0.0", v6: Optional[str] = "::") -> List[socket.socket]:
@@ -243,14 +245,17 @@ def listen_sockets(port: int, v4: str = "0.0.0.0", v6: Optional[str] = "::") -> 
         raise
     socks = [s4]
     if v6 and socket.has_ipv6:
-        s6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        s6 = None
         try:
+            # Creating the socket fails too where IPv6 is switched off: not "port in use".
+            s6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
             s6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)  # IPv4 has its own socket
             s6.bind((v6, port))
             socks.append(s6)
         except OSError as e:  # no IPv6 on this PC: IPv4 alone is fine
             log.info("portal on IPv4 only: %s", e)
-            s6.close()
+            if s6 is not None:
+                s6.close()
     return socks
 
 
@@ -346,12 +351,17 @@ def run_portal(cfg, open_browser: bool = False) -> bool:
     pc = cfg.portal()
     _db, auth, portal = build(pc)
     portal.start_background()
-    app = create_app(portal, auth, pc.station_hosts, secure_cookie=bool(pc.ssl_certfile), settings_path=cfg.path,
-                     log_dir=os.path.join(cfg.data_dir, "logs"), extra_logs=[_startup_log_path()],
-                     camera=build_camera(pc, portal))
-    url = web_url("127.0.0.1", pc.port, "https" if pc.ssl_certfile else "http")
-    return serve(app, pc.host, pc.port, url, ssl_certfile=pc.ssl_certfile, ssl_keyfile=pc.ssl_keyfile,
-                 open_browser=open_browser, mdns_name=pc.mdns_name)
+    # Stopped however serve ends (Ctrl+C, port taken): from the menu, "start" again in the same
+    # process would otherwise run a second recovery loop next to the first.
+    try:
+        app = create_app(portal, auth, pc.station_hosts, secure_cookie=bool(pc.ssl_certfile), settings_path=cfg.path,
+                         log_dir=os.path.join(cfg.data_dir, "logs"), extra_logs=[_startup_log_path()],
+                         camera=build_camera(pc, portal))
+        url = web_url("127.0.0.1", pc.port, "https" if pc.ssl_certfile else "http")
+        return serve(app, pc.host, pc.port, url, ssl_certfile=pc.ssl_certfile, ssl_keyfile=pc.ssl_keyfile,
+                     open_browser=open_browser, mdns_name=pc.mdns_name)
+    finally:
+        portal.stop_background()
 
 
 RESTARTED_ENV = "LASERPORTAL_RESTARTED"  # set for the new process: wait for the old one, no new browser tab
@@ -374,6 +384,47 @@ def _wait_for_old_process(timeout: float = 30.0) -> None:
         time.sleep(0.2)
 
 
+LOCK_FILE = "sickshitserver.lock"
+
+
+def instance_lock(data_dir: str, wait: float = 0.0):
+    """Hold the data folder for this process (portal database, templates, the laser board behind
+    the agent): an open, locked file, or None if another running instance holds it. The OS lets go
+    of it when the process ends, however it ends. WAIT: seconds to keep trying (after a restart,
+    the old process may still be ending)."""
+    os.makedirs(data_dir, exist_ok=True)
+    f = open(os.path.join(data_dir, LOCK_FILE), "a+")
+    end = time.time() + wait
+    while True:
+        try:
+            f.seek(0)
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if time.time() >= end:
+                f.close()
+                return None
+            time.sleep(0.5)
+
+
+def _take_instance_lock(cfg):
+    """The lock, or stop with a message: started twice, the second program would open the laser
+    board the first one is marking with, and run the portal's loops on the same database."""
+    lock = instance_lock(cfg.data_dir, wait=30.0 if os.environ.get(RESTARTED_ENV) else 3.0)
+    if lock is None:
+        port = cfg.v["station"]["port"]
+        sys.exit("%s is already running on this PC (data folder %s): open %s in the browser, or end it "
+                 "(tray icon: End) before starting it again." % (APP_NAME, cfg.data_dir, web_url("127.0.0.1", port)))
+    return lock
+
+
 def cmd_run(path: str) -> bool:
     """Agent as a child process (32-bit DLL side), portal in this process; restarts the agent if it ends.
 
@@ -383,6 +434,7 @@ def cmd_run(path: str) -> bool:
     setup_logging(cfg, "portal")
     if not cfg.v["security"]["api_key"]:
         sys.exit("security.api_key is empty: run 'sickshitserver.exe init'.")
+    lock = _take_instance_lock(cfg)  # before the agent: it opens the board
     stop = threading.Event()
     state = {"proc": None}
 
@@ -430,6 +482,7 @@ def cmd_run(path: str) -> bool:
                 p.wait(10)
             except subprocess.TimeoutExpired:
                 p.kill()
+        lock.close()  # the restarted program takes it next
     return restart
 
 
@@ -744,6 +797,7 @@ def _main(raw: List[str]) -> None:
     elif args.cmd == "portal":
         cfg = load(path)
         setup_logging(cfg, "portal")
+        _lock = _take_instance_lock(cfg)  # noqa: F841 - held until the program ends
         if run_portal(cfg):
             _restart_self("portal", "--config", path)
     elif args.cmd == "apply-update":

@@ -279,11 +279,16 @@ def correction(outline: Dict, plate: Dict, commanded_angle: float, target: Optio
     """
     target = target or {"ox": 0.0, "oy": 0.0, "angle": 0.0}
     now = placement(outline, plate, commanded_angle)
-    wx, wy = rotate(target["ox"], target["oy"], now["plate_angle"])
+    # The plate looks the same turned by its period (180 degrees, a square 90): take the turn of it
+    # that is nearest the taught angle, for the angle and the offset alike. Else, with a target near
+    # +-period/2, a little noise flips the side and the part looks almost half a period off.
+    period = 90.0 if plate.get("square") else 180.0
+    pa = nearest_turn(now["plate_angle"], now["outline_angle"] - target["angle"], period)
+    wx, wy = rotate(target["ox"], target["oy"], pa)
     dx, dy = plate["cx"] + wx - outline["cx"], plate["cy"] + wy - outline["cy"]
-    da = target["angle"] - now["angle"]
+    da = target["angle"] - (now["outline_angle"] - pa)
     return {"dx": dx, "dy": dy, "angle": da, "off": {"mm": math.hypot(dx, dy), "deg": abs(da)},
-            "plate_angle": now["plate_angle"], "outline_angle": now["outline_angle"]}
+            "plate_angle": pa, "outline_angle": now["outline_angle"]}
 
 
 # ------------------------------------------------------------------------------ a part of any shape

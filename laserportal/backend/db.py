@@ -219,7 +219,16 @@ MIGRATIONS = {
                  ("inspection", "TEXT"),
                  # JSON: per pen, the range each setting may be set to for a run at the station,
                  # {"1": {"power": [60, 90]}}. NULL = nothing adjustable.
-                 ("pen_limits", "TEXT")],
+                 ("pen_limits", "TEXT"),
+                 # JSON: the field settings of a template package imported while the laser was not
+                 # connected, applied once the fields are read from the .ezd. NULL = none waiting.
+                 ("package_fields", "TEXT"),
+                 # Why the laser DLL could not read the .ezd (damaged, newer EzCad): the background
+                 # reading then leaves it alone instead of trying it every 30 s. NULL = no error.
+                 ("read_error", "TEXT"),
+                 # Saved to be activated while its fields were not read yet (laser not connected):
+                 # who asked. It is activated as soon as they are read, if nothing else stops it.
+                 ("activate_when_read", "TEXT")],
     "job": [("batch_id", "INTEGER REFERENCES batch(id)"), ("slot", "INTEGER")],
     # Order status: review, hold, ready, progress, done. NULL = ready (orders from before it existed).
     "order_plan": [("status", "TEXT")],
