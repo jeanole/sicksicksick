@@ -116,7 +116,7 @@ def test_header_check_on_stand_in_dll_source(tmp_path, capsys):
     import re
 
     src = open(os.path.join(ROOT, "tests", "fake_markezd", "MarkEzd.c"), encoding="utf-8").read()
-    protos = ["%s %s;" % (ret, sig) for ret, sig in re.findall(r"API\((\w+)\) (lmc1_\w+\([^)]*\))", src)]
+    protos = ["%s %s;" % (ret, sig) for ret, sig in re.findall(r"API\(([\w *]+?)\) (lmc1_\w+\([^)]*\))", src)]
     assert len(protos) == len(smoke.C_SIGS)
     h = tmp_path / "MarkEzd.h"
     h.write_text("\n".join(protos))

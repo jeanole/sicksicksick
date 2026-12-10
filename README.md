@@ -34,8 +34,12 @@ findings in [`vendor/ezcad/`](vendor/ezcad/README.md)): it exports every functio
 export table itself and only says to contact SIC Marking if a DLL lacks `lmc1_StopMark`.
 
 The signatures follow the 2018 EzCad2 SDK manual (`docs/sdk-notes.md`). `lmc1_GetPrevBitmap` returns an
-MFC `CBitmap*`, which Python cannot use safely, so the preview shows the values to mark rather than the
-layout.
+MFC `CBitmap*`, which Python cannot use safely, so the preview draws the objects as boxes from their
+sizes, with the values to mark, and every object's drawn lines as vectors (`lmc1_GetAllCurveFromLib`,
+read when the template is read), so a fixed marking that is not a text object (logo, curves, text on
+an arc) shows as it is. Without those lines (older DLL, a version read before 0.8.9: Felder neu lesen)
+it shows the small picture SIC Laser PC saves in every .ezd (200 × 200 pixels, read from the file,
+`laserportal/common/ezd_thumb.py`); left out when its shape does not match the box around the objects.
 
 ## The program for the laser PC
 
@@ -312,6 +316,7 @@ table names. Use a read-only database user.
 | Crash without result → job Unknown until the operator inspects | `Portal.recover`, `resolve_unknown` |
 | Only the station fires | `backend/app.py` (`station_operator`) |
 | Re-mark only with a reason | `Portal.mark` |
+| A job or run marked in full is unloaded (START cannot mark it twice); the page shows Markiert with Nächste Position / Zur Liste, Nachmarkieren loads it again (0.8.11) | `Portal._unload_after_mark`, `doneHtml` in `static/app.js` |
 | New template file = new version; changed-on-disk detection | `upload_template`, `file_hash` |
 | Serial/date objects block activation | `activate_template` |
 | Door check on top of the interlock | `Controller.mark` (`door_input_bit`) |
@@ -337,7 +342,7 @@ table names. Use a read-only database user.
   that have not run on the board yet (`docs/sdk-notes.md`, "Station extras"): the smoke test's
   extras step checks them. EzCad functions kept for later: `docs/ezcad-future-features.md`.
 - Stop for SDK versions without `lmc1_StopMark` (owner-window messages; which message is unknown).
-- A layout preview from the DLL; the preview shows the values only.
+- A sharp layout preview from the DLL; the preview shows boxes, values and the file's small picture.
 - Buttons and switches have not been assigned on the real machine yet. A press shorter than the poll
   interval can still be missed: the board's input latch (`lmc1_EnableLockInputPort`,
   `lmc1_ReadLockPort`, `lmc1_ClearLockInputPort`) would catch it, but its behaviour is undocumented
@@ -357,6 +362,11 @@ table names. Use a read-only database user.
   normally. After every plate the agent reads the door again (and the laser-ready flag with
   `laser.require_laser_ready`); a mark that was cut off is logged as failed, the agent stays Idle.
   A door opened and closed again during a mark is only noticed with `laser.inputs_while_marking`.
+- **Door opened by the machine after the mark** (0.8.10): some door drives open the door as soon as
+  the mark ends, so the door reads open at the end check of a mark that went through.
+  `laser.door_opens_after_mark: true` counts such a mark as done (the door is still read before a
+  mark starts). With `laser.inputs_while_marking` the agent also tells it on its own: a door seen
+  closed less than 0.5 s before the mark ended was opened by the machine, not by a person.
 - **START as acknowledgement** (0.6.2): the box flashes its mode lamp on a fault and START then
   acknowledges it. After a fault the agent saw (door stuck, both door end switches active, safety
   circuit open, a mark that failed, was cut off, or was stopped while the door switch is not on

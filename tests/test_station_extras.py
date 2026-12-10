@@ -264,6 +264,15 @@ def test_one_object_is_logged_but_does_not_mark_the_plate(portal):
     assert c.post("/api/jobs/%d/mark" % jid, json={}).status_code == 200
     j = wait_job(c, jid, lambda j: j["status"] == "Marked")
     assert j["already_marked"] is True
+    # The whole plate marked: done, off the laser, so START cannot mark it a second time.
+    wait = time.time() + 3
+    while ctl.state != S.IDLE and time.time() < wait:
+        time.sleep(0.05)
+    assert ctl.state == S.IDLE and ctl.job is None
+    r = c.post("/api/jobs/%d/mark" % jid, json={"remark_reason": "again"})
+    assert r.status_code == 409  # load it again first (Nachmarkieren)
+    assert c.post("/api/jobs/%d/load" % jid).status_code == 200
+    assert c.post("/api/jobs/%d/mark" % jid, json={"remark_reason": "again"}).status_code == 200
 
 
 def test_pens_off_through_the_portal_and_in_the_log(portal):

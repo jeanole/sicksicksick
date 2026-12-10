@@ -142,6 +142,11 @@ C_SIGS = {
     "lmc1_DeleteEnt": ("int", ["TCHAR*"]),
     "lmc1_ChangeEntName": ("int", ["TCHAR*", "TCHAR*"]),
     "lmc1_SetEntAllChildPen": ("int", ["TCHAR*", "int"]),
+    # Every object as lines (preview). Not in the manuals; from the laser's DLL (0x1000aebb):
+    # returns an array of *count pointers to {int pen; int flag; int n; double* x; double* y},
+    # freed with lmc1_DestroyAllCurve(array, count) (0x1000af69). Both cdecl like the rest.
+    "lmc1_GetAllCurveFromLib": ("void*", ["int*"]),
+    "lmc1_DestroyAllCurve": ("void", ["void*", "int"]),
 }
 # Not in every SDK version (see tools/smoke_test.py).
 OPTIONAL = {"lmc1_StopMark", "lmc1_GetTextByName", "lmc1_SetRotateMoveParam",
@@ -150,6 +155,9 @@ TEST_FILE_CALLS = ("lmc1_ClearEntLib", "lmc1_AddTextToLib", "lmc1_SaveEntLibToFi
 OPTIONAL |= set(TEST_FILE_CALLS) | {"lmc1_WritePort", "lmc1_GetOutPort"}  # only needed for test files
 # Only for editing templates in the portal; the portal says so when one is missing.
 OPTIONAL |= {"lmc1_SetEntityName", "lmc1_GetPenNumberFromEnt", "lmc1_AddFileToLib"}
+OPTIONAL |= {"lmc1_GetAllCurveFromLib", "lmc1_DestroyAllCurve"}  # preview lines only
+# More points than this and the preview keeps its boxes (a big hatch would make a huge page).
+CURVE_POINTS_MAX = 400000
 # A template's pens: shown in the portal, and changed for one run at the station (lmc1_SetPenParam,
 # in memory only; only with laser.pen_adjust, after the smoke test's round trip passed on the board).
 PEN_CALLS = ("lmc1_GetPenParam", "lmc1_SetPenParam", "lmc1_GetPenDisableState", "lmc1_GetPenName")
@@ -185,6 +193,12 @@ PROBE_NAME = "__laserportal_probe_%d__"
 MOVE_NAME = "__laserportal_move_%d__"
 # lmc1_RotateEnt does nothing below this angle in degrees (the laser's DLL compares |angle| with it).
 ROTATE_MIN_DEG = 0.001
+
+
+class _Curve(ctypes.Structure):
+    """One entry of lmc1_GetAllCurveFromLib (20 bytes, built at MarkEzd.dll 0x10009c5b)."""
+    _fields_ = [("pen", ctypes.c_int), ("flag", ctypes.c_int), ("n", ctypes.c_int),
+                ("x", ctypes.POINTER(ctypes.c_double)), ("y", ctypes.POINTER(ctypes.c_double))]
 
 
 class EzCadDriver(Driver):
@@ -239,7 +253,7 @@ class EzCadDriver(Driver):
         types = {"int": ctypes.c_int, "void": None, "double": ctypes.c_double,
                  "double*": ctypes.POINTER(ctypes.c_double),
                  "int*": ctypes.POINTER(ctypes.c_int), "BOOL*": ctypes.POINTER(wintypes.BOOL),
-                 "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": ctypes.c_char_p if self.ansi else ctypes.c_wchar_p,
+                 "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "void*": ctypes.c_void_p, "TCHAR*": ctypes.c_char_p if self.ansi else ctypes.c_wchar_p,
                  "WORD*": ctypes.POINTER(ctypes.c_ushort),
                  "WORD": ctypes.c_ushort, "DWORD*": ctypes.POINTER(wintypes.DWORD)}
         for fname, (ret, args) in C_SIGS.items():
@@ -333,12 +347,18 @@ class EzCadDriver(Driver):
         self._put_back()  # the objects as the file has them
         dll = self._load()
         count = self._raw("lmc1_GetEntityCount")
-        objects = []
+        objects, seen = [], set()
         for idx in range(max(count, 0)):
             name_buf = self._buf()
             if self._raw("lmc1_GetEntityName", idx, name_buf) != 0 or not self._text(name_buf):
                 continue  # unnamed objects cannot be filled by name
             name = self._text(name_buf)
+            # Several objects of one name are one field: lmc1_ChangeTextByName fills every object of
+            # the name (it walks the whole list, MarkEzd.dll at 0x10018bad), and the text read here
+            # by name is the first one's.
+            if name in seen:
+                continue
+            seen.add(name)
             if not hasattr(dll, "lmc1_GetTextByName"):  # 2009 SDK: cannot tell text objects apart
                 objects.append(TextObject(name, None, None))
                 continue
@@ -663,6 +683,33 @@ class EzCadDriver(Driver):
                 self._trace("!! %s kept its temporary name" % name)
         self._moved = None
         self._set_matrix(self._offset)  # zero during the pass (red_light_once)
+
+    def curves(self) -> List[Tuple[int, List[List[float]]]]:
+        self._put_back()  # the objects as the file has them
+        dll = self._load()
+        if not (hasattr(dll, "lmc1_GetAllCurveFromLib") and hasattr(dll, "lmc1_DestroyAllCurve")):
+            raise DriverError("lmc1_GetAllCurveFromLib", -2, "this MarkEzd.dll cannot give the drawn lines")
+        count = ctypes.c_int(0)
+        arr = self._raw("lmc1_GetAllCurveFromLib", ctypes.byref(count))
+        n = count.value
+        if not arr or n <= 0:
+            return []
+        out, points = [], 0
+        try:
+            ptrs = ctypes.cast(arr, ctypes.POINTER(ctypes.POINTER(_Curve)))
+            for i in range(n):
+                c = ptrs[i].contents
+                k = int(c.n)
+                if k <= 0 or not c.x or not c.y:
+                    continue
+                points += k
+                if points > CURVE_POINTS_MAX:
+                    raise DriverError("lmc1_GetAllCurveFromLib", -3,
+                                      "more than %d points: too many to draw" % CURVE_POINTS_MAX)
+                out.append((int(c.pen), [[round(c.x[j], 3), round(c.y[j], 3)] for j in range(k)]))
+        finally:
+            self._raw("lmc1_DestroyAllCurve", arr, n)
+        return out
 
     def layout_center(self):
         self._put_back()  # the objects as the file has them

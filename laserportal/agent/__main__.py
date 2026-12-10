@@ -47,6 +47,7 @@ def build(cfg: AgentConfig) -> Controller:
         door_close_pulse_ms=cfg.door_close_pulse_ms,
         start_active_level=cfg.start_active_level,
         inputs_while_marking=bool(cfg.inputs_while_marking),
+        door_opens_after_mark=bool(cfg.door_opens_after_mark),
         start_ack_after_fault=bool(cfg.start_ack_after_fault),
         cycle_output_bit=cfg.cycle_output_bit,
         cycle_output_level=int(cfg.cycle_output_level),

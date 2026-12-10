@@ -288,6 +288,10 @@ Object.assign(T.de, {
   psFailed: "nicht fertig markiert", psUnknown: "Ergebnis unklar", psClosed: "erledigt",
   psClosedHint: "Von Hand als erledigt abgelegt, ohne Markieren: nicht in der Warteschlange.", openJob: "Markierauftrag öffnen",
   closeHint: "Als erledigt ablegen (ohne Markieren)", reopenHint: "Wieder öffnen (zurück in die Warteschlange)",
+  newBtn: "Neu", addRow: "Position hinzufügen", delRow: "Zeile entfernen", duplicate: "Duplizieren",
+  duplicated: "Kopiert als Position {pos}.",
+  doneMarked: "Markiert", doneRunMarked: "Lauf markiert", doneBy: "{when} von {who}", doneUnloaded: "Der Auftrag ist vom Laser genommen: START markiert ihn nicht noch einmal.",
+  nextPos: "Nächste Position", toList: "Zur Liste", redoLink: "Nachmarkieren …",
   noPart: "— kein Teil —", newPart: "Neues Teil …",
   bumped: "{ref} → Lauf {n} (Lauf war voll)",
   "fld.status": "Status", "fld.part_type": "Teiletyp", "fld.template_name": "Vorlage", "fld.laser_date": "Laserdatum",
@@ -336,6 +340,10 @@ Object.assign(T.en, {
   psFailed: "not finished", psUnknown: "result unclear", psClosed: "done",
   psClosedHint: "Set aside as done by hand, without marking: not in the queue.", openJob: "Open the marking job",
   closeHint: "Set aside as done (without marking)", reopenHint: "Open again (back into the queue)",
+  newBtn: "New", addRow: "Add position", delRow: "Remove row", duplicate: "Duplicate",
+  duplicated: "Copied as position {pos}.",
+  doneMarked: "Marked", doneRunMarked: "Run marked", doneBy: "{when} by {who}", doneUnloaded: "The job is off the laser: START does not mark it again.",
+  nextPos: "Next position", toList: "Back to the list", redoLink: "Re-mark …",
   noPart: "— no part —", newPart: "New part …",
   bumped: "{ref} → run {n} (the run was full)",
   "fld.status": "Status", "fld.part_type": "Part", "fld.template_name": "Template", "fld.laser_date": "Laser date",
@@ -2614,6 +2622,16 @@ function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, ex
     <button id="bStop" class="stop">${t("stop")}</button>${after}</div>`;
 }
 
+// In place of the steps once a job or run is marked in full: the back-end took it off the laser
+// (a START press cannot mark it twice). Re-marking loads it again and asks for the reason.
+function doneHtml({ title, last, next = "" }) {
+  return `<div class="card flow donecard"><div class="bigok"><span>✓</span>${esc(title)}</div>
+    ${last ? `<p class="muted">${esc(tf("doneBy", { when: fmtTime(last.started_at), who: last.operator || "" }))}</p>` : ""}
+    <p class="hint">${t("doneUnloaded")}</p>
+    ${next}<a class="btn ${next ? "" : "primary"} big" href="#/queue">${t("toList")}</a>
+    <button id="bRedo" class="linkish">${t("redoLink")}</button></div>`;
+}
+
 function bindFlow({ load, markUrl, needsReason, st, templateId, pens = [] }) {
   if ($("#bAlign")) $("#bAlign").onclick = () => openAlign(templateId);
   if ($("#bPens")) $("#bPens").onclick = () => openPens(pens);
@@ -2658,6 +2676,7 @@ async function viewBatch(id) {
   const station = stationOp();
   const key = "B" + b.id;
   let redSeen = false;
+  let redo = false;  // as on the job page
 
   const draw = () => {
     const loadedHere = agent && agent.job && agent.job.job_id === key;
@@ -2668,8 +2687,11 @@ async function viewBatch(id) {
     const anyMarked = b.jobs.some((j) => j.already_marked && loadedKeys.includes(String(j.id)));
     const allDone = b.jobs.every((j) => ["Marked", "Cancelled"].includes(j.status));
     const invalid = b.jobs.some((j) => Object.keys(j.validation).length);
-    const incl = $("#inclM") ? $("#inclM").checked : false;
-    const flow = station ? flowHtml({
+    const incl = redo || ($("#inclM") ? $("#inclM").checked : false);
+    const done = station && allDone && !loadedHere && !redo;
+    const flow = done ? doneHtml({ title: t("doneRunMarked"), last: null,
+      next: b.next_batch_id ? `<a id="bNext" class="btn primary big" href="#/batch/${b.next_batch_id}">${t("nextRun")} →</a>` : "" })
+    : station ? flowHtml({
       loadedHere, st, redSeen, markOk: loadedHere && ["Loaded", "Preview"].includes(st),
       markLabel: `${anyMarked ? t("remark") : t("mark")} (${loadedKeys.length || "–"})`,
       loadDisabled: busy || invalid || (allDone && !incl),
@@ -2687,7 +2709,7 @@ async function viewBatch(id) {
       return sl && j.current_values && !sameValues(sl.values, j.current_values);
     });
     main.innerHTML = `${laserBanner()}${station ? staleHtml(stale) : ""}
-      ${allDone ? `<div class="warn">${t("runDone")} ${b.next_batch_id ? `<a href="#/batch/${b.next_batch_id}">${t("nextRun")}</a>` : ""}</div>` : ""}
+      ${allDone && !done ? `<div class="warn">${t("runDone")} ${b.next_batch_id ? `<a href="#/batch/${b.next_batch_id}">${t("nextRun")}</a>` : ""}</div>` : ""}
       ${agent && agent.stop_supported === false ? `<div class="warn bad">${t("noStop")}</div>` : ""}
       <div class="work"><div>
         <div class="card"><div class="jobhead"><h1>${t("runOf")} ${b.id}</h1><span class="muted">${b.jobs.length} ${t("plates")}</span></div>
@@ -2703,6 +2725,14 @@ async function viewBatch(id) {
         <div id="camSlot"></div>
       </div>${flow}</div>`;
     placeCamDock();
+    if (done) {
+      if ($("#bNext")) $("#bNext").focus();
+      $("#bRedo").onclick = run(async () => {
+        redo = true; draw();
+        await loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: true });
+      });
+      return;
+    }
     if (!station) return;
     if ($("#bReload")) $("#bReload").onclick = run(() => loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: $("#inclM").checked }));
     $("#inclM").onchange = () => draw();
@@ -2726,9 +2756,8 @@ async function viewBatch(id) {
     draw();
     const res = (ev.slots || []).map((x) => jsLabel(x.result));
     if (ev.result === "marked") {
+      if (b.jobs.every((j) => ["Marked", "Cancelled"].includes(j.status))) redo = false;  // the done card
       toast(`${t("marked_ok")} ${res.length} ${t("plates")}`);
-      // On to the next run – unless the operator went to another page meanwhile.
-      if (b.next_batch_id && station) setTimeout(() => { if (!left(here)) location.hash = "#/batch/" + b.next_batch_id; }, 1500);
     } else toast(`${ev.result === "stopped" ? t("stopped") : t("failed")}: ${res.join(", ")}`, 8000, true);
   });
   draw();
@@ -2748,6 +2777,8 @@ const ORDER_ST = ["review", "hold", "ready", "progress", "done"];
 const ORDER_STATUS_ON = false;
 const USER_ROLES = ["viewer", "operator", "admin"];  // as auth.ROLES
 
+window.addEventListener("hashchange", () => { const d = $("#orderDlg"); if (d && d.open) d.close(); });
+
 async function viewOrders() {
   const here = current;
   const info = await api("GET", "/api/source");
@@ -2759,7 +2790,17 @@ async function viewOrders() {
   let listSeq = 0;  // only the newest search draws the list
   const pending = new Map();  // "ref\0column" -> {value, why}: typed, refused, not saved yet
   const tplNames = [...new Set(tpls.map((x) => x.name))].sort((a, b) => a.localeCompare(b));
-  main.innerHTML = `<div class="card"><h2>${t("newOrder")}</h2>
+  main.innerHTML = `<div class="card"><div class="row"><input id="fq" style="flex:1" placeholder="${t("search")}">
+      ${ORDER_STATUS_ON ? `<select id="fStatus" aria-label="${t("orderStatus")}"><option value="">${t("allStatus")}</option>${ORDER_ST.map((s) => `<option value="${s}">${t("os." + s)}</option>`).join("")}</select>` : ""}
+      <label class="row" style="gap:6px"><input type="checkbox" id="fClosed">${t("showClosed")}</label>
+      <label class="btn" style="display:inline-flex;align-items:center">${t("importCsv")}<input type="file" id="csvIn" accept=".csv,text/csv" hidden></label>
+      <a class="btn" style="display:inline-flex;align-items:center" href="/api/source/export">${t("exportCsv")}</a>
+      <button id="oNew" class="primary">+ ${t("newBtn")}</button></div>
+      <div id="olist" style="margin-top:12px"></div></div>`;
+  // New order: a window, kept as typed while it is closed (Esc or Abbrechen) until it is saved.
+  let od = $("#orderDlg");
+  if (!od) { od = document.createElement("dialog"); od.id = "orderDlg"; od.className = "wide"; document.body.appendChild(od); }
+  od.innerHTML = `<h2>${t("newOrder")}</h2>
       <div class="row oform">
         <label>${t("orderNo")} *<input id="oNo" required autocomplete="off"></label>
         <label>${t("partOpt")}<input id="oPart" list="partList" autocomplete="off"></label>
@@ -2768,19 +2809,12 @@ async function viewOrders() {
         <label>${t("laserDate")}<input id="oDate" type="date"></label>
         ${ORDER_STATUS_ON ? `<label>${t("orderStatus")}<select id="oStatus">${ORDER_ST.map((s) => `<option value="${s}" ${s === "review" ? "selected" : ""}>${t("os." + s)}</option>`).join("")}</select></label>` : ""}</div>
       <p id="oHint" class="muted small-text" style="margin:8px 0 0"></p>
-      <div class="row" style="margin-top:12px">
-        <label>${t("positions")} <input id="oN" type="number" min="1" value="1" style="width:80px"></label>
-        <label>${t("firstPos")} <input id="oFirst" inputmode="numeric" value="10" style="width:80px"></label>
-        <label>${t("step")} <input id="oStep" type="number" value="10" style="width:80px"></label>
-        <button id="oCol" class="small">${t("addColumn")}</button></div>
-      <div id="oGrid" style="margin-top:12px;overflow-x:auto"></div>
-      <button id="oSave" class="primary" style="margin-top:12px">${t("save")}</button></div>
-    <div class="card"><div class="row"><input id="fq" style="flex:1" placeholder="${t("search")}">
-      ${ORDER_STATUS_ON ? `<select id="fStatus" aria-label="${t("orderStatus")}"><option value="">${t("allStatus")}</option>${ORDER_ST.map((s) => `<option value="${s}">${t("os." + s)}</option>`).join("")}</select>` : ""}
-      <label class="row" style="gap:6px"><input type="checkbox" id="fClosed">${t("showClosed")}</label>
-      <label class="btn" style="display:inline-flex;align-items:center">${t("importCsv")}<input type="file" id="csvIn" accept=".csv,text/csv" hidden></label>
-      <a class="btn" style="display:inline-flex;align-items:center" href="/api/source/export">${t("exportCsv")}</a></div>
-      <div id="olist" style="margin-top:12px"></div></div>`;
+      <div class="dlgscroll" style="margin-top:12px"><div id="oGrid" style="overflow-x:auto"></div></div>
+      <div class="row" style="margin-top:12px"><button id="oCol" type="button" class="small">${t("addColumn")}</button>
+        <span class="spacer"></span><button id="oCancel" type="button">${t("cancel")}</button>
+        <button id="oSave" type="button" class="primary">${t("save")}</button></div>`;
+  $("#oNew").onclick = () => { od.showModal(); $("#oNo").focus(); };
+  $("#oCancel").onclick = () => od.close();
 
   // Grid columns: what the order's template and the positions' own templates read, plus columns
   // added by hand ("Spalte hinzufügen").
@@ -2794,25 +2828,42 @@ async function viewOrders() {
   let cols = [];
   const tplOptsRow = (cur) => `<option value="">${t("tplOfOrder")}</option>`
     + tplNames.map((n) => `<option value="${esc(n)}" ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("");
+  // The positions being typed: 001, 002, ... (one more with + under the last row).
+  const nextPos = (prev) => (/^\d+$/.test(prev) ? String(Number(prev) + 1).padStart(Math.max(3, prev.length), "0") : "");
+  let rows = [{ pos: "001", tpl: "", values: {} }];
+  const sync = () => document.querySelectorAll("#oGrid [data-c]").forEach((i) => {
+    const r = rows[Number(i.dataset.r)];
+    if (!r) return;
+    if (i.dataset.c === "__pos") r.pos = i.value;
+    else if (i.dataset.c === "__tpl") r.tpl = i.value;
+    else r.values[i.dataset.c] = i.value;
+  });
   const grid = () => {
-    const rowTpls = [...document.querySelectorAll("#oGrid select[data-c='__tpl']")].map((s) => s.value).filter(Boolean);
+    sync();
     cols = [...tplCols];
-    [...rowTpls.flatMap((n) => colCache[n] || []), ...extraCols].forEach((c) => { if (!cols.includes(c)) cols.push(c); });
-    const n = Math.max(1, Math.min(200, Number($("#oN").value) || 1));
-    // "001" numbers 001, 002, …: the first position's leading zeros set the width.
-    const raw = $("#oFirst").value.trim(), digits = /^\d+$/.test(raw);
-    const first = digits ? Number(raw) : 10, step = Number($("#oStep").value) || 10;
-    const pos = (r) => String(first + r * step).padStart(digits ? raw.length : 0, "0");
-    // Keep what was typed; positions the grid numbered itself follow first pos. and step.
-    const keep = {};
-    document.querySelectorAll("#oGrid [data-c]").forEach((i) => {
-      if (i.dataset.c !== "__pos" || i.dataset.edited) keep[i.dataset.r + "|" + i.dataset.c] = i.value;
-    });
-    const kept = (r) => keep[r + "|__pos"];
-    $("#oGrid").innerHTML = `<table><tr><th>${t("pos")}</th><th>${t("template")}</th>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>
-      ${Array.from({ length: n }, (_, r) => `<tr><td><input data-r="${r}" data-c="__pos" ${kept(r) != null ? 'data-edited="1"' : ""} value="${esc(kept(r) != null ? kept(r) : pos(r))}" style="width:80px"></td>
-        <td><select data-r="${r}" data-c="__tpl" aria-label="${t("template")}">${tplOptsRow(keep[r + "|__tpl"] || "")}</select></td>
-        ${cols.map((c) => `<td><input data-r="${r}" data-c="${esc(c)}" value="${esc(keep[r + "|" + c] || "")}"></td>`).join("")}</tr>`).join("")}</table>`;
+    [...rows.map((r) => r.tpl).filter(Boolean).flatMap((n) => colCache[n] || []), ...extraCols]
+      .forEach((c) => { if (!cols.includes(c)) cols.push(c); });
+    $("#oGrid").innerHTML = `<table class="ogrid"><tr><th>${t("pos")}</th><th>${t("template")}</th>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}<th></th></tr>
+      ${rows.map((r, i) => `<tr><td><input data-r="${i}" data-c="__pos" value="${esc(r.pos)}" style="width:80px" aria-label="${t("pos")}"></td>
+        <td><select data-r="${i}" data-c="__tpl" aria-label="${t("template")}">${tplOptsRow(r.tpl)}</select></td>
+        ${cols.map((c) => `<td><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" aria-label="${esc(c)}"></td>`).join("")}
+        <td>${rows.length > 1 ? `<button type="button" class="small icon odelrow" data-r="${i}" title="${t("delRow")}" aria-label="${t("delRow")}">×</button>` : ""}</td></tr>`).join("")}
+      <tr><td colspan="${cols.length + 3}"><button type="button" id="oAdd" class="small icon" title="${t("addRow")}" aria-label="${t("addRow")}">+</button></td></tr></table>`;
+  };
+  $("#oGrid").onclick = (e) => {
+    const add = e.target.closest("#oAdd"), del = e.target.closest(".odelrow");
+    if (!add && !del) return;
+    sync();
+    if (add) {
+      const last = rows[rows.length - 1];
+      rows.push({ pos: nextPos(last.pos.trim()), tpl: last.tpl, values: {} });
+    } else rows.splice(Number(del.dataset.r), 1);
+    grid();
+    if (add) {  // straight on with the new row's first value
+      const inp = document.querySelector(`#oGrid input[data-r="${rows.length - 1}"]:not([data-c="__pos"])`)
+        || document.querySelector(`#oGrid input[data-r="${rows.length - 1}"]`);
+      if (inp) inp.focus();
+    }
   };
   // A position's own template: load the columns it reads, then draw the grid again.
   $("#oGrid").onchange = run(async (e) => {
@@ -2846,8 +2897,6 @@ async function viewOrders() {
   };
   $("#oPart").onchange = fillTpl;
   $("#oTpl").onchange = loadCols;
-  ["#oN", "#oFirst", "#oStep"].forEach((s_) => ($(s_).oninput = grid));
-  $("#oGrid").oninput = (e) => { if (e.target.dataset.c === "__pos") e.target.dataset.edited = "1"; };
   $("#oCol").onclick = run(async () => {
     const c = await ask({ title: t("addColumn"), body: t("columnName"), input: true });
     if (c && !cols.includes(c.trim())) { extraCols.push(c.trim()); grid(); }
@@ -2856,18 +2905,17 @@ async function viewOrders() {
     const order_no = $("#oNo").value.trim(), template_name = $("#oTpl").value;
     if (!order_no) { $("#oNo").focus(); return toast(t("needOrderNo")); }
     if (!template_name) { $("#oTpl").focus(); return toast(t("chooseTpl")); }
-    const rows = {};
-    document.querySelectorAll("#oGrid [data-c]").forEach((i) => {
-      rows[i.dataset.r] = rows[i.dataset.r] || { values: {} };
-      if (i.dataset.c === "__pos") rows[i.dataset.r].position = i.value.trim();
-      else if (i.dataset.c === "__tpl") { if (i.value) rows[i.dataset.r].template_name = i.value; }
-      else rows[i.dataset.r].values[i.dataset.c] = i.value;
-    });
+    sync();
+    const positions = rows.map((r) => ({ position: r.pos.trim(), values: Object.fromEntries(cols.map((c) => [c, r.values[c] || ""])),
+      ...(r.tpl ? { template_name: r.tpl } : {}) }));
     await api("POST", "/api/source/orders", { order_no, part_type: $("#oPart").value.trim(), template_name,
-      laser_date: $("#oDate").value || null, status: ORDER_STATUS_ON ? $("#oStatus").value : undefined, positions: Object.values(rows) });
+      laser_date: $("#oDate").value || null, status: ORDER_STATUS_ON ? $("#oStatus").value : undefined, positions });
     toast(t("saved"));
     $("#oNo").value = "";
+    rows = [{ pos: "001", tpl: "", values: {} }];
+    $("#oGrid").innerHTML = "";
     grid();
+    od.close();
     list();
   });
   $("#csvIn").onchange = run(async (e) => {
@@ -2927,7 +2975,6 @@ async function viewOrders() {
     };
     // Field widths follow the longest entry of the column (in characters), within limits.
     const chW = (texts, min, max) => Math.max(min, Math.min(max, Math.max(0, ...texts.map((s) => String(s || "").length + 2))));
-    const TRASH = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 12H7L6 9zm4 2v8h2v-8h-2zm4 0v8h2v-8h-2z"/></svg>`;
     $("#olist").innerHTML = items.length ? orders.map((o) => {
       const { needed, cols } = orderCols(o);
       const w = {};
@@ -2950,8 +2997,7 @@ async function viewOrders() {
           <td><select class="iTplSel" data-ref="${esc(x.ref)}" ${locked ? "disabled" : ""} aria-label="${t("template")} ${esc(x.ref)}">${tplOptsRow(x.item_template_name || "")}</select></td>
           ${cols.map((c) => `<td><input class="ival ${cellCls(x, c)}" data-ref="${esc(x.ref)}" data-col="${esc(c)}" value="${esc(x.values[c] || "")}" ${locked ? "disabled" : ""} style="width:calc(${w[c]}ch + 36px)" aria-label="${esc(x.ref)} ${esc(c)}"></td>`).join("")}
           <td class="ostat">${posStatus(x)}</td>
-          <td class="oact"><button class="small icon tog" data-ref="${esc(x.ref)}" data-open="${x.open ? 0 : 1}" title="${x.open ? t("closeHint") : t("reopenHint")}" aria-label="${x.open ? t("closeHint") : t("reopenHint")} ${esc(x.ref)}">${x.open ? "✓" : "↺"}</button>
-          ${isAdmin() && !locked ? `<button class="small icon delb" data-ref="${esc(x.ref)}" title="${t("del")}" aria-label="${t("del")} ${esc(x.ref)}">${TRASH}</button>` : ""}</td></tr>`;
+          <td class="oact"><button class="small icon pmenu" data-ref="${esc(x.ref)}" title="${t("more")}" aria-label="${t("more")} ${esc(x.ref)}">⋯</button></td></tr>`;
         }).join("")}</table></div></div>`;
     }).join("") : `<p class="muted">${t("noRecords")}</p>`;
     // A position's part (known parts offered; a new name may be typed).
@@ -3034,15 +3080,24 @@ async function viewOrders() {
       else toast(t("saved"));
       await list();  // its columns may change
     })));
-    document.querySelectorAll(".tog").forEach((bt) => (bt.onclick = run(async () => {
-      // Closing takes the position out of the queue: asked first. Opening again is harmless.
-      if (bt.dataset.open !== "1" && !(await ask({ title: tf("closeQ", { ref: bt.dataset.ref }), body: t("closeBody"), okLabel: t("close") }))) return;
-      await api("POST", `/api/source/items/open?ref=${encodeURIComponent(bt.dataset.ref)}&open=${bt.dataset.open === "1"}`);
-      list();
-    })));
-    document.querySelectorAll(".delb").forEach((bt) => (bt.onclick = run(async () => {
-      if (!(await ask({ title: tf("delQ", { ref: bt.dataset.ref }), body: t("delBody"), okLabel: t("del"), danger: true }))) return;
-      await api("DELETE", "/api/source/items?ref=" + encodeURIComponent(bt.dataset.ref));
+    // ⋯ of a position: set aside as done / open again, duplicate, delete (admin, not marked).
+    document.querySelectorAll("#olist .pmenu").forEach((bt) => (bt.onclick = run(async () => {
+      const x = byRef.get(bt.dataset.ref), ref = x.ref;
+      const choices = [x.open ? { value: "close", label: t("closeHint") } : { value: "reopen", label: t("reopenHint") },
+        { value: "dup", label: t("duplicate") }];
+      if (isAdmin() && x.job_status !== "Marked") choices.push({ value: "del", label: t("del"), cls: "danger" });
+      const v = await ask({ title: ref, choices });
+      if (v === "close" || v === "reopen") {
+        // Closing takes the position out of the queue: asked first. Opening again is harmless.
+        if (v === "close" && !(await ask({ title: tf("closeQ", { ref }), body: t("closeBody"), okLabel: t("close") }))) return;
+        await api("POST", `/api/source/items/open?ref=${encodeURIComponent(ref)}&open=${v === "reopen"}`);
+      } else if (v === "dup") {
+        const out = await api("POST", "/api/source/items/duplicate?ref=" + encodeURIComponent(ref));
+        toast(tf("duplicated", { pos: out.position }));
+      } else if (v === "del") {
+        if (!(await ask({ title: tf("delQ", { ref }), body: t("delBody"), okLabel: t("del"), danger: true }))) return;
+        await api("DELETE", "/api/source/items?ref=" + encodeURIComponent(ref));
+      } else return;
       list();
     })));
   });
@@ -3100,6 +3155,7 @@ async function viewJob(id) {
   const main = $("#main");
   const station = stationOp();
   let redSeen = false;
+  let redo = false;  // Nachmarkieren pressed: the steps again instead of the done card
   let changes = null;  // the order's change-log rows, loaded after the first draw
 
   const draw = () => {
@@ -3109,7 +3165,10 @@ async function viewJob(id) {
     const busy = st === "Marking";
     const valErrors = Object.entries(job.validation || {});
     const cancel = isOperator() && ["Open", "Failed"].includes(job.status) ? `<button id="bCancel" class="small">${t("cancelJob")}</button>` : "";
-    const flow = station ? flowHtml({
+    const done = station && job.status === "Marked" && !loadedHere && !redo;
+    const flow = done ? doneHtml({ title: t("doneMarked"), last: job.attempts.find((a) => a.result === "marked"),
+      next: job.next_ref ? `<button id="bNext" class="primary big">${t("nextPos")} →</button>` : "" })
+    : station ? flowHtml({
       loadedHere, st, redSeen,
       markOk: loadedHere && ["Loaded", "Preview"].includes(st) && job.status !== "Unknown",
       markLabel: job.already_marked ? t("remark") : t("mark"),
@@ -3125,7 +3184,7 @@ async function viewJob(id) {
     main.innerHTML = `${laserBanner()}${station ? staleHtml(stale) : ""}
       ${job.status === "Unknown" ? `<div class="warn">${t("unknown")}<div class="row">
         <button id="resM">${t("wasMarked")}</button><button id="resF">${t("wasNotMarked")}</button></div></div>` : ""}
-      ${job.already_marked ? `<div class="warn">${t("alreadyMarked")}</div>` : ""}
+      ${job.already_marked && !done ? `<div class="warn">${t("alreadyMarked")}</div>` : ""}
       ${agent && agent.stop_supported === false ? `<div class="warn bad">${t("noStop")}</div>` : ""}
       <div class="work"><div>
         <div class="card"><div class="jobhead"><h1>${esc(job.order_no || "#" + job.id)}${job.position ? " / " + esc(job.position) : ""}</h1>${chip(job.status)}</div>
@@ -3141,7 +3200,10 @@ async function viewJob(id) {
 
     placeCamDock();
     if ($("#bReload")) $("#bReload").onclick = run(() => loadOnLaser(`/api/jobs/${job.id}/load`));
-    if (station) {
+    if (done) {
+      if ($("#bNext")) { $("#bNext").onclick = run(() => openRef(job.next_ref)); $("#bNext").focus(); }
+      $("#bRedo").onclick = run(async () => { redo = true; draw(); await loadOnLaser(`/api/jobs/${job.id}/load`); });
+    } else if (station) {
       bindFlow({ load: () => loadOnLaser(`/api/jobs/${job.id}/load`), markUrl: `/api/jobs/${job.id}/mark`,
         needsReason: job.already_marked, st, templateId: job.template.id, pens: job.template.pen_adjust || [] });
     }
@@ -3180,12 +3242,8 @@ async function viewJob(id) {
       // One object only: the plate is not done, the job stays loaded for the rest.
       toast(tf("markedOneOk", { obj: ev.entity }));
     } else if (ev.result === "marked") {
+      redo = false;  // the done card, once the laser is unloaded (the next state event draws it)
       toast(t("marked_ok"));
-      if (job.next_ref && station) {
-        toast(t("nextItem"));
-        // On to the next position – unless the operator went to another page meanwhile.
-        setTimeout(run(async () => { if (!left(here)) await openRef(job.next_ref); }), 1200);
-      }
     } else toast(ev.result === "stopped" ? t("stopped") : t("failed") + ": " + (ev.error_message || ""), 8000, true);
   });
   draw();
@@ -3199,7 +3257,7 @@ async function viewJob(id) {
   const otherLoaded = agent && agent.state === "Loaded" && (!agent.job || agent.job.job_id !== String(job.id)
     || !sameValues(agent.job.values, job.current_values || job.values));
   if (station && agent && (agent.state === "Idle" || otherLoaded) && !Object.keys(job.validation).length
-      && ["Open", "Failed", "Marked"].includes(job.status)) {
+      && ["Open", "Failed"].includes(job.status)) {  // a marked job only by Nachmarkieren
     run(() => loadOnLaser(`/api/jobs/${job.id}/load`, undefined, { auto: true }))();
   }
 }

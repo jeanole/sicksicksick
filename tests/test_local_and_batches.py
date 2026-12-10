@@ -374,3 +374,23 @@ def test_csv_with_some_columns_changes_only_those(env):
     assert "extra" not in items["V26-9/20"]["values"] and "extra" not in items["V26-9/30"]["values"]
     rows = [x for x in c.get("/api/changes").json() if x["subject"] == "V26-9/20" and x["field"] == "values"]
     assert rows == []  # nothing changed, nothing logged
+
+
+def test_duplicate_a_position_as_the_next_one_of_its_order(env):
+    c = login(env["c"])
+    add_order(c, 2, order="52151")  # positions 10 and 20
+    r = c.post("/api/source/items/duplicate?ref=" + "52151/10")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ref": "52151/021", "position": "021"}  # after the highest, 3 digits at least
+    items = {x["ref"]: x for x in c.get("/api/source/items?q=52151").json()}
+    copy = items["52151/021"]
+    assert copy["values"] == items["52151/10"]["values"] and copy["part_type"] == "TAG" and copy["open"]
+    assert c.post("/api/source/items/duplicate?ref=52151/nope").status_code == 404
+
+
+def test_next_position():
+    from laserportal.backend.service import Portal
+    assert Portal.next_position([]) == "001"
+    assert Portal.next_position(["001", "002"]) == "003"
+    assert Portal.next_position(["9", "A"]) == "010"
+    assert Portal.next_position(["0999"]) == "1000"

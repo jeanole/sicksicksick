@@ -118,6 +118,11 @@ C_SIGS = {
     "lmc1_DeleteEnt": ("int", ["TCHAR*"]),
     "lmc1_ChangeEntName": ("int", ["TCHAR*", "TCHAR*"]),
     "lmc1_SetEntAllChildPen": ("int", ["TCHAR*", "int"]),
+    # Every object as lines (preview). Not in the manuals; from the laser's DLL (0x1000aebb):
+    # returns an array of *count pointers to {int pen; int flag; int n; double* x; double* y},
+    # freed with lmc1_DestroyAllCurve(array, count) (0x1000af69). Both cdecl like the rest.
+    "lmc1_GetAllCurveFromLib": ("void*", ["int*"]),
+    "lmc1_DestroyAllCurve": ("void", ["void*", "int"]),
 }
 # Not in every SDK version. Older MarkEzdDll.h copies have no lmc1_StopMark: there a running
 # mark is stopped through messages to the owner window passed to lmc1_Initial.
@@ -138,6 +143,7 @@ OPTIONAL |= set(EXTRA_CALLS)  # each one optional: the portal works without it
 EDITOR_CALLS = ("lmc1_MoveEnt", "lmc1_ScaleEnt", "lmc1_RotateEnt", "lmc1_DeleteEnt", "lmc1_ChangeEntName",
                 "lmc1_SetEntAllChildPen")
 OPTIONAL |= set(EDITOR_CALLS)  # only for the template editor in the portal
+OPTIONAL |= {"lmc1_GetAllCurveFromLib", "lmc1_DestroyAllCurve"}  # only for the preview's lines
 # Lens field size: a double at offset 0x298 of the board object, whose pointer the laser's own DLL
 # (this SHA-256) keeps at RVA 0x71A0C (same as FIELD_SIZE_* in laserportal/agent/drivers/ezcad.py).
 FIELD_SIZE_DLL_SHA256 = "5b00ac61b2ea44f7db7e55b791b3e6450a9e1c9c29ea07ab2e908a91933e7bc3"
@@ -331,7 +337,7 @@ class Dll:
         types = {"int": ctypes.c_int, "void": None, "double": ctypes.c_double,
                  "double*": ctypes.POINTER(ctypes.c_double),
                  "int*": ctypes.POINTER(ctypes.c_int), "BOOL*": ctypes.POINTER(wintypes.BOOL),
-                 "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort),
+                 "BOOL": wintypes.BOOL, "HWND": ctypes.c_void_p, "void*": ctypes.c_void_p, "TCHAR*": string, "WORD*": ctypes.POINTER(ctypes.c_ushort),
                  "WORD": ctypes.c_ushort, "DWORD*": ctypes.POINTER(wintypes.DWORD)}
         self.path = path
         for name, (ret, args) in C_SIGS.items():

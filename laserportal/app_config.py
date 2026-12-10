@@ -81,6 +81,12 @@ DEFAULTS: Dict = {
                                  "(io_signals) stops the laser, and a door opened meanwhile ends the mark as failed. "
                                  "Reading the board during a mark is not confirmed on this laser: try on scrap and "
                                  "read the agent log's 'input watch ended' line.",
+        "door_opens_after_mark": False,
+        "_door_opens_after_mark": "true = the machine opens the door by itself when a mark ends (an output at the "
+                                  "end of the .ezd or the door controller): a door open right after the mark does "
+                                  "not make it fail. A door opened while the laser runs is still caught with "
+                                  "inputs_while_marking. Without it, the door seen shut by the input watch up to "
+                                  "the end of the mark also counts the mark.",
         "start_ack_after_fault": True,
         "_start_ack_after_fault": "true = after a fault the agent saw (door stuck, emergency stop, a mark cut off or "
                                   "failed) the next press of START is taken as the acknowledgement of that fault on "
@@ -427,6 +433,7 @@ class AppConfig:
         c.pen_adjust = bool(laser.get("pen_adjust", False))
         c.require_laser_ready = bool(laser.get("require_laser_ready", False))
         c.inputs_while_marking = bool(laser.get("inputs_while_marking", False))
+        c.door_opens_after_mark = bool(laser.get("door_opens_after_mark", False))
         c.start_ack_after_fault = bool(laser.get("start_ack_after_fault", True))
         c.cycle_output_bit = laser.get("cycle_output_bit")
         c.cycle_output_level = int(laser.get("cycle_output_level", 1))

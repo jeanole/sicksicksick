@@ -108,6 +108,8 @@ class LoggingDriver(Driver):
             summary = "%d objects" % len(out)
         elif name == "fonts":
             summary = "%d fonts" % len(out)
+        elif name == "curves":
+            summary = "%d lines, %d points" % (len(out), sum(len(c[1]) for c in out))
         self._log.info("%s(%s) -> %s [%.0f ms]", name, shown, summary, (time.perf_counter() - t0) * 1000)
         return out
 
@@ -138,6 +140,7 @@ class LoggingDriver(Driver):
     def check_text(self, value): return self._inner.check_text(value)  # not logged; a driver call all the same (worker only)
     def name_unnamed_texts(self, prefix="T"): return self._wrap("name_unnamed_texts", prefix)
     def entities(self): return self._wrap("entities")
+    def curves(self): return self._wrap("curves")
     def save_ezd(self, path): return self._wrap("save_ezd", path)
     def add_file(self, path, name, x, y, align, ratio, pen, hatch):
         return self._wrap("add_file", path, name, x, y, align, ratio, pen, hatch)

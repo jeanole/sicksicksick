@@ -885,3 +885,54 @@ API(int) lmc1_SetEntAllChildPen(wchar_t *pEntName, int nPenNo)
     g_pen[i] = nPenNo;
     return 0;
 }
+
+/* Every object as lines, as the laser's DLL hands them out (MarkEzd.dll 0x1000aebb): an array of
+   *count pointers to {pen, flag, n, x[], y[]}. The stand-in draws each object's box, closed. */
+typedef struct {
+    int pen;
+    int flag;
+    int n;
+    double *x;
+    double *y;
+} Curve;
+
+API(void *) lmc1_GetAllCurveFromLib(int *pCount)
+{
+    Curve **out;
+    int i;
+    *pCount = 0;
+    if (!g_init || g_count <= 0)
+        return NULL;
+    out = (Curve **)malloc(sizeof(Curve *) * g_count);
+    for (i = 0; i < g_count; i++) {
+        Curve *c = (Curve *)malloc(sizeof(Curve));
+        ensure_box(i);
+        c->pen = g_pen[i];
+        c->flag = 1;
+        c->n = 5;
+        c->x = (double *)malloc(sizeof(double) * 5);
+        c->y = (double *)malloc(sizeof(double) * 5);
+        c->x[0] = g_box[i][0]; c->y[0] = g_box[i][1];
+        c->x[1] = g_box[i][2]; c->y[1] = g_box[i][1];
+        c->x[2] = g_box[i][2]; c->y[2] = g_box[i][3];
+        c->x[3] = g_box[i][0]; c->y[3] = g_box[i][3];
+        c->x[4] = g_box[i][0]; c->y[4] = g_box[i][1];
+        out[i] = c;
+    }
+    *pCount = g_count;
+    return out;
+}
+
+API(void) lmc1_DestroyAllCurve(void *pCurves, int nCount)
+{
+    Curve **c = (Curve **)pCurves;
+    int i;
+    if (!c)
+        return;
+    for (i = 0; i < nCount; i++) {
+        free(c[i]->x);
+        free(c[i]->y);
+        free(c[i]);
+    }
+    free(c);
+}

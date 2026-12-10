@@ -249,6 +249,16 @@ dialog .row { flex-wrap:wrap; }
 .flow li.now::before { border-color:var(--ink); color:var(--ink); }
 .flow li button { width:100%; justify-content:flex-start; }
 .flow li .hint { font-size:14px; color:var(--muted); grid-column:2; margin-top:-4px; }
+/* done card: in place of the steps once the job is marked in full */
+.donecard { align-items:stretch; }
+.donecard .bigok { display:flex; align-items:center; gap:14px; font-size:32px; font-weight:700; color:var(--go); }
+.donecard .bigok span { display:grid; place-items:center; width:56px; height:56px; border-radius:50%; flex:none;
+  background:var(--go); color:var(--white); font-size:32px; }
+.donecard p { margin:0; }
+.donecard .big { min-height:72px; font-size:22px; font-weight:700; width:100%; justify-content:center; display:flex; align-items:center; }
+.donecard .linkish { align-self:center; border:none; background:none; min-height:40px; color:var(--muted);
+  text-decoration:underline; font-size:15px; margin-top:8px; }
+.donecard .linkish:hover:not(:disabled) { color:var(--ink); }
 .flow .doorline { display:flex; gap:8px; align-items:center; font-weight:600; }
 .dot { display:inline-block; width:12px; height:12px; border-radius:50%; background:var(--edge); flex:none; }
 .dot.go { background:var(--go); } .dot.amber { background:var(--amber); } .dot.stop { background:var(--stop); }

@@ -423,3 +423,15 @@ def test_layout_centre_from_object_sizes(env):
     d.load_ezd(str(env["tdir"] / "plate.ezd"))  # SERIAL (object 0) and TAG (object 1) are text
     assert d.layout_center() == (22.5, 5.0)     # union of 10..30 and 15..35 mm, 0..10 mm
     d.close()
+
+
+def test_curves_cross_the_boundary(env):
+    """lmc1_GetAllCurveFromLib's array of pointers to {pen, flag, n, x[], y[]}, read and freed."""
+    path = env["tdir"] / "lines.ezd"
+    path.write_text("SERIAL=1\n~\n", encoding="utf-8")
+    d = driver()
+    d.initialise()
+    d.load_ezd(str(path))
+    assert d.curves() == [(0, [[10.0, 0.0], [30.0, 0.0], [30.0, 10.0], [10.0, 10.0], [10.0, 0.0]]),
+                          (0, [[15.0, 0.0], [35.0, 0.0], [35.0, 10.0], [15.0, 10.0], [15.0, 0.0]])]
+    d.close()

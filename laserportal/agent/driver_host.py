@@ -282,6 +282,9 @@ class ProcessDriver(Driver):
     def entities(self) -> List[Entity]:
         return self._call("entities")
 
+    def curves(self):
+        return self._call("curves")
+
     def save_ezd(self, path: str) -> None:
         self._call("save_ezd", path)
 

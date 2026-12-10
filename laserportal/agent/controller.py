@@ -52,6 +52,9 @@ BURN_TIMEOUT = 120.0            # longest test burn (the check pattern covers th
 BOARD_POLL_SECONDS = 10.0       # how often the laser-ready flag is read while Idle or Loaded
 FAST_POLL_SECONDS = 0.05        # input poll while buttons are being assigned at the station
 BUTTON_POLL_SECONDS = 0.05      # input poll with a start or stop button assigned: a 0.1 s tap is read twice
+# A door the input watch saw shut this short a time before lmc1_Mark returned, and open right after,
+# was opened after the mark (the machine opens it when a mark ends), not while the laser ran.
+DOOR_AFTER_MARK_SECONDS = 0.5
 START_DOOR_SECONDS = 3.0        # a Mark this soon after a START press waits for the button box to close the door
 DOOR_LEAVE_SECONDS = 1.5        # ... and this long for the door to leave its open end switch
 WATCH_MAX_SECONDS = 600.0       # longest fast-poll window one request may ask for
@@ -233,6 +236,7 @@ class Controller:
         require_laser_ready: bool = False,
         io_signals: Optional[Dict] = None,
         inputs_while_marking: bool = False,
+        door_opens_after_mark: bool = False,
         start_ack_after_fault: bool = True,
         cycle_output_bit: Optional[int] = None,
         cycle_output_level: int = 1,
@@ -296,6 +300,12 @@ class Controller:
         # the Stop button then stops the laser and a door seen open ends the mark as failed. Off until
         # tried on the machine (laser.inputs_while_marking).
         self.inputs_while_marking = inputs_while_marking
+        # The machine opens the door by itself when a mark ends (an output object at the end of the
+        # .ezd, or the door controller): a door open right after lmc1_Mark returns is then no sign
+        # that the laser was cut off (laser.door_opens_after_mark). The watch during the mark
+        # (inputs_while_marking) still counts a door opened while it ran.
+        self.door_opens_after_mark = bool(door_opens_after_mark)
+        self._live_closed_at: Optional[float] = None  # monotonic time the watch last saw the door shut
         self._live_door_open = False  # the door was seen open while the current mark ran
         # The button box flashes its mode lamp on a fault and START then acknowledges it (manual
         # p. 15). After a fault the agent saw, the next START press is therefore taken as that
@@ -623,6 +633,8 @@ class Controller:
                 if done.is_set():
                     return
                 self.inputs = value
+                if self.door_open() is False:
+                    self._live_closed_at = time.monotonic()
                 if self.door_open() is True and not self._live_door_open:
                     self._live_door_open = True
                     log.warning("door seen %s while marking (inputs %s): stopping the laser; the mark will "
@@ -642,12 +654,22 @@ class Controller:
         stop: XL-Box manual, Use 2.1.2 and 2.1.3), so the door and the laser source are read again."""
         why = None
         ready = "not checked"
+        ended = time.monotonic()
         if self._live_door_open:
             why = "the door was opened while marking: the laser was cut off"
         if why is None and (self.door_seen() or self._sig("door_open") is not None):
             self.inputs = self.driver.read_inputs()
             if self.door_open():
-                why = "%s at the end of the mark: the laser was cut off" % self._door_refusal()
+                closed_at = self._live_closed_at
+                if self.door_opens_after_mark:
+                    log.info("door open after the mark: the machine opens it when a mark ends "
+                             "(laser.door_opens_after_mark), so it counts as marked")
+                elif closed_at is not None and ended - closed_at <= DOOR_AFTER_MARK_SECONDS:
+                    # The watch saw the door shut until the very end: it opened after the mark.
+                    log.info("door open after the mark, but seen shut %.0f ms before the end: opened after "
+                             "the mark, counts as marked", (ended - closed_at) * 1000)
+                else:
+                    why = "%s at the end of the mark: the laser was cut off" % self._door_refusal()
         if why is None and self.require_laser_ready:
             self.board = self.driver.board_info()
             ready = (self.board or {}).get("laser_ready")
@@ -1055,6 +1077,7 @@ class Controller:
             "signals": self.signals(),
             "signal_warnings": self.warnings(),
             "inputs_while_marking": self.inputs_while_marking,
+            "door_opens_after_mark": self.door_opens_after_mark,
             "start_ack_pending": self._ack_pending,
             "cycle_output_bit": self.cycle_output_bit,
             "mark_input_condition": None if self.mark_input_condition is None else self._condition_text(),
@@ -1300,6 +1323,18 @@ class Controller:
             ents = None  # this DLL cannot tell: no layout checks
         return {"objects": [asdict(o) for o in objects], "entities": ents, "pens": self._read_pens(ents)}
 
+    def _read_curves(self, template: str) -> Optional[List]:
+        """The loaded file's objects as drawn lines, for the portal's preview; None if not to be had.
+        Only a picture: any DLL error here leaves the preview with its boxes, the file is fine."""
+        try:
+            return [[pen, pts] for pen, pts in self.driver.curves()]
+        except DriverError as e:
+            if e.code in (DIED, HUNG, NOT_RUNNING, LOAD_FAILED):
+                raise
+            if e.code not in (-2, -3):
+                log.warning("drawn lines of %s not read: %s", template, e)
+            return None
+
     def _read_pens(self, ents: Optional[List[Dict]]) -> Optional[List[Dict]]:
         """Settings of the pens the objects use (they are part of the .ezd). None = not known."""
         used = sorted({e["pen"] for e in ents or [] if e.get("pen") is not None})
@@ -1353,7 +1388,7 @@ class Controller:
                     naming, renamed = str(e), []
                     self.driver.load_ezd(path)  # what the file holds, not half-named objects
             out = self._read_loaded()
-            out.update(renamed=renamed, naming=naming, original=original)
+            out.update(renamed=renamed, naming=naming, original=original, curves=self._read_curves(template))
             return out
 
         out = self._dll(work)
@@ -2040,6 +2075,7 @@ class Controller:
             self._current_attempt = attempt
             self._stop_requested = False
             self._live_door_open = False
+            self._live_closed_at = None
             self._door_not_reopened = False
             if self._ack_pending is not None:
                 log.info("mark %s: a START press was still awaited as acknowledgement (%s); dropped, a mark "
@@ -2310,6 +2346,7 @@ class Controller:
             self._current_attempt = None
             self._stop_requested = False
             self._live_door_open = False
+            self._live_closed_at = None
             burn_done = self._burn_done = threading.Event()
             self.state = S.MARKING
         log.info("state %s -> %s (test burn %s %s)", before, S.MARKING, kind, params or "")

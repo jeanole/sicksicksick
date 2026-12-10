@@ -196,3 +196,66 @@ def test_without_alignment_the_shapes_are_traced_as_they_are():
     d.red_light_once("contour")
     assert dll.log[-1][0] == "contour" and dll.log[-1][1] == home()
     assert [o[0] for o in dll.objects] == ["TAG", "", "", "LOGO", "LOGO"]
+
+
+class TextDll(FakeDll):
+    def lmc1_GetTextByName(self, name, buf):
+        o = self._find(name)
+        if o is None:
+            return 18
+        buf.value = "text of " + name
+        return 0
+
+
+def test_text_objects_lists_a_name_once():
+    """Objects of one name are one field: lmc1_ChangeTextByName fills all of them."""
+    d = driver(TextDll([("Tag Nr:", 0.0, 0.0), ("DN", 0.0, 0.0), ("Tag Nr:", 0.0, 0.0), ("", 0.0, 0.0),
+                        ("DN", 0.0, 0.0)]))
+    d._variable = lambda name: False
+    d._barcode = lambda name: None
+    d._font = lambda name: None
+    assert [o.name for o in d.text_objects()] == ["Tag Nr:", "DN"]
+
+
+class CurveDll(FakeDll):
+    """lmc1_GetAllCurveFromLib as the laser's DLL has it: an array of pointers to
+    {int pen; int flag; int n; double* x; double* y}, freed by lmc1_DestroyAllCurve."""
+
+    def __init__(self, curves):
+        super().__init__([])
+        import ctypes
+        from laserportal.agent.drivers.ezcad import _Curve
+        self.keep = []
+        items = []
+        for pen, pts in curves:
+            xs = (ctypes.c_double * len(pts))(*[p[0] for p in pts])
+            ys = (ctypes.c_double * len(pts))(*[p[1] for p in pts])
+            c = _Curve(pen, 1, len(pts), ctypes.cast(xs, ctypes.POINTER(ctypes.c_double)),
+                       ctypes.cast(ys, ctypes.POINTER(ctypes.c_double)))
+            self.keep += [xs, ys, c]
+            items.append(ctypes.pointer(c))
+        self.arr = (ctypes.POINTER(_Curve) * max(len(items), 1))(*items)
+        self.n = len(items)
+        self.destroyed = None
+
+    def lmc1_GetAllCurveFromLib(self, count_ref):
+        import ctypes
+        count_ref._obj.value = self.n
+        return ctypes.addressof(self.arr) if self.n else None
+
+    def lmc1_DestroyAllCurve(self, arr, n):
+        self.destroyed = n
+
+
+def test_curves_reads_every_line_and_frees_them():
+    dll = CurveDll([(0, [(0.0, 0.0), (10.0, 0.0), (10.0, 5.12345)]), (1, [(3.0, 3.0)])])
+    d = driver(dll)
+    assert d.curves() == [(0, [[0.0, 0.0], [10.0, 0.0], [10.0, 5.123]]), (1, [[3.0, 3.0]])]
+    assert dll.destroyed == 2
+
+
+def test_curves_without_the_calls_is_not_supported():
+    from laserportal.agent.drivers.base import DriverError
+    with pytest.raises(DriverError) as e:
+        driver(FakeDll([])).curves()
+    assert e.value.code == -2

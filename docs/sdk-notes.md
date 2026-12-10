@@ -109,6 +109,19 @@ Facts taken from the manual:
   before anything else uses the document (mark, text change, save, reading objects). Without
   `lmc1_MoveEnt`/`lmc1_RotateEnt` an aligned shapes pass shows the box instead. Disassembled, not yet
   run on the board: check on site that the shapes and the box land in the same place after a turn.
+- **Several objects of one name (0.8.7):** `lmc1_ChangeTextByName` walks the whole object list
+  and changes every text object of the name (`0x10018bad`), while `lmc1_MoveEnt`, `lmc1_RotateEnt`
+  and `lmc1_GetTextByName` stop at the first one. A file with e.g. three objects "PN" has one field
+  PN; `text_objects()` lists each name once (the first object's text). Before, such a file could
+  not be uploaded: the second field of the same name broke the portal's unique field name (500).
+- **Every object as lines (0.8.9):** `lmc1_GetAllCurveFromLib(int* count)` (not in the manuals,
+  `0x1000aebb`, cdecl) walks the top-level objects (hidden ones skipped, groups and arrays opened)
+  and returns an array of `count` pointers to 20-byte records `{int pen; int flag; int n; double*
+  x; double* y}` (built at `0x10009c5b`; `flag` is always 1 there). `lmc1_DestroyAllCurve(array,
+  count)` (`0x1000af69`) frees the x and y arrays, each record and the array. The agent reads them
+  when it reads a template (`curves()`), the portal keeps them next to the .ezd as
+  `<file>.lines.json` and draws them as vectors in the template preview. Disassembled, not yet run
+  on the board: the console's `curves() -> N lines, M points` line shows whether it works.
 - **No motorised axes** on this XLbox (answered 14 Nov 2026): the axis functions (p. 39–40) are
   not used.
 - **Template upload (naming):** an unnamed object can only be asked by name (`lmc1_GetTextByName`,

@@ -157,6 +157,7 @@ class MockDriver(Driver):
         ents = None
         box = None
         pens = {}
+        curves = None
         try:
             data = json.loads(raw.decode("utf-8"))
             ents = [{"name": str(o.get("name") or ""), "kind": o.get("kind") or "text", "text": o.get("text", ""),
@@ -166,13 +167,18 @@ class MockDriver(Driver):
             self.field_mm = float(data.get("field_mm") or self.field_mm)
             box = data.get("box")  # [minx, miny, maxx, maxy] of the layout, optional
             pens = {str(k): dict(v) for k, v in (data.get("pens") or {}).items()}
+            curves = data.get("curves")  # [[pen, [[x, y], ...]], ...], as lmc1_GetAllCurveFromLib
         except (ValueError, UnicodeDecodeError, AttributeError, KeyError, TypeError):
             pass
         self._ents = ents or [{"name": "TEXT1", "kind": "text", "text": "", "variable": False, "box": None, "pen": 0,
                                "barcode": False, "font": None}]
-        self._texts = {e["name"]: e["text"] or "" for e in self._ents if e["name"] and e["kind"] == "text"}
+        self._texts = {}
+        for e in self._ents:  # of several objects of one name, the first one's text, as with the DLL
+            if e["name"] and e["kind"] == "text":
+                self._texts.setdefault(e["name"], e["text"] or "")
         self._box = box if ents else None
         self._pens = pens if ents else {}
+        self._curves = curves if ents else None
         self._pen_mem = {}  # like the DLL: the file's own pens again
         self._pen_off = {}
 
@@ -186,9 +192,14 @@ class MockDriver(Driver):
 
     def text_objects(self) -> List[TextObject]:
         self._check("text_objects")
-        return [TextObject(e["name"], e["variable"], self._texts.get(e["name"]), e.get("barcode", False),
-                           {f: (e.get("font") or {}).get(f, DEFAULT_FONT[f]) for f in TEXT_FONT_FIELDS})
-                for e in self._ents if e["name"] and e["kind"] == "text"]
+        out, seen = [], set()
+        for e in self._ents:
+            if not e["name"] or e["kind"] != "text" or e["name"] in seen:
+                continue  # several objects of one name are one field, as with the laser's DLL
+            seen.add(e["name"])
+            out.append(TextObject(e["name"], e["variable"], self._texts.get(e["name"]), e.get("barcode", False),
+                                  {f: (e.get("font") or {}).get(f, DEFAULT_FONT[f]) for f in TEXT_FONT_FIELDS}))
+        return out
 
     # -- editing the loaded file -----------------------------------------------------
 
@@ -206,6 +217,12 @@ class MockDriver(Driver):
             self._texts[e["name"]] = e["text"] or ""
             given.append(e["name"])
         return given
+
+    def curves(self):
+        self._check("curves")
+        if getattr(self, "_curves", None) is None:
+            raise DriverError("curves", -3, "this file has no drawn lines for the mock")
+        return [(int(p), [[float(x), float(y)] for x, y in pts]) for p, pts in self._curves]
 
     def entities(self) -> List[Entity]:
         self._check("entities")

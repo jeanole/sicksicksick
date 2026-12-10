@@ -610,3 +610,79 @@ def test_io_signals_are_not_saved_during_a_mark(env):
     with pytest.raises(Exception) as e:
         env["portal"].set_io_signals({"start": {"bit": 3}}, {"username": "admin"}, save=saved.append)
     assert getattr(e.value, "status_code", None) == 409 and saved == []
+
+
+def test_objects_of_one_name_are_one_field(env):
+    """CE-Schild: 'Tag Nr:', DN and PN several times over. The DLL fills every object of a name
+    (lmc1_ChangeTextByName), so they are one field; the upload used to fail with a 500."""
+    a = login(env["station"], "admin", "admin-pass")
+    data = json.dumps({"objects": [{"name": "Tag Nr:", "text": "first"}, {"name": "DN"},
+                                   {"name": "Tag Nr:", "text": "second"}, {"name": "DN"}, {"name": "PN"},
+                                   {"name": "Tag Nr:"}]}).encode()
+    r = a.post("/api/templates", data={"name": "CE-Schild"}, files={"file": ("CE-Schild.ezd", data)})
+    assert r.status_code == 200, r.text
+    fields = {f["object_name"]: f for f in r.json()["fields"]}
+    assert sorted(fields) == ["DN", "PN", "Tag Nr:"]
+    assert fields["Tag Nr:"]["example"] == "first"
+    r = a.post("/api/templates/%d/reread" % r.json()["id"])  # reading again: one field per name too
+    assert r.status_code == 200, r.text
+    assert sorted(f["object_name"] for f in r.json()["fields"]) == ["DN", "PN", "Tag Nr:"]
+
+
+def test_store_fields_skips_a_repeated_name_from_an_older_agent(env):
+    portal = env["portal"]
+    t = portal.upload_template("older", PLATE, {"username": "admin"})
+    with portal.db.connect() as conn:
+        conn.execute("DELETE FROM template_field WHERE template_id = ?", (t["id"],))
+        portal._store_fields(conn, t["id"], [{"name": "A", "text": "1"}, {"name": "A", "text": "2"}], None)
+        rows = conn.execute("SELECT object_name, example FROM template_field WHERE template_id = ?",
+                            (t["id"],)).fetchall()
+    assert [tuple(r) for r in rows] == [("A", "1")]
+
+
+def test_template_preview_shows_the_files_own_picture(env, tmp_path):
+    """Fixed marking that is not a text object (logo, text on an arc) shows in the preview: the
+    .ezd's picture is drawn under the object boxes, over the box around all objects."""
+    from test_ezd_thumb import make_ezd
+    t = setup_template(env)
+    a = login(env["station"], "admin", "admin-pass")
+    portal = env["portal"]
+    with portal.db.connect() as conn:
+        conn.execute("UPDATE template SET inspection = ? WHERE id = ?", (json.dumps({"entities": [
+            {"index": 0, "name": "SERIAL", "text": True, "box": [0, 0, 20, 5]},
+            {"index": 1, "name": "", "text": False, "box": [0, 7, 20, 12]}]}), t["id"]))  # 20 x 12 mm
+    r = a.get("/api/templates/%d/preview" % t["id"])
+    assert r.status_code == 200 and "<image" not in r.text  # the mock's file has no picture
+    path = tmp_path / "templates" / t["ezd_file"]
+    make_ezd(str(path), dots=((2, 1), (11, 6)))  # drawn: 10 x 6 px, the objects' shape
+    from laserportal.backend.service import file_hash
+    with portal.db.connect() as conn:
+        conn.execute("UPDATE template SET file_hash = ? WHERE id = ?", (file_hash(str(path)), t["id"]))
+    r = a.get("/api/templates/%d/preview" % t["id"])
+    assert r.status_code == 200 and "data:image/png;base64," in r.text
+    make_ezd(str(path), dots=((2, 1), (5, 6)))  # 4 x 6 px: not the objects' shape, so left out
+    with portal.db.connect() as conn:
+        conn.execute("UPDATE template SET file_hash = ? WHERE id = ?", (file_hash(str(path)), t["id"]))
+    r = a.get("/api/templates/%d/preview" % t["id"])
+    assert r.status_code == 200 and "<image" not in r.text
+
+
+def test_template_preview_draws_the_objects_lines(env, tmp_path):
+    """The agent reads every object as lines (lmc1_GetAllCurveFromLib) when it reads the file; the
+    preview draws them as vectors, so a fixed marking shows as it is."""
+    a = login(env["station"], "admin", "admin-pass")
+    data = json.dumps({"objects": [{"name": "T8", "text": "406488", "box": [0, 0, 10, 3]},
+                                   {"name": "", "kind": "other", "box": [12, 0, 14, 2]}],
+                       "curves": [[0, [[1, 1], [9, 2]]], [0, [[12, 0], [14, 2], [12, 2]]]]}).encode()
+    r = a.post("/api/templates", data={"name": "ring"}, files={"file": ("ring.ezd", data)})
+    assert r.status_code == 200, r.text
+    t = r.json()
+    assert (tmp_path / "templates" / (t["ezd_file"] + ".lines.json")).is_file()
+    svg = a.get("/api/templates/%d/preview" % t["id"]).text
+    assert 'stroke="#111"' in svg and "406488" in svg
+    # The file changed outside the portal: its lines are not the file's any more, so not drawn.
+    with open(str(tmp_path / "templates" / t["ezd_file"]), "ab") as f:
+        f.write(b" ")
+    with env["portal"].db.connect() as conn:
+        conn.execute("UPDATE template SET file_hash = 'x' WHERE id = ?", (t["id"],))
+    assert 'stroke="#111"' not in a.get("/api/templates/%d/preview" % t["id"]).text

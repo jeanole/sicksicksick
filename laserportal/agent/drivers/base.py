@@ -231,6 +231,12 @@ class Driver(abc.ABC):
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:
         """Rendered preview of the loaded job as (bytes, mime type), or None."""
 
+    def curves(self) -> List[Tuple[int, List[List[float]]]]:
+        """Every object of the loaded file as drawn lines: (pen, [[x, y], ...]) in field mm, texts
+        and fills included. For the preview: a fixed marking (logo, curves, text on an arc) is
+        drawn as it is, not as a box. Optional (-2/-3: this DLL or driver cannot)."""
+        raise DriverError("curves", -3, "this driver cannot read the drawn lines")
+
     def layout_center(self) -> Optional[Tuple[float, float]]:
         """Centre of the loaded layout's named objects in field mm, or None if unknown.
         Used as the rotation centre of the alignment, so the plate turns about itself."""

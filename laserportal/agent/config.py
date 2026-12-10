@@ -33,6 +33,9 @@ class AgentConfig:
     start_active_level: int = 1
     # Read the inputs from a second thread while a mark runs (Stop button, door). Only after a try on scrap.
     inputs_while_marking: bool = False
+    # The machine opens the door by itself when a mark ends: a door open right after the mark does
+    # not make it fail (a door opened while marking still does, with inputs_while_marking).
+    door_opens_after_mark: bool = False
     # After a fault the next START press is the acknowledgement on the button box and marks nothing.
     start_ack_after_fault: bool = True
     # Output that is on while a mark runs ("cycle in progress" for the button box). None = not wired.

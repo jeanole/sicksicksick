@@ -103,6 +103,52 @@ def test_door_closed_all_along_is_marked(tdir, made):
     assert c.get_attempt("a1", wait=5)["result"] == S.RESULT_MARKED
 
 
+def door_opens_when_the_mark_ends(d):
+    """The machine opens the door itself as soon as lmc1_Mark is done (an output at the end of the .ezd)."""
+    inner = d.mark
+
+    def mark():
+        inner()
+        d.inputs |= 1 << DOOR
+    d.mark = mark
+
+
+def test_door_the_machine_opens_after_the_mark_counts_with_the_setting(tdir, made):
+    c, d = made(tdir, door_opens_after_mark=True)
+    door_opens_when_the_mark_ends(d)
+    load(c)
+    c.mark("a1")
+    assert c.get_attempt("a1", wait=5)["result"] == S.RESULT_MARKED
+
+
+def test_door_seen_shut_until_the_end_of_the_mark_counts_without_the_setting(tdir, made):
+    c, d = made(tdir, inputs_while_marking=True, io_signals={"stop": {"bit": STOP, "level": 1}})
+    door_opens_when_the_mark_ends(d)
+    load(c)
+    c.mark("a1")
+    assert c.get_attempt("a1", wait=5)["result"] == S.RESULT_MARKED
+
+
+def test_door_open_after_the_mark_unwatched_and_without_the_setting_is_not_marked(tdir, made):
+    c, d = made(tdir)
+    door_opens_when_the_mark_ends(d)
+    load(c)
+    c.mark("a1")
+    a = c.get_attempt("a1", wait=5)
+    assert a["result"] == S.RESULT_FAILED and "end of the mark" in a["error_message"]
+
+
+def test_door_opened_while_marking_still_fails_with_the_setting(tdir, made):
+    c, d = made(tdir, door_opens_after_mark=True, inputs_while_marking=True,
+                io_signals={"stop": {"bit": STOP, "level": 1}}, mark_seconds=1.0)
+    load(c)
+    c.mark("a1")
+    time.sleep(0.2)
+    d.inputs |= 1 << DOOR
+    a = c.get_attempt("a1", wait=5)
+    assert a["result"] == S.RESULT_FAILED and "opened while marking" in a["error_message"]
+
+
 def test_laser_source_off_at_the_end_of_a_mark_is_not_marked(tdir, made):
     c, d = made(tdir, require_laser_ready=True)
     load(c)

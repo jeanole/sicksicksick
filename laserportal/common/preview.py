@@ -6,6 +6,7 @@ an MFC CBitmap* from lmc1_GetPrevBitmap, which Python cannot use safely.
 
 from __future__ import annotations
 
+import base64
 from html import escape
 from typing import Dict, List, Optional
 
@@ -41,16 +42,38 @@ def values_svg(values: Dict[str, str], width: int = 600, height: int = 400, capt
 
 def field_svg(field: Dict, boxes: List[Dict], plates: Optional[List[List[float]]] = None,
               ghosts: Optional[List[List[float]]] = None, paths: Optional[List[List]] = None,
-              width: int = 600, caption: Optional[str] = None) -> bytes:
+              width: int = 600, caption: Optional[str] = None, picture: Optional[Dict] = None,
+              lines: Optional[List] = None) -> bytes:
     """The lens field (centred on 0, 0 as in EzCad) with the objects of a layout drawn to scale.
 
     boxes:  {"box": [min x, min y, max x, max y] mm, "label", "value" (text drawn inside),
              "kind": "text" | "other" | "new", "bad": outside the field}
     plates: plate outlines (dashed); ghosts: the objects' places on the other plates of a run;
     paths:  polylines [(x, y), ...] in field mm (a DXF being placed).
+    picture: {"png": bytes, "box": [min x, min y, max x, max y] mm}: the .ezd's own picture of the
+             layout (ezd_thumb), drawn under the boxes so a fixed marking shows as it looks.
+    lines:   the objects as drawn lines [[pen, [[x, y], ...]], ...] in field mm (from the DLL): the
+             real shapes, as vectors. Lines inside a text box are left out (the box shows the value
+             to mark instead of the file's text); another object whose box has lines is an outline.
     """
+    text_boxes = [b["box"] for b in boxes if b.get("kind") == "text"]
+
+    def inside(bb, box, tol=0.05):
+        return bb[0] >= box[0] - tol and bb[1] >= box[1] - tol and bb[2] <= box[2] + tol and bb[3] <= box[3] + tol
+
+    drawn = []  # (bounding box, points)
+    for item in lines or []:
+        pts = item[1] if len(item) > 1 else []
+        if len(pts) < 1:
+            continue
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        bb = [min(xs), min(ys), max(xs), max(ys)]
+        if any(inside(bb, tb) for tb in text_boxes):
+            continue
+        drawn.append((bb, pts))
     fw, fh = float(field.get("w") or 100.0), float(field.get("h") or 100.0)
     rects = [[-fw / 2, -fh / 2, fw / 2, fh / 2]] + [b["box"] for b in boxes] + list(plates or []) + list(ghosts or [])
+    rects += [bb for bb, _ in drawn]
     for p in paths or []:
         if p:
             xs, ys = [q[0] for q in p], [q[1] for q in p]
@@ -77,8 +100,23 @@ def field_svg(field: Dict, boxes: List[Dict], plates: Optional[List[List[float]]
              % (X(-fw / 2), Y(0), X(fw / 2), X(0), Y(fh / 2), Y(-fh / 2)),
              '<text x="%.1f" y="%.1f" font-family="sans-serif" font-size="10" fill="#999">%.0f × %.0f mm</text>'
              % (X(-fw / 2) + 3, Y(fh / 2) + 12, fw, fh)]
+    if picture:
+        pb = picture["box"]
+        parts.append('<image x="%.1f" y="%.1f" width="%.1f" height="%.1f" preserveAspectRatio="none" '
+                     'href="data:image/png;base64,%s" xlink:href="data:image/png;base64,%s"/>'
+                     % ((X(pb[0]), Y(pb[3]), max((pb[2] - pb[0]) * scale, 1.0), max((pb[3] - pb[1]) * scale, 1.0))
+                        + (base64.b64encode(picture["png"]).decode("ascii"),) * 2))
     for b in ghosts or []:
         parts.append(rect(b, 'fill="#eef1f6" stroke="#c9d0dc"'))
+    if drawn:
+        d = []
+        for _, pts in drawn:
+            if len(pts) == 1:  # a dot
+                d.append("M%.2f %.2fh0.01" % (X(pts[0][0]), Y(pts[0][1])))
+            else:
+                d.append("M" + "L".join("%.2f %.2f" % (X(q[0]), Y(q[1])) for q in pts))
+        parts.append('<path fill="none" stroke="#111" stroke-width="0.8" stroke-linecap="round" '
+                     'stroke-linejoin="round" d="%s"/>' % "".join(d))
     for b in plates or []:
         parts.append(rect(b, 'fill="none" stroke="#7a8599" stroke-dasharray="5 3" rx="3"'))
     colours = {"text": ("#e8f0fd", "#1857b8"), "other": ("#efefef", "#777"), "new": ("#fff3e0", "#d97706")}
@@ -86,7 +124,14 @@ def field_svg(field: Dict, boxes: List[Dict], plates: Optional[List[List[float]]
         fill, stroke = colours.get(b.get("kind"), colours["other"])
         if b.get("bad"):
             stroke = "#c62828"
-        parts.append(rect(b["box"], 'fill="%s" fill-opacity="0.7" stroke="%s"' % (fill, stroke)))
+        shown = picture or (b.get("kind") == "other" and any(
+            bb[2] >= b["box"][0] and bb[0] <= b["box"][2] and bb[3] >= b["box"][1] and bb[1] <= b["box"][3]
+            for bb, _ in drawn))
+        if shown and b.get("kind") == "other":  # the picture or the lines show what it is: outline only
+            parts.append(rect(b["box"], 'fill="none" stroke="%s" stroke-opacity="0.6"' % stroke))
+        else:
+            parts.append(rect(b["box"], 'fill="%s" fill-opacity="%s" stroke="%s"'
+                              % (fill, "0.85" if (picture or drawn) else "0.7", stroke)))
         bx, by, bw, bh = X(b["box"][0]), Y(b["box"][3]), (b["box"][2] - b["box"][0]) * scale, \
             (b["box"][3] - b["box"][1]) * scale
         value = b.get("value")
@@ -102,8 +147,8 @@ def field_svg(field: Dict, boxes: List[Dict], plates: Optional[List[List[float]]
             parts.append('<polyline fill="none" stroke="#d97706" stroke-width="1" points="%s"/>'
                          % " ".join("%.1f,%.1f" % (X(q[0]), Y(q[1])) for q in p))
     total = height + (CAPTION_H if caption else 0)
-    svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">'
-           '<rect width="100%%" height="100%%" fill="#f6f6f8"/>%s%s</svg>'
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="%d" '
+           'height="%d" viewBox="0 0 %d %d"><rect width="100%%" height="100%%" fill="#f6f6f8"/>%s%s</svg>'
            % (width, total, width, total, "".join(parts), _caption(caption, height)))
     return svg.encode("utf-8")
 

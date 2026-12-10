@@ -522,6 +522,10 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         portal.source_set_open(ref, open, user)
         return {"ok": True}
 
+    @app.post("/api/source/items/duplicate")
+    def source_item_duplicate(ref: str, user: Dict = Depends(role("operator"))):
+        return portal.source_duplicate(ref, user)
+
     @app.delete("/api/source/items")
     def source_item_delete(ref: str, user: Dict = Depends(role("admin"))):
         portal.source_delete(ref, user)

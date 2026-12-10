@@ -20,6 +20,7 @@ from typing import Dict, List, Optional
 
 from .. import __version__
 from ..common import ezd_edit
+from ..common import ezd_thumb
 from ..common import io_signals
 from ..common import states as S
 from ..common import fill as fill_rules
@@ -210,6 +211,35 @@ class Portal:
                            "naming": found.get("naming"), "pens": found.get("pens"), "objects": objects or None,
                            "original": found.get("original"), "at": time.time()})
 
+    # The drawn lines of a version's objects (lmc1_GetAllCurveFromLib), for the preview: kept next to
+    # the .ezd, not in template.inspection, which every template list reads (they can be large).
+    LINES_SUFFIX = ".lines.json"
+
+    def _keep_lines(self, ezd_file: str, found: Dict) -> None:
+        curves = found.get("curves")
+        path = os.path.join(self.template_dir, ezd_file)
+        try:
+            if curves is None:
+                if os.path.exists(path + self.LINES_SUFFIX):
+                    os.remove(path + self.LINES_SUFFIX)
+                return
+            with open(path + self.LINES_SUFFIX, "w", encoding="utf-8") as f:
+                json.dump({"file_hash": file_hash(path), "curves": curves}, f, separators=(",", ":"))
+        except OSError as e:
+            log.warning("drawn lines of %s not kept: %s", ezd_file, e)
+
+    def _lines(self, t: Dict) -> Optional[List]:
+        """The kept lines of this version, if they belong to its file as it is."""
+        path = os.path.join(self.template_dir, t["ezd_file"]) + self.LINES_SUFFIX
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or data.get("file_hash") != t.get("file_hash"):
+            return None
+        return data.get("curves")
+
     def list_templates(self) -> Dict:
         with self.db.connect() as conn:
             ids = [r["id"] for r in conn.execute("SELECT id FROM template ORDER BY name, version DESC")]
@@ -253,6 +283,7 @@ class Portal:
             else:
                 read_error = None
             out = self._register_template(name, version, filename, prev, user, found.get("objects"), found)
+            self._keep_lines(filename, found)
         if read_error:
             self._set_read_error(out["id"], read_error)
             with self.db.connect() as conn:
@@ -372,7 +403,13 @@ class Portal:
                       prev_fields: Optional[Dict[str, Dict]] = None) -> None:
         if prev_fields is None:
             prev_fields = {f["object_name"]: f for f in self._fields(conn, prev_id)} if prev_id else {}
+        seen = set()
         for o in objects:
+            # One field per name: several objects of one name are filled together by the DLL, and an
+            # agent before 0.8.7 lists each of them (the second would break the unique field name).
+            if o["name"] in seen:
+                continue
+            seen.add(o["name"])
             p = prev_fields.get(o["name"], {})
             variable = None if o.get("variable") is None else int(bool(o["variable"]))
             # A placeholder designed into the text object ({tag}, DN{dn} PN{pn}) wins over the
@@ -406,6 +443,7 @@ class Portal:
             if why:  # the file, not the laser: say so (the version keeps the fields it had)
                 raise PortalError(422, "the laser DLL cannot read this .ezd", why)
             raise PortalError(409, "the laser must be connected and Idle to read the fields (Station → Verbinden)", str(e))
+        self._keep_lines(t["ezd_file"], found)  # after naming: hashed as the file now is
         if marked_with:
             unnamed = sum(1 for e in found.get("entities") or [] if not e.get("name") and e.get("text"))
             if unnamed:
@@ -473,6 +511,7 @@ class Portal:
                                                "(Station → Verbinden)", str(e))
                     break
                 objects, renamed = found["objects"], found.get("renamed") or []
+                self._keep_lines(t["ezd_file"], found)
                 with self.db.connect() as conn:
                     prev = conn.execute("SELECT id FROM template WHERE name = ? AND version < ? AND fields_read = 1"
                                         " ORDER BY version DESC LIMIT 1", (t["name"], t["version"])).fetchone()
@@ -1517,9 +1556,22 @@ class Portal:
             samples = [{f["object_name"]: f.get("example") or "" for f in t["fields"]}]
             caption = ("%s v%d · Beispieltexte aus der .ezd (keine offenen Einträge)" if de
                        else "%s v%d · example texts from the .ezd (no open entries)") % (t["name"], t["version"])
-        ents = [e for e in (t.get("inspection") or {}).get("entities") or [] if e.get("box")]
+        all_ents = (t.get("inspection") or {}).get("entities") or []
+        ents = [e for e in all_ents if e.get("box")]
         if ents:
-            return self._boxes_svg(t, ents, layout, samples, caption, de)
+            picture, lines = None, None
+            if not t.get("file_missing") and not t.get("changed_on_disk"):
+                lines = self._lines(t)
+            if lines is None and len(ents) == len(all_ents) and not t.get("file_missing") \
+                    and not t.get("changed_on_disk"):
+                # The file's own picture covers the box around all its objects: a fixed marking
+                # (logo, curves, text on an arc) then shows as it looks, not as a grey box.
+                found = ezd_thumb.read_thumbnail(os.path.join(self.template_dir, t["ezd_file"]))
+                box = [min(e["box"][0] for e in ents), min(e["box"][1] for e in ents),
+                       max(e["box"][2] for e in ents), max(e["box"][3] for e in ents)]
+                if found and ezd_thumb.fits(found[1], found[2], box):
+                    picture = {"png": found[0], "box": box}
+            return self._boxes_svg(t, ents, layout, samples, caption, de, picture=picture, lines=lines)
         if not layout:
             return values_svg(samples[0], caption=caption + (" · keine Plattengröße" if de else " · no plate size"))
         slots = []
@@ -1534,7 +1586,8 @@ class Portal:
         return layout_svg(slots, layout["plate"], caption=caption)
 
     def _boxes_svg(self, t: Dict, ents: List[Dict], layout: Optional[Dict], samples: List[Dict], caption: str,
-                   de: bool, extra: Optional[List[Dict]] = None, paths: Optional[List] = None) -> bytes:
+                   de: bool, extra: Optional[List[Dict]] = None, paths: Optional[List] = None,
+                   picture: Optional[Dict] = None, lines: Optional[List] = None) -> bytes:
         """The template's objects to scale in the lens field (sizes from lmc1_GetEntSize), the plate
         around them, and the objects' places on the run's other plates."""
         bad = {(w.get("index"), w.get("object")) for w in t.get("layout_warnings") or [] if w["code"] == "outside_field"}
@@ -1559,7 +1612,8 @@ class Portal:
             caption += " · %d × %d %s" % (layout["cols"], layout["rows"], "je Lauf" if de else "per run") if layout else ""
         else:
             caption += " · keine Plattengröße" if de else " · no plate size"
-        return field_svg(self._field(), boxes, plates, ghosts, paths, caption=caption)
+        return field_svg(self._field(), boxes, plates, ghosts, paths, caption=caption, picture=picture,
+                         lines=lines)
 
     # -- DXF -> template --------------------------------------------------------------------
 
@@ -1989,6 +2043,19 @@ class Portal:
                 (run_id, run_id + ".%"))]
 
     def _settle(self, att: Dict) -> None:
+        # Under the load lock: a Laden pressed the moment the result shows (Nachmarkieren) comes
+        # after the unload below, not before it (it would be unloaded again). Settled all the same
+        # if the lock is not had in time; only the unload is left out then.
+        locked = self._load_lock.acquire(timeout=30)
+        try:
+            if self._settle_locked(att) and locked:
+                self._unload_after_mark(att)
+        finally:
+            if locked:
+                self._load_lock.release()
+
+    def _settle_locked(self, att: Dict) -> bool:
+        """Log the run's results and ack it; False if the ack did not go through."""
         run_id = att["attempt_id"]
         by_slot = {str(rec["slot"]): rec for rec in att.get("slots") or []}
         for plate_id in self._plate_ids(run_id):
@@ -2009,6 +2076,27 @@ class Portal:
             self.agent.ack(run_id)  # only now does the agent take the next job
         except (AgentUnavailable, AgentRefused) as e:
             log.warning("ack of %s failed (%s); recovery retries", run_id, e)
+            return False
+        return True
+
+    def _unload_after_mark(self, att: Dict) -> None:
+        """A job or run marked in full is done: off the laser, so that START (or Mark on a screen
+        still open) cannot mark the same plate a second time. Marking it again means loading it
+        again (Nachmarkieren, with a reason). One object marked alone: the plate is not done, the
+        job stays loaded for the rest. Called with the load lock held."""
+        if att.get("result") != S.RESULT_MARKED or att.get("entity"):
+            return
+        key = att.get("job_id")
+        try:
+            st = self.agent.status()
+            if st.get("state") != S.LOADED or (st.get("job") or {}).get("job_id") != key:
+                return
+            self.agent.unload_job()
+            if self.loaded_by and self.loaded_by.get("job_id") == key:
+                self.loaded_by = None
+            log.info("job %s marked in full: unloaded from the laser", key)
+        except (AgentUnavailable, AgentRefused) as e:
+            log.warning("unload of %s after its mark failed: %s", key, e)
 
     def _set_unknown(self, run_id: str) -> None:
         with self.db.connect() as conn:
@@ -2494,6 +2582,36 @@ class Portal:
                 rec = src.get(ref, conn=conn)
                 if rec is not None:
                     self._auto_order_status(conn, rec.order_no, "position %s %s" % (ref, "reopened" if open_ else "closed"))
+
+    @staticmethod
+    def next_position(taken: List[str]) -> str:
+        """The position after the highest numbered one, at least 3 digits (001, 002, ...)."""
+        nums = [p for p in taken if re.fullmatch(r"\d+", p or "")]
+        if not nums:
+            return "001"
+        top = max(nums, key=int)
+        return str(int(top) + 1).zfill(max(3, len(top)))
+
+    def source_duplicate(self, ref: str, user: Optional[Dict] = None) -> Dict:
+        """A copy of a position as the next position of its order: values, part and own template
+        (also of a marked or closed one). The copy is open and in the queue."""
+        src = self._local()
+        rec = src.get(ref)
+        if rec is None:
+            raise PortalError(404, "no position %r" % ref)
+        with self.db.connect() as conn:
+            self._hold(conn)
+            taken = [r["position"] for r in conn.execute("SELECT position FROM source_item WHERE order_no = ?",
+                                                         (rec.order_no,))]
+            position = self.next_position(taken)
+            own = conn.execute("SELECT template_name FROM queue_item WHERE ref = ?", (ref,)).fetchone()
+            saved = self._save_item(conn, rec.order_no, position, rec.part_type, _item_values(rec.values), user,
+                                    open_=True, note="copy of %s" % ref)
+            self._queue_add(conn, [(saved["ref"], rec.order_no)], user)
+            if own and own["template_name"]:
+                self._set_item_template(conn, saved["ref"], own["template_name"], user)
+            self._auto_order_status(conn, rec.order_no, "positions added")
+        return {"ref": saved["ref"], "position": position}
 
     def source_delete(self, ref: str, user: Optional[Dict] = None) -> None:
         src = self._local()
