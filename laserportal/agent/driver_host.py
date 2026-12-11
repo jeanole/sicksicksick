@@ -25,6 +25,7 @@ import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
+from .. import crashreport
 from .drivers.base import Driver, DriverError, Entity, Pen, TestText, TextObject
 
 # Codes for faults of the driver process itself (the DLL's own codes are >= 0).
@@ -33,6 +34,15 @@ DIED = -11
 NOT_RUNNING = -12
 LOAD_FAILED = -13  # the driver could not be made in the child (wrong Python, DLL missing, bad setting)
 BURN_TIMEOUT = 120.0  # longest test burn, as the controller's
+
+def _report_dll(signature: str, title: str) -> None:
+    """A crash report (sent by the portal), with the last DLL calls."""
+    d = crashreport.log_dir()
+    calls = crashreport.tail_lines(os.path.join(d, "dll_calls.log"), 40) if d else ""
+    trace = crashreport.tail_lines(os.path.join(d, "dll_trace.log"), 20) if d else ""
+    crashreport.report("crash", title, "Last DLL calls (dll_calls.log):\n%s\n\nLast calls started "
+                       "(dll_trace.log):\n%s" % (calls or "-", trace or "-"), signature=signature)
+
 
 def _caps(driver) -> Dict:
     return {"stop": getattr(driver, "stop_supported", True), "layout": getattr(driver, "layout_supported", False),
@@ -221,15 +231,20 @@ class ProcessDriver(Driver):
             conn.send(msg)
             if not conn.poll(timeout):
                 self.kill()
+                _report_dll("dll-hung-%s" % call, "laser DLL hung in %s: no answer within %.0f s; driver process killed"
+                            % (call, timeout))
                 raise DriverError(call, HUNG, "no answer within %.0f s; driver process killed" % timeout)
             reply = conn.recv()
         except (EOFError, OSError, BrokenPipeError):
             code = proc.exitcode
             self.kill()
+            _report_dll("dll-ended-%s" % call, "laser driver process ended during %s (exit code %s)"
+                        % (call, crashreport.describe_exit(code)))
             raise DriverError(call, DIED, "driver process ended (exit code %s)" % code)
         if reply[0] == "crash":
             # Never call into a DLL that just crashed: end the process that holds it.
             self.kill()
+            _report_dll("dll-crash-%s" % call, "laser DLL crashed in %s (%s); driver process killed" % (call, reply[1]))
             raise DriverError(call, DIED, "DLL crashed (%s); driver process killed" % reply[1])
         self.stop_supported = reply[-1]["stop"]
         self.layout_supported = reply[-1]["layout"]

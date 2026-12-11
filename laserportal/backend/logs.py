@@ -8,13 +8,18 @@ import re
 from typing import Dict, Iterator, List, Optional
 
 # Shown first, in this order; anything else ending in .log (and rotated copies .log.1 ...) after them.
-KNOWN = ["portal.log", "agent.log", "dll_calls.log", "dll_trace.log", "startup-error.log"]
+KNOWN = ["portal.log", "agent.log", "portal-console.log", "agent-console.log", "dll_calls.log", "dll_trace.log",
+         "startup-error.log", "portal-crash.log", "agent-crash.log"]
 DESCRIPTION = {
     "portal.log": "portal",
     "agent.log": "agent",
+    "portal-console.log": "portal_console",  # everything the console window showed (crashreport.py)
+    "agent-console.log": "agent_console",
     "dll_calls.log": "dll_calls",
     "dll_trace.log": "dll_trace",
     "startup-error.log": "startup",
+    "portal-crash.log": "crash",  # fatal error dumps
+    "agent-crash.log": "crash",
 }
 NAME = re.compile(r"^[A-Za-z0-9_\-]+\.log(\.\d{1,3})?$")
 # An entry starts with a timestamp; the lines after it (a traceback) belong to it.

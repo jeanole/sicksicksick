@@ -16,6 +16,7 @@ import sys
 
 import uvicorn
 
+from .. import crashreport
 from .api import create_app
 from .config import AgentConfig
 from .controller import AgentError, Controller
@@ -71,6 +72,8 @@ def main() -> None:
 
 def run(cfg: AgentConfig) -> None:
     os.makedirs(cfg.log_dir, exist_ok=True)
+    # Everything the console window shows also goes to agent-console.log (the Logs page shows it).
+    crashreport.capture_console(cfg.log_dir, "agent")
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
@@ -79,6 +82,9 @@ def run(cfg: AgentConfig) -> None:
                   logging.handlers.RotatingFileHandler(os.path.join(cfg.log_dir, "agent.log"), maxBytes=5_000_000,
                                                        backupCount=5, encoding="utf-8")],
     )
+    # Under 'run' the portal reports a crash of the agent (it sees the agent end); started alone, the
+    # agent reports the dump of its own previous run at the next start.
+    crashreport.install(cfg.log_dir, "agent", check_previous=not os.environ.get("LASERPORTAL_PARENT_PID"))
     if cfg.host not in ("127.0.0.1", "::1", "localhost"):
         logging.warning("agent bound to %s; the spec expects 127.0.0.1 only", cfg.host)
     # The port first, the board second: a second agent (the program started twice) must stop here,
@@ -97,7 +103,8 @@ def run(cfg: AgentConfig) -> None:
             logging.warning("auto-connect failed: %s %s", e.message, e.detail or "")
     app = create_app(controller, cfg.api_key)
     try:
-        uvicorn.Server(uvicorn.Config(app, host=cfg.host, port=cfg.port, log_level="info")).run(sockets=[sock])
+        uvicorn.Server(uvicorn.Config(app, host=cfg.host, port=cfg.port, log_level="info",
+                                    log_config=crashreport.uvicorn_log_config())).run(sockets=[sock])
     finally:
         controller.shutdown()
         sock.close()

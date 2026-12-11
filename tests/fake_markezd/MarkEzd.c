@@ -773,13 +773,15 @@ API(int) lmc1_MarkStdCheckLines(void)
 /* ---- The template editor (2018 manual p. 9-12, 24). Boxes as lmc1_GetEntSize reports them; the
    stand-in's file format keeps none of it but names and texts. ---- */
 
+/* By index, as lmc1_GetEntSize gives it: an unnamed object has no name to look it up by. */
 static void ensure_box(int i)
 {
-    double b[4], z;
     if (g_has_box[i])
         return;
-    lmc1_GetEntSize(g_names[i], &b[0], &b[1], &b[2], &b[3], &z);
-    memcpy(g_box[i], b, sizeof(b));
+    g_box[i][0] = 10.0 + 5.0 * i;
+    g_box[i][1] = 0.0;
+    g_box[i][2] = 30.0 + 5.0 * i;
+    g_box[i][3] = 10.0;
     g_has_box[i] = 1;
 }
 

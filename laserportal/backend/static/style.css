@@ -490,3 +490,4 @@ dialog.pzdlg:not([open]) { display:none; }
 #upd .notes { white-space: pre-wrap; max-width: 60ch; font-size: .9rem; }
 #upd .upjob { margin: 8px 0; }
 #upd progress { width: 220px; vertical-align: middle; }
+.nowrap { white-space: nowrap; }

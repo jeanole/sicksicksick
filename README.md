@@ -97,6 +97,63 @@ Releases: `python packaging/make_public.py <checkout of sicksicksick>` writes th
 EzCad2 DLL, no vendor manuals); commit, push, publish a release `v<version>` there and its CI
 attaches the zip. The first version with the updater (0.8.0) is installed by hand.
 
+## Console logs and crash reports (0.8.12, 0.8.13)
+
+**Everything the console windows show is on the Logs page.** Before 0.8.12, `portal.log` and
+`agent.log` held only the program's own log lines: uvicorn's messages (an `Exception in ASGI
+application` traceback, start and stop), its request lines, `print()` output and tracebacks Python
+printed itself only reached the window. Now (`laserportal/crashreport.py`):
+
+| File in `data\logs` | What is in it |
+| --- | --- |
+| `portal-console.log`, `agent-console.log` | a copy of everything the process wrote to its window, request lines included (rotated at 5 MB, 3 kept) |
+| `portal.log`, `agent.log` | as before, plus uvicorn's own messages (errors with their traceback) |
+| `portal-crash.log`, `agent-crash.log` | the stacks of all threads, written by `faulthandler` when the process dies of a fatal error (access violation, ...); a "started" line at every start |
+| `reports\` | crash reports waiting to be sent; `reports\sent\` the last 100 sent |
+
+**Crash reports reach you by themselves** (email, phone push, Telegram, chat, GitHub issue or a folder). A report is made when
+
+- the agent ends by itself (exit code, with its name: `0xC0000005, access violation`; with the
+  dump from `agent-crash.log` and the agent's last 120 console lines); not when the program is ended
+  or the window closed;
+- the laser DLL crashes or hangs in the driver process (with the last DLL calls);
+- a process died of a fatal error: found in its crash file at the next start;
+- an exception nobody caught ends the program or a thread;
+- with `report.errors` (default on): an error logged with a traceback that did not end anything (a
+  page that failed with 500, a background loop).
+
+The portal sends what is waiting every 30 s, **every way that is set up** (any number of them):
+one message with every new problem and, where the way can carry a file, a zip of the last 2 MB of
+every log file (passwords, the API key and every token taken out). The same problem is sent again
+at most every 6 hours (repeats are counted in the next message), at most one message per 10
+minutes and 20 a day. A way that fails is named in the log; the message counts as sent if one way
+got it through. Without any way the reports stay in `reports\` (up to 300) and go out once one is
+set. A report from a start that failed goes out at the next start that gets as far as the portal.
+
+| Way (Settings → **report**) | What arrives | Logs zip |
+| --- | --- | --- |
+| Email, `email_service` = `smtp`: `email_to`, `smtp_host`, `smtp_port`, `smtp_security` (`starttls` 587, `ssl` 465, `none` 25), `smtp_user`, `smtp_password` (Gmail, Microsoft 365: an app password), `email_from` | an email | attached |
+| Email, `email_service` = `resend` or `brevo`: `email_to`, `email_api_key`, `email_from` (a domain verified there) | an email through the service's web API (HTTPS: works where the network lets no mail out) | attached |
+| `ntfy_url` (`https://ntfy.sh/<long random topic>`, the same topic in the ntfy app), `ntfy_token` for a protected topic | a push message on the phone | attached (without it if the server refuses the size) |
+| `telegram_bot_token` (from @BotFather) and `telegram_chat_id` | a Telegram message from the bot | sent as a document |
+| `webhook_url`: Discord | a channel message | attached |
+| `webhook_url`: Teams, Slack, Mattermost (JSON `{"text": ...}`) | a channel message | – |
+| `github_repo` (a **private** repository; a public one is refused) and `github_token` (fine-grained, Issues read/write) | an issue with the report and the last 150 lines of `portal.log` and `agent.log` | – |
+| `folder` (e.g. `\\server\it\sickshitserver`) | `crash-<PC>-<time>.txt` | `.zip` next to it |
+
+Tokens, keys and passwords are shown as •••• and never written to a log. The web requests go
+through the proxy Windows has set, if any. **Testnachricht senden** on that card sends a test
+message every way at once and names each way that failed with the service's answer ("chat not
+found", "Bad credentials"). `sickshitserver.exe check` says where reports go.
+
+**Sending a report yourself.** Protokolle → **Absturzberichte** lists every report, waiting or
+sent, newest first. **Kopieren** puts its text (what happened, when, the dump and the last console
+lines) on the clipboard, to paste into a mail, chat or ticket; **Alle wartenden kopieren** puts the
+waiting ones together as one message; ✉ opens the mail program with it (a mailto link cannot carry
+the zip and cuts long text); **Protokolle als ZIP** downloads the zip a report email carries, to
+attach by hand. From an office PC on http the browser may refuse the clipboard: the text is then
+shown selected, for Ctrl+C.
+
 ## Try it without the laser
 
 ```bash

@@ -36,7 +36,12 @@ HELP_ALIAS = {"laser.field_width_mm": "_field_mm", "laser.field_height_mm": "_fi
               "camera.tolerance_mm": "_tolerance", "camera.tolerance_deg": "_tolerance"}
 CHOICES = {"laser.driver": ["ezcad", "mock"], "laser.calling_convention": ["cdecl", "stdcall"],
            "laser.string_encoding": ["unicode", "ansi"], "laser.owner_window": ["desktop", "none"],
-           "source.type": ["local", "sql"], "camera.source": ["off", "usb", "mock"]}
+           "source.type": ["local", "sql"], "camera.source": ["off", "usb", "mock"],
+           "report.smtp_security": ["starttls", "ssl", "none"], "report.email_service": ["smtp", "resend", "brevo"]}
+# Shown as •••• and typed into a password field; "••••" sent back means "unchanged".
+SECRET = {"report.smtp_password", "report.email_api_key", "report.ntfy_token", "report.telegram_bot_token",
+          "report.github_token"}
+MASK = "••••"
 
 
 # ------------------------------------------------------------------------------ small helpers
@@ -299,6 +304,14 @@ def checks(cfg: AppConfig, running: bool = False) -> List[Dict]:
         users, admins, "" if admins else ": run 'sickshitserver.exe init'"))
     line("Station", bool(cfg.v["security"]["api_key"]), "API key %s" % (
         "set" if cfg.v["security"]["api_key"] else "missing: run 'sickshitserver.exe init' or set security.api_key"))
+    from .crashreport import Sender
+
+    reports = Sender(cfg.v["report"], os.path.join(cfg.data_dir, "logs"))
+    if reports.configured():
+        line("Station", True, "crash reports go to %s" % reports.targets(), "report.email_to")
+    else:
+        line("Station", None, "crash reports: no way of sending set up (settings \"report\"); they are kept "
+                              "in data\\logs\\reports and can be copied on the Logs page", "report.email_to")
     cam = cfg.v["camera"]
     if cam["source"] != "off":
         from .backend.camera import opencv_problem
@@ -444,12 +457,12 @@ def view(cfg: AppConfig) -> List[Dict]:
     for key, default in _defaults_flat().items():
         sec, _, name = key.rpartition(".")
         value = cfg.v[sec][name] if sec else cfg.v[name]
-        if key == "security.api_key":
-            value = "••••" if value else ""
+        if key == "security.api_key" or key in SECRET:
+            value = MASK if value else ""
         typ = (NULLABLE[key].__name__ + "?") if key in NULLABLE else type(default).__name__
         sections.setdefault(sec or "general", []).append({
             "key": key, "value": value, "type": typ, "help": _help(key), "choices": CHOICES.get(key),
-            "unclear": key in unclear, "editable": key not in READ_ONLY})
+            "unclear": key in unclear, "editable": key not in READ_ONLY, "secret": key in SECRET})
     return [{"section": s, "items": items} for s, items in sections.items()]
 
 
@@ -504,6 +517,8 @@ def _save_settings(path: str, changes: Dict[str, Any]) -> AppConfig:
             raise ValueError("unknown setting %s" % key)
         if key in READ_ONLY:
             raise ValueError("%s cannot be changed here (edit the settings file on the laser PC)" % key)
+        if key in SECRET and value == MASK:
+            continue  # shown masked, not changed
         try:
             v = _coerce(key, value, defaults[key])
         except (TypeError, ValueError) as e:

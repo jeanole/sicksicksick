@@ -1034,8 +1034,21 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     from .logs import LogFiles
 
+    def _settings_secrets() -> List[str]:
+        """Passwords in the settings file that a log must never show (mail password, tokens)."""
+        if not settings_path:
+            return []
+        try:
+            from ..app_config import AppConfig
+            from ..crashreport import report_secrets
+
+            return report_secrets(AppConfig.load(settings_path).v["report"])
+        except (OSError, ValueError, KeyError):
+            return []
+
     logs = LogFiles(log_dir or os.path.join(os.path.dirname(os.path.abspath(portal.db.path)), "logs"),
-                    extra=extra_logs, secrets=[getattr(portal.agent, "headers", {}).get("X-API-Key", "")])
+                    extra=extra_logs, secrets=[getattr(portal.agent, "headers", {}).get("X-API-Key", "")]
+                    + _settings_secrets())
 
     def _log_path_or_404(name: str) -> None:
         try:
@@ -1061,6 +1074,44 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return StreamingResponse(logs.stream(name), media_type="text/plain; charset=utf-8",
                                  headers={"Content-Disposition": "attachment; filename=%s" % name})
 
+    # -------------------------------------------------------------- crash reports (copy, send by hand)
+
+    def report_sender():
+        from ..crashreport import Sender
+
+        v = {}
+        if settings_path:
+            try:
+                from ..app_config import AppConfig
+
+                v = AppConfig.load(settings_path).v
+            except (OSError, ValueError):
+                v = {}
+        return Sender(v.get("report") or {}, logs.log_dir, secrets=[(v.get("security") or {}).get("api_key", "")],
+                      extra_logs=extra_logs, where=os.path.dirname(logs.log_dir))
+
+    @app.get("/api/reports")
+    def report_list(_u: Dict = Depends(role("admin"))):
+        """Crash reports, waiting or sent, to copy and send by hand any way the admin likes."""
+        s = report_sender()
+        return {"reports": s.list_reports(), "targets": s.targets()}
+
+    @app.get("/api/reports/logs.zip")
+    def report_logs_zip(_u: Dict = Depends(role("admin"))):
+        """The zip a report email carries: the newest part of every log file, secrets taken out."""
+        name, data = report_sender().zip_logs()
+        return Response(data, media_type="application/zip",
+                        headers={"Content-Disposition": "attachment; filename=%s" % name})
+
+    @app.get("/api/reports/text")
+    def report_text(ids: str, _u: Dict = Depends(role("admin"))):
+        """Subject and text of these reports (comma-separated ids) as one message, ready to copy."""
+        try:
+            subject, text = report_sender().report_text([i for i in ids.split(",") if i])
+        except KeyError:
+            raise HTTPException(404, "no such crash report")
+        return {"subject": subject, "text": text}
+
     # -------------------------------------------------------------- settings (laser PC setup)
 
     def settings_cfg():
@@ -1081,6 +1132,22 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
             return {"available": False}
         return {"available": True, "path": settings_path, "sections": station_setup.view(settings_cfg()),
                 "can_save": is_station(request), "can_restart": is_station(request) and bool(app.state.request_restart)}
+
+    @app.post("/api/settings/report-test")
+    def settings_report_test(user: Dict = Depends(role("admin"))):
+        """A test crash report right now, to the saved recipients, with the logs attached."""
+        from ..crashreport import Sender
+
+        cfg = settings_cfg()
+        sender = Sender(cfg.v["report"], logs.log_dir, secrets=[cfg.v["security"]["api_key"]],
+                        extra_logs=extra_logs, where=cfg.data_dir)
+        if not sender.configured():
+            raise HTTPException(409, "no way of sending crash reports set up: fill in the report settings "
+                                     "(email, webhook, ntfy, Telegram, GitHub or folder) and save")
+        try:
+            return sender.send_test(user["username"])
+        except Exception as e:  # noqa: BLE001 - the mail server's answer is what the admin needs to see
+            raise HTTPException(502, "test message not sent: %s" % (str(e) or e.__class__.__name__))
 
     @app.get("/api/settings/checks")
     def settings_checks(_u: Dict = Depends(role("admin"))):

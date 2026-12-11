@@ -911,6 +911,9 @@ const DE_MESSAGES = [
   [/^needs role (\w+)$/, "Dafür fehlt die Berechtigung (Rolle $1)."],
   [/^only the station at the machine can do this$/, "Das geht nur an der Station an der Maschine."],
   [/^settings can only be changed at the laser PC$/, "Einstellungen lassen sich nur am Laser-PC selbst ändern."],
+  [/^no way of sending crash reports set up.*$/, "Für Absturzberichte ist kein Weg eingerichtet: in den Einstellungen unter „report“ E-Mail, Webhook, ntfy, Telegram, GitHub oder Ordner eintragen und speichern."],
+  [/^no such crash report$/, "Diesen Absturzbericht gibt es nicht mehr."],
+  [/^test message not sent: (.*)$/, "Testnachricht nicht gesendet: $1"],
   [/^not allowed in state (\w+) \(needs (.+)\)$/, (m) => `Im Zustand „${stLabel(m[1])}“ nicht möglich (nötig: ${m[2].split(" or ").map(stLabel).join(" oder ")}).`],
   [/^state changed to (\w+)$/, (m) => `Der Zustand hat gewechselt („${stLabel(m[1])}“). Bitte noch einmal.`],
   [/^(.+) is running; close it before connecting the agent$/, "$1 läuft: erst schließen, dann verbinden."],
@@ -4410,6 +4413,13 @@ Object.assign(T.de, {
   "log.portal": "Portal (Webseiten, Datenbank, Verbindung zum Agenten)", "log.agent": "Agent (Laserzustand, Fehler, Verbinden)",
   "log.dll_calls": "Jeder Aufruf der Laser-DLL mit Ergebnis", "log.dll_trace": "DLL-Aufrufe vor dem Start (bei Hängern)",
   "log.startup": "Warum das Programm nicht startete", "log.other": "",
+  "log.portal_console": "Alles, was das Portal-Fenster zeigte", "log.agent_console": "Alles, was der Agent im Fenster zeigte",
+  "log.crash": "Speicherauszug, wenn der Prozess abstürzte",
+  repTitle: "Absturzberichte", repHint: "Was abgestürzt ist, mit Zeit und Ablauf. Kopieren und selbst verschicken (Mail, Chat, Ticket) – die Protokolle dazu als ZIP.",
+  repNone: "Keine Absturzberichte.", repWaiting: "wartet", repSent: "gesendet", repCopy: "Kopieren", repCopyAll: "Alle wartenden kopieren",
+  repZip: "Protokolle als ZIP", repMail: "Als E-Mail öffnen", repCopied: "Bericht kopiert – jetzt einfügen, wo er hin soll.",
+  repCopyHand: "Kopieren ging nicht automatisch: der Text ist markiert, mit Strg+C kopieren.", repGoesTo: "Geht automatisch an",
+  repNoWay: "Kein Weg zum automatischen Senden eingerichtet (Einstellungen → report).", repShow: "Zeigen", repMore: "weitere",
 });
 Object.assign(T.en, {
   "nav.logs": "Logs", logsTitle: "Log files", logsHint: "For finding faults: what the portal, the agent and the laser DLL "
@@ -4421,9 +4431,75 @@ Object.assign(T.en, {
   "log.portal": "Portal (pages, database, connection to the agent)", "log.agent": "Agent (laser state, faults, connecting)",
   "log.dll_calls": "Every laser DLL call with its result", "log.dll_trace": "DLL calls before they start (for hangs)",
   "log.startup": "Why the program did not start", "log.other": "",
+  "log.portal_console": "Everything the portal's window showed", "log.agent_console": "Everything the agent showed in the window",
+  "log.crash": "Stack dump when the process crashed",
+  repTitle: "Crash reports", repHint: "What crashed, with time and course. Copy and send them yourself (mail, chat, ticket) – the logs with them as a zip.",
+  repNone: "No crash reports.", repWaiting: "waiting", repSent: "sent", repCopy: "Copy", repCopyAll: "Copy all waiting",
+  repZip: "Logs as zip", repMail: "Open as email", repCopied: "Report copied – paste it where it should go.",
+  repCopyHand: "Copying did not work by itself: the text is selected, copy it with Ctrl+C.", repGoesTo: "Sent by itself to",
+  repNoWay: "No way of sending set up (Settings → report).", repShow: "Show", repMore: "more",
 });
 
 const fmtBytes = (n) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB");
+
+/* Copy text. navigator.clipboard only works on https or at the laser PC (127.0.0.1); from an office
+   PC on http the old way through a selected text field. False: the caller shows the text to copy by hand. */
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+  } catch (e) { /* fall back */ }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  ta.remove();
+  return ok;
+}
+
+/* Logs > Crash reports: every report, waiting or sent, to copy and send by hand any way. */
+async function reportsCard(box) {
+  const r = await api("GET", "/api/reports");
+  if (!box.isConnected) return;
+  const waiting = r.reports.filter((x) => x.state === "waiting");
+  const SHOW = 10;
+  const row = (x) => `<tr><td class="nowrap">${fmtTime(x.time)}</td><td>${esc(x.process || "")}</td>
+      <td>${esc(x.title)}</td>
+      <td><span class="badge ${x.state === "sent" ? "b-Marked" : "b-Open"}">${t(x.state === "sent" ? "repSent" : "repWaiting")}</span></td>
+      <td class="nowrap"><button class="small" data-copy="${esc(x.id)}">${t("repCopy")}</button>
+        <button class="small" data-mail="${esc(x.id)}" title="${esc(t("repMail"))}">✉</button></td></tr>`;
+  box.innerHTML = `<div class="head"><h2>${t("repTitle")}</h2><span class="muted">${t("repHint")}</span>
+      ${waiting.length > 1 ? `<button class="small" id="repAll">${t("repCopyAll")}</button>` : ""}
+      <a class="btn" href="/api/reports/logs.zip">${t("repZip")}</a></div>
+    <p class="muted small-text">${r.targets ? `${t("repGoesTo")}: ${esc(r.targets)}` : t("repNoWay")}</p>
+    ${r.reports.length ? `<table>${r.reports.slice(0, SHOW).map(row).join("")}</table>
+      ${r.reports.length > SHOW ? `<details><summary>${r.reports.length - SHOW} ${t("repMore")}</summary><table>${r.reports.slice(SHOW).map(row).join("")}</table></details>` : ""}`
+      : `<p class="muted">${t("repNone")}</p>`}
+    <textarea id="repText" readonly hidden style="width:100%;height:240px;margin-top:8px;font-family:monospace;font-size:12px"></textarea>`;
+  const fetchText = async (ids) => api("GET", "/api/reports/text?ids=" + encodeURIComponent(ids.join(",")));
+  const copy = run(async (ids) => {
+    const m = await fetchText(ids);
+    const text = m.subject + "\n\n" + m.text;
+    if (await copyText(text)) { toast(t("repCopied")); return; }
+    const ta = $("#repText");  // copied by hand: shown and selected
+    ta.hidden = false;
+    ta.value = text;
+    ta.focus();
+    ta.select();
+    toast(t("repCopyHand"), 7000);
+  });
+  box.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = () => copy([b.dataset.copy])));
+  box.querySelectorAll("[data-mail]").forEach((b) => (b.onclick = run(async () => {
+    // The mail program with subject and text; a mailto link cannot carry the zip, and long texts are cut.
+    const m = await fetchText([b.dataset.mail]);
+    const body = m.text.length > 1800 ? m.text.slice(0, 1800) + "\n…" : m.text;
+    location.href = "mailto:?subject=" + encodeURIComponent(m.subject) + "&body=" + encodeURIComponent(body);
+  })));
+  if ($("#repAll")) $("#repAll").onclick = () => copy(waiting.map((x) => x.id));
+}
 
 async function viewLogs() {
   const here = current;
@@ -4432,7 +4508,8 @@ async function viewLogs() {
   const main = $("#main");
   if (!data.files.length) {
     main.innerHTML = `<div class="card"><h1>${t("logsTitle")}</h1><p class="muted">${t("logNone")}</p>
-      <p class="muted small-text">${esc(data.dir)}</p></div>`;
+      <p class="muted small-text">${esc(data.dir)}</p></div><div class="card" id="reports"></div>`;
+    reportsCard($("#reports")).catch(() => {});
     return;
   }
   const saved = JSON.parse(localStorage.getItem("logView") || "{}");
@@ -4450,7 +4527,9 @@ async function viewLogs() {
         <a class="btn" id="lgDl">${t("logDownload")}</a>
       </form>
       <p class="muted small-text" id="lgAbout"></p></div>
+    <div class="card" id="reports"></div>
     <div class="card"><pre class="logview" id="lgOut"></pre></div>`;
+  reportsCard($("#reports")).catch(() => {});
   if (saved.level) $("#lgLevel").value = saved.level;
   if (saved.lines) $("#lgLines").value = String(saved.lines);
 
@@ -4513,6 +4592,8 @@ Object.assign(T.de, {
   "upStep.keep": "Bewahrt diese Version auf (versions\\)", "upStep.backup": "Sichert die Datenbank", "upStep.restart": "Startet neu als {v} …",
   upWaiting: "Startet neu als {v} – diese Seite lädt von selbst neu, sobald es läuft (bis zu 3 Minuten).", upStillOld: "Es läuft wieder {v}: das Update ist nicht gelungen, siehe „Letztes Update“.",
   upOnlyStation: "Installieren geht nur am Laser-PC selbst (Adresse 127.0.0.1).", upSource: "Quelle",
+  setReportTest: "Testnachricht senden", setReportHint: "Absturzberichte: was passiert ist, mit den neuesten Protokollen. Geht auf jedem eingerichteten Weg raus (E-Mail, Webhook, ntfy, Telegram, GitHub, Ordner) – erst speichern.",
+  setReportSent: "Testnachricht gesendet an", setReportFailed: "nicht gesendet",
 });
 Object.assign(T.en, {
   "nav.settings": "Settings", setChecks: "Checks", setRecheck: "Check again", setSearch: "Set up automatically",
@@ -4538,6 +4619,8 @@ Object.assign(T.en, {
   "upStep.keep": "Keeping this version (versions\\)", "upStep.backup": "Copying the database", "upStep.restart": "Restarting as {v} …",
   upWaiting: "Restarting as {v} – this page reloads by itself once it runs (up to 3 minutes).", upStillOld: "{v} runs again: the update did not work, see \"Last update\".",
   upOnlyStation: "Installing only works at the laser PC itself (address 127.0.0.1).", upSource: "Source",
+  setReportTest: "Send test message", setReportHint: "Crash reports: what happened, with the newest logs. Goes out every way set up (email, webhook, ntfy, Telegram, GitHub, folder) – save first.",
+  setReportSent: "Test message sent to", setReportFailed: "not sent",
 });
 
 const shown = (v) => (Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v));
@@ -4549,7 +4632,8 @@ function settingInput(it, disabled) {
   if (it.choices) return `<select data-key="${esc(it.key)}" ${dis}>${it.choices.map((c) => `<option ${c === v ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`;
   if (it.type === "dict") return `<code>${esc(JSON.stringify(v))}</code>`;
   const num = ["int", "float", "int?"].includes(it.type);
-  return `<input data-key="${esc(it.key)}" ${num ? `type="number" step="any"` : ""} value="${esc(shown(v))}" ${dis}>`;
+  const kind = it.secret ? `type="password" autocomplete="new-password"` : num ? `type="number" step="any"` : "";
+  return `<input data-key="${esc(it.key)}" ${kind} value="${esc(shown(v))}" ${dis}>`;
 }
 
 // "UNCLEAR: folder of SIC Laser PC that holds MarkEzd.dll. Empty = ..." -> "folder of SIC Laser PC that holds MarkEzd.dll"
@@ -4620,6 +4704,8 @@ async function viewSettings() {
     return `<div class="card"><details ${sec.section === "laser" ? "open" : ""}><summary><h2>${esc(sec.section)}</h2>
         ${todo ? `<span class="count">● ${todo} ${t("setUnclear")}</span>` : ""}</summary>
       ${edit.length ? `<div class="sgrid">${edit.map(item).join("")}</div>` : ""}
+      ${sec.section === "report" ? `<div class="head" style="margin-top:10px"><span class="muted">${t("setReportHint")}</span>
+        <button type="button" id="reportTest">${t("setReportTest")}</button></div>` : ""}
       ${ro.length ? `<div class="ro">${t("setReadOnly")}: ${ro.map((it) => `<code title="${esc(it.help)}">${esc(name(it))}</code> = ${esc(
         it.type === "dict" ? JSON.stringify(it.value) : shown(it.value))}`).join(" · ")}</div>` : ""}
     </details></div>`;
@@ -4651,6 +4737,11 @@ async function viewSettings() {
   loadChecks();
   $("#recheck").onclick = loadChecks;
   updateCard();
+  if ($("#reportTest")) $("#reportTest").onclick = run(async () => {
+    const r = await api("POST", "/api/settings/report-test");
+    toast(`${t("setReportSent")} ${r.sent_to}` + (r.failed.length ? ` – ${t("setReportFailed")}: ${r.failed.join("; ")}` : ""),
+      r.failed.length ? 15000 : 7000, r.failed.length > 0);
+  });
 
   const setField = (key, value) => {
     const el = main.querySelector(`[data-key="${CSS.escape(key)}"]`);

@@ -30,7 +30,7 @@ import threading
 import time
 from typing import List, Optional
 
-from . import __version__, oscmd
+from . import __version__, crashreport, oscmd
 
 log = logging.getLogger("laserportal")
 FROZEN = getattr(sys, "frozen", False)
@@ -82,10 +82,35 @@ def quiet_http_client_logs() -> None:
 
 
 def setup_logging(cfg, name: str) -> None:
+    log_dir = os.path.join(cfg.data_dir, "logs")
+    # First: the console handler below then writes into the copy (NAME-console.log) as well.
+    crashreport.capture_console(log_dir, name)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
-        handlers=[logging.StreamHandler(), rotating_log(os.path.join(cfg.data_dir, "logs", name + ".log"))])
+        handlers=[logging.StreamHandler(), rotating_log(os.path.join(log_dir, name + ".log"))])
     quiet_http_client_logs()
+    crashreport.install(log_dir, name)
+
+
+def start_crash_reports(cfg):
+    """The portal sends the crash reports of both processes (settings "report")."""
+    v = getattr(cfg, "v", None) or {}
+    return crashreport.Sender(v.get("report") or {}, os.path.join(cfg.data_dir, "logs"),
+                              secrets=[(v.get("security") or {}).get("api_key", "")],
+                              extra_logs=[_startup_log_path()], where=cfg.data_dir).start()
+
+
+def report_agent_end(cfg, code, ran_s: float) -> None:
+    """The agent ended by itself: a crash report with its last console lines and any fatal error dump."""
+    if crashreport.quiet_exit(code):
+        return
+    log_dir = os.path.join(cfg.data_dir, "logs")
+    dump = crashreport.last_dump(os.path.join(log_dir, "agent-crash.log"))
+    console = crashreport.tail_lines(os.path.join(log_dir, "agent-console.log"), 120)
+    title = "agent ended unexpectedly (exit code %s) after %.0f s" % (crashreport.describe_exit(code), ran_s)
+    details = ("Fatal error dump (agent-crash.log):\n" + dump + "\n\n" if dump else "") \
+        + "Last lines of the agent's console (agent-console.log):\n" + (console or "-")
+    crashreport.report("crash", title, details, signature="agent-exit-%s" % code, process="agent")
 
 
 # ------------------------------------------------------------------------------------ init / check
@@ -275,7 +300,8 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
     # End / Restart would wait for it forever.
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, ssl_certfile=ssl_certfile,
                                            ssl_keyfile=ssl_keyfile, log_level=log_level,
-                                           timeout_graceful_shutdown=3))
+                                           timeout_graceful_shutdown=3,
+                                           log_config=crashreport.uvicorn_log_config()))
     wanted = {"restart": False}
 
     def stop(restart: bool) -> None:
@@ -349,6 +375,7 @@ def run_portal(cfg, open_browser: bool = False) -> bool:
     from .backend.app import create_app
 
     pc = cfg.portal()
+    sender = start_crash_reports(cfg)
     _db, auth, portal = build(pc)
     portal.start_background()
     # Stopped however serve ends (Ctrl+C, port taken): from the menu, "start" again in the same
@@ -362,6 +389,7 @@ def run_portal(cfg, open_browser: bool = False) -> bool:
                      open_browser=open_browser, mdns_name=pc.mdns_name)
     finally:
         portal.stop_background()
+        sender.stop()
 
 
 RESTARTED_ENV = "LASERPORTAL_RESTARTED"  # set for the new process: wait for the old one, no new browser tab
@@ -453,8 +481,9 @@ def cmd_run(path: str) -> bool:
             log.info("agent started (pid %s)", state["proc"].pid)
             while state["proc"].poll() is None and not stop.is_set():
                 time.sleep(0.5)
-            if stop.is_set():
+            if stop.is_set() or stop.wait(1.0):  # ended because everything ends (window closed): no crash
                 break
+            report_agent_end(cfg, state["proc"].returncode, time.time() - started)
             # Ending again and again (port taken, broken DLL): wait longer each time, up to a minute;
             # after a run of more than a minute, from 5 s again.
             delay = 5.0 if time.time() - started > 60 else min(delay * 2, 60.0)
@@ -707,6 +736,8 @@ def menu(path: str) -> None:
 
             traceback.print_exc()
             _log_startup_error("menu %s" % choice, e)
+            crashreport.report("crash", "menu %s: %s" % (choice, e), "".join(
+                traceback.format_exception(type(e), e, e.__traceback__)))
         _ask(t["enter"])
 
 
@@ -741,6 +772,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         raise
     except Exception as e:  # noqa: BLE001
         _log_startup_error(" ".join(raw[:1]) or "menu", e)
+        crashreport.report_exception(" ".join(raw[:1]) or "menu", e)  # logged, and sent now if the portal ran
         raise
 
 
