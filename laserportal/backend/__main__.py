@@ -11,6 +11,7 @@ import argparse
 import getpass
 import logging
 import os
+import re
 import shutil
 import sys
 import time
@@ -80,6 +81,34 @@ def cmd_backup(cfg: PortalConfig, args) -> None:
     db.backup_to(os.path.join(target, os.path.basename(cfg.db_path)))
     shutil.copytree(cfg.template_dir, os.path.join(target, "templates"))
     print("backup written to %s" % target)
+    for old in prune_backups(target_root, cfg.backup_keep):
+        print("old backup removed: %s" % old)
+
+
+def prune_backups(target_root: str, keep: int) -> list:
+    """Remove all but the newest KEEP backups in TARGET_ROOT; returns the removed folders. Only
+    folders this command made (named by date and time) are touched; 0 or less keeps all. Without
+    this the share fills up, each copy holding the whole database and every template version."""
+    try:
+        keep = int(keep)
+    except (TypeError, ValueError):
+        keep = 0
+    if keep <= 0:
+        return []
+    try:
+        names = sorted(n for n in os.listdir(target_root)
+                       if re.fullmatch(r"\d{8}-\d{6}", n) and os.path.isdir(os.path.join(target_root, n)))
+    except OSError:
+        return []
+    removed = []
+    for name in names[:-keep]:
+        path = os.path.join(target_root, name)
+        try:
+            shutil.rmtree(path)
+            removed.append(path)
+        except OSError as e:  # a file held open on the share: tried again the next night
+            print("old backup %s not removed: %s" % (path, e))
+    return removed
 
 
 def main() -> None:

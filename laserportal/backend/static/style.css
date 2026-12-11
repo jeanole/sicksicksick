@@ -50,6 +50,10 @@ nav a { display:flex; align-items:center; padding:0 16px; min-height:60px; color
 nav a:hover { color:var(--ink); background:var(--hover); }
 nav a.active { color:var(--ink); border-bottom-color:var(--ink); }
 #userbox { display:flex; gap:8px; align-items:center; margin-left:auto; color:var(--muted); font-size:15px; }
+/* The page's own main action in the header (e.g. "+ Neu" on the orders page), left of the user. */
+#pageAct { display:flex; gap:8px; align-items:center; margin-left:auto; }
+#pageAct:empty { display:none; }
+#pageAct:not(:empty) + #userbox { margin-left:0; }
 
 /* ---------------------------------------------------------------- page */
 main { padding:20px 24px 96px; max-width:1280px; margin:0 auto; }
@@ -188,8 +192,13 @@ dialog .row { flex-wrap:wrap; }
 
 /* orders: new-order form, order head rows */
 .oform { align-items:flex-end; }
-.oform label { display:flex; flex-direction:column; gap:4px; }
-.oform select { min-width:220px; }
+dialog .row.oform { justify-content:flex-start; margin-top:12px; }  /* not right-aligned like the button rows */
+.oform label { display:flex; flex-direction:column; gap:4px; flex:1 1 200px; }
+.oform label > input, .oform label > select { width:100%; box-sizing:border-box; }
+/* New order grid: Pos. and Vorlage as narrow as they need, the value columns share the rest. */
+.ogrid th:nth-child(1), .ogrid th:nth-child(2) { width:1%; white-space:nowrap; }
+.ogrid input:not([data-c="__pos"]) { width:9em; min-width:6em; box-sizing:border-box; }
+.ogrid input:disabled { background:var(--hover); color:var(--muted); border-style:dashed; cursor:not-allowed; }
 /* Orders list: one block per order, its own columns, values edited in place. */
 .oblock { margin:0 0 14px; border:1px solid var(--rule); border-radius:4px; background:var(--white); }
 .oblock .ohead2 { padding:10px 12px; border-bottom:1px solid var(--rule); }
@@ -338,7 +347,9 @@ details > summary { cursor:pointer; font-weight:600; }
 /* ---------------------------------------------------------------- toast, dialog, login */
 #toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); z-index:10; max-width:min(720px, 92vw);
   background:var(--ink); color:var(--white); padding:14px 20px; border-radius:6px; font-weight:600;
-  box-shadow:0 6px 24px rgba(34, 40, 46, .35); }
+  box-shadow:0 6px 24px rgba(34, 40, 46, .35); white-space:pre-line; margin:0; }
+/* Inside an open window (app.js homeToast): above the window's content. */
+dialog > #toast { z-index:1000; }
 #toast.bad { background:var(--stop); }
 dialog { border:1px solid var(--rule); border-radius:6px; padding:22px; max-width:min(560px, 94vw); color:var(--ink);
   font:inherit; box-shadow:0 12px 40px rgba(34, 40, 46, .35); }
@@ -379,6 +390,7 @@ h2.step .num { display:grid; place-items:center; width:30px; height:30px; border
 .flow .redextra button { width:100%; }
 .flow .redextra p { margin:0; }
 .kv td.warnval { color:var(--stop); font-weight:600; }
+#agentsub.warnval { color:var(--stop); font-weight:600; }  /* laser.test_mode: nothing is marked */
 .confirm { margin-top:12px; gap:10px; align-items:flex-start; font-weight:600; color:var(--ink); }
 .confirm input { flex:none; margin-top:2px; }
 ul.todo { margin:0; padding-left:20px; } ul.todo li { margin:4px 0; }

@@ -22,6 +22,7 @@ log = logging.getLogger("laserportal.camera")
 SOURCES = ("off", "usb", "mock")
 IDLE_CLOSE_S = 6.0        # the camera is closed this long after the last viewer or measurement
 RETRY_S = 2.0             # between attempts to open a camera that is not there
+STALL_S = 20.0            # no picture and no error for this long: the camera driver hangs (see _want)
 BOUNDARY = "frame"
 
 
@@ -130,6 +131,8 @@ class Camera:
         self._fps_seen = 0.0
         self._viewers = 0
         self._closed = False
+        self._gen = 0      # counts the capture threads started; an abandoned one sees it has moved on
+        self._beat = 0.0   # when the capture thread last got somewhere (a picture or an error)
 
     # -- state ----------------------------------------------------------------------------
 
@@ -180,24 +183,40 @@ class Camera:
             if self._closed:
                 raise CameraError("the camera is shut down")
             self._wanted_until = max(self._wanted_until, time.monotonic() + seconds)
-            if self._thread is None or not self._thread.is_alive():
+            alive = self._thread is not None and self._thread.is_alive()
+            # A camera driver can hang inside open or read (a flaky USB connection): the thread is
+            # then alive for ever and gives neither a picture nor an error. It cannot be ended, so
+            # it is left behind (it ends by itself should the call ever return) and a new one tries.
+            stalled = alive and time.monotonic() - self._beat > STALL_S
+            if stalled:
+                log.warning("camera: no answer from the camera for %.0f s; opening it again", time.monotonic() - self._beat)
+                self._frame = None
+                self._jpeg = None
+                self._fps_seen = 0.0
+            if not alive or stalled:
                 self._error = None
-                self._thread = threading.Thread(target=self._loop, name="camera", daemon=True)
+                self._gen += 1
+                self._beat = time.monotonic()
+                self._thread = threading.Thread(target=self._loop, args=(self._gen,), name="camera", daemon=True)
                 self._thread.start()
 
-    def _wanted(self) -> bool:
+    def _wanted(self, gen: Optional[int] = None) -> bool:
         with self._cond:
+            if gen is not None and gen != self._gen:
+                return False  # this thread was given up for hung: another one has the camera now
             return not self._closed and (self._viewers > 0 or time.monotonic() < self._wanted_until)
 
-    def _loop(self) -> None:
+    def _loop(self, gen: int) -> None:
         src = None
         last = time.monotonic()
         try:
-            while self._wanted():
+            while self._wanted(gen):
+                self._beat = time.monotonic()
                 try:
                     if src is None:
                         src = self._new_source()
                         src.open()
+                        self._beat = time.monotonic()
                         log.info("camera opened (%s)", self.source)
                     frame = self._orient(src.read())
                 except Exception as e:  # noqa: BLE001 - a camera pulled out must not end the thread for good
@@ -208,14 +227,20 @@ class Camera:
                             pass
                         src = None
                     with self._cond:
+                        if gen != self._gen:
+                            return
                         if self._error != str(e):
                             log.warning("camera: %s", e)
                         self._error = str(e)
+                        self._beat = time.monotonic() + RETRY_S  # waiting here is not hanging
                         self._cond.notify_all()
                         self._cond.wait(RETRY_S)  # woken at once by close()
                     continue
                 now = time.monotonic()
                 with self._cond:
+                    if gen != self._gen:
+                        return  # came back after being given up: its picture is not the camera's now
+                    self._beat = now
                     self._seq += 1
                     self._frame = frame
                     self._size = (frame.shape[1], frame.shape[0])
@@ -233,6 +258,8 @@ class Camera:
                     pass
                 log.info("camera closed")
             with self._cond:
+                if gen != self._gen:
+                    return  # the pictures are the newer thread's
                 self._frame = None  # an old picture must never pass for what the camera sees now
                 self._jpeg = None
                 self._fps_seen = 0.0

@@ -258,7 +258,7 @@ def test_page_title_and_favicon_without_login(env):
     """SickShitServer in the tab, the FCK AFD icon for the browser, no login needed for either."""
     office = env["office"]
     page = office.get("/")
-    assert "<title>SickShitServer</title>" in page.text
+    assert "<title>SickShitLaser</title>" in page.text
     assert 'href="/favicon.ico"' in page.text and 'href="/static/favicon.svg"' in page.text
     ico = office.get("/favicon.ico")
     assert ico.status_code == 200 and ico.headers["content-type"] == "image/x-icon"

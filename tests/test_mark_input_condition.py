@@ -68,7 +68,8 @@ def test_mark_refused_instead_of_hanging(tdir, made):
     assert e.value.status_code == 409
     assert str(e.value.message) == ("inputs not ready to mark (laser.mark_input_condition): "
                                     "must be off: 2, 3, 4 (stop)")
-    assert 0.3 <= time.monotonic() - t0 < 2.0
+    # The held stop input counts as a Stop during the Mark's preparation: the wait ends at once.
+    assert time.monotonic() - t0 < 2.0
     assert d.marks == [] and c.state == S.LOADED and "a1" not in c.attempts  # nothing fired, job still loaded
 
 

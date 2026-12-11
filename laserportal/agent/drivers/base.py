@@ -250,11 +250,12 @@ class Driver(abc.ABC):
         with mode "contour" its shape, otherwise the box around it."""
 
     @abc.abstractmethod
-    def mark(self) -> None:
-        """Mark the loaded job; blocks until the mark ends or is stopped."""
+    def mark(self) -> Optional[bool]:
+        """Mark the loaded job; blocks until the mark ends or is stopped. Returns True when the
+        mark was stopped before its end (by stop_mark or at the board itself), else False or None."""
 
-    def mark_entity(self, name: str) -> None:
-        """Mark only the named object of the loaded job; blocks like mark()."""
+    def mark_entity(self, name: str) -> Optional[bool]:
+        """Mark only the named object of the loaded job; blocks and returns like mark()."""
         raise DriverError("mark_entity", -3, "this driver cannot mark a single object")
 
     # -- the board and the DLL (shown on the Station screen); all optional --------------

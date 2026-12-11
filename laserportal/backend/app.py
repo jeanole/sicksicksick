@@ -29,6 +29,7 @@ from .service import Portal, PortalError
 
 log = logging.getLogger("laserportal.backend")
 HISTORY_ROWS = 500  # rows the History page shows; its CSV export has all of them
+ORDER_ROWS = 1000   # positions the Orders page shows; more are said to be there (X-More-Rows)
 
 COOKIE = "lp_session"
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -111,6 +112,7 @@ class OrderBody(BaseModel):
     laser_date: Optional[str] = None  # YYYY-MM-DD
     status: Optional[str] = None  # a new order's status; default "review" (In Prüfung)
     positions: List[Dict[str, Any]]  # [{"position": "10", "values": {...}}]
+    replace: bool = False  # positions that already exist are replaced; without it they are a 409
 
 
 class ItemPatchBody(BaseModel):
@@ -504,8 +506,13 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return {"part_type": part_type, "columns": portal.part_type_columns(part_type)}
 
     @app.get("/api/source/items")
-    def source_items(q: str = "", closed: bool = False, _u: Dict = Depends(current_user)):
-        return portal.source_items(q, closed)
+    def source_items(q: str = "", closed: bool = False, response: Response = None,
+                     _u: Dict = Depends(current_user)):
+        rows = portal.source_items(q, closed, limit=ORDER_ROWS + 1)
+        if len(rows) > ORDER_ROWS:  # the page says the list is cut, instead of looking complete (as History)
+            response.headers["X-More-Rows"] = "1"
+            rows = rows[:ORDER_ROWS]
+        return rows
 
     @app.put("/api/source/items")
     def source_item_save(body: SourceItemBody, user: Dict = Depends(role("operator"))):
@@ -515,7 +522,7 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def source_order(body: OrderBody, user: Dict = Depends(role("operator"))):
         """Positions, the order's template and laser date, and its items into the queue."""
         return portal.source_order(body.order_no, body.positions, user, body.part_type, body.template_name,
-                                   body.laser_date, body.status)
+                                   body.laser_date, body.status, replace=body.replace)
 
     @app.post("/api/source/items/open")
     def source_item_open(ref: str, open: bool, user: Dict = Depends(role("operator"))):

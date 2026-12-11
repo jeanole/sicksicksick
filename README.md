@@ -97,6 +97,25 @@ Releases: `python packaging/make_public.py <checkout of sicksicksick>` writes th
 EzCad2 DLL, no vendor manuals); commit, push, publish a release `v<version>` there and its CI
 attaches the zip. The first version with the updater (0.8.0) is installed by hand.
 
+## Stability and usability review (0.8.14)
+
+A review of the whole program; what it changed for the people using it:
+
+- **Stop** also cancels a Mark that is still waiting for the door or the inputs (nothing fires). A
+  mark the board stopped itself (the DLL answers USERSTOP) is logged as stopped, not marked. A mark
+  that does not end within 10 s after Stop ends as failed (the driver process is ended).
+- **Wrong order on the laser:** a scan + Enter only opens the order or reference scanned (or the one
+  position found), else the list; opening another job asks before it replaces a loaded run, an
+  alignment or changed pens; the new-order window asks before it overwrites positions that exist.
+- **Updater:** an interrupted swap is put back at the next start (`update\swap.json`,
+  `update\recover.cmd`, called by the Startup script); the old version is started again after any
+  failed swap; the health check and the portal's calls to the agent no longer go through a Windows proxy.
+- **Console window:** QuickEdit is switched off, so a click in the window no longer holds the program.
+- **Screen:** messages show above open windows and in German; a page that cannot load says so and
+  tries again; typed order rows and template edits are not dropped without a question.
+- **Backup:** `backup.keep` (30) nightly copies are kept in `backup.dir`, older ones are deleted
+  (0 = keep all).
+
 ## Console logs and crash reports (0.8.12, 0.8.13)
 
 **Everything the console windows show is on the Logs page.** Before 0.8.12, `portal.log` and
@@ -168,6 +187,16 @@ door closed) in a 120 × 80 mm field, nine sample order lines and two templates;
 six TAG lines of order V26-0412 with template `tag_schild` to mark them in one run.
 
 Tests: `python -m pytest`.
+
+**Real templates without the laser (`laser.test_mode`).** The simulated laser cannot read a real
+`.ezd` (it shows one made-up field `TEXT1`). To check real templates on an office PC: copy the
+**whole** SIC Laser PC folder from the laser PC (MarkEzd.dll alone does not load: it needs
+`Lmc1.dll`, `DataMgr.dll`, ..., `PARAM\`, `PLUG\`, the `.cfg` and the fonts), then set
+`laser.driver` = `ezcad`, `laser.ezcad_dir` = that folder and `laser.test_mode` = `true`. The agent
+starts the DLL with the SDK's test mode (`lmc1_Initial(dir, TRUE, ...)`), which needs no board:
+fields, preview and template editor work; **marks and test burns are refused**, so no part is ever
+logged as marked, and every page says *TEST MODE* in the header. Never on at the laser.
+Not yet tried with the real 2016 DLL.
 
 ## Milestone 1 on the laser PC
 

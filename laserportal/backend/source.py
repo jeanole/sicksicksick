@@ -408,8 +408,10 @@ class LocalSource(SourceAdapter):
         buf = io.StringIO()
         w = csv.writer(buf, delimiter=";")
         w.writerow(["order_no", "position", "part_type", "open"] + cols)
+        with self.db.connect() as conn:  # one read for all, not a connection per line
+            opens = {x["ref"]: x["open"] for x in conn.execute("SELECT ref, open FROM source_item")}
         for r in items:
-            w.writerow([r.order_no, r.position, r.part_type, int(bool(self.is_open(r.ref)))]
+            w.writerow([r.order_no, r.position, r.part_type, int(bool(opens.get(r.ref)))]
                        + [r.values.get(c, "") for c in cols])
         return buf.getvalue()
 

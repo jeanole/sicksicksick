@@ -4,7 +4,7 @@
 
 Writes the files of REV into OUT_DIR (which must hold no files but an optional .git), without
 what belongs to others: the EzCad2 SDK (vendor/ezcad/MarkEzd.dll, Beijing JCZ) and the manuals
-in docs/sdk/ (Beijing JCZ, SIC Marking). Links to the manuals become plain titles; the manuals
+in docs/sdk/ (Beijing JCZ, SIC Marking), and the real layouts in samples/ezd/. Links to the manuals become plain titles; the manuals
 circulate under the names docs/sdk-notes.md gives. Stops if anything of theirs is left.
 
 Then, in OUT_DIR: git add -A, commit, push, and publish a release named v<version>: CI there
@@ -20,9 +20,9 @@ import tarfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-LEFT_OUT = ("vendor/ezcad/MarkEzd.dll", "docs/sdk/")
+LEFT_OUT = ("vendor/ezcad/MarkEzd.dll", "docs/sdk/", "samples/ezd/")  # samples: the company's own layouts
 GITIGNORE = ("# vendor files (Beijing JCZ, SIC Marking): not ours to publish, keep local copies out of git\n"
-             "vendor/ezcad/*.dll\ndocs/sdk/\n")
+             "vendor/ezcad/*.dll\ndocs/sdk/\nsamples/ezd/\n")
 VENDOR_NOTE = ("**Not included in this repository:** the DLL belongs to Beijing JCZ and is not ours to share. To\n"
                "run `tests/test_vendor_dll.py`, copy the `MarkEzd.dll` from your SIC Laser PC folder here; the\n"
                "test checks it is the file described below (SHA-256) and skips when it is missing.\n\n")
@@ -79,7 +79,7 @@ def main() -> None:
         for name in files:
             p = os.path.join(d, name)
             rel = os.path.relpath(p, out).replace(os.sep, "/")
-            if name.lower().endswith((".dll", ".pdf", ".exe")):
+            if name.lower().endswith((".dll", ".pdf", ".exe", ".ezd")):
                 problems.append(rel)
             elif name.endswith((".md", ".py", ".c")) and re.search(r"sdk/[\w.-]+\.pdf", open(p, encoding="utf-8").read()):
                 problems.append(rel + " (links a manual)")

@@ -9,6 +9,7 @@ const T = {
     runDone: "Alle Platten dieses Laufs sind markiert.", layoutHint: "Plattengröße für mehrere Platten je Lauf",
     plateW: "Breite mm", plateH: "Höhe mm", gap: "Abstand mm", maxCols: "max. Spalten", maxRows: "max. Zeilen",
     perRun: "Platten je Lauf", composedHint: "Leer lassen = fester Text, so wie er in der .ezd steht (im Auftrag wird nichts abgefragt). Sonst: der Name einer Spalte (z. B. seriennr), oder zusammengesetzt mit = z. B. =Charge {charge}/{year}. Datum: {today} {date} {year} {yy} {month} {day} {week}",
+    colNotInTpl: "Vorlage {tpl} liest „{col}“ nicht: für diese Position nicht gebraucht",
     newOrder: "Neuer Auftrag", positions: "Positionen", firstPos: "erste Pos.", step: "Schritt", addColumn: "Spalte hinzufügen",
     showClosed: "erledigte zeigen", close: "Erledigt", reopen: "Wieder öffnen", del: "Löschen", importCsv: "CSV importieren", exportCsv: "CSV exportieren",
     imported: "Importiert",
@@ -60,6 +61,7 @@ const T = {
     runDone: "Every plate of this run is marked.", layoutHint: "Plate size, for several plates per run",
     plateW: "Width mm", plateH: "Height mm", gap: "Gap mm", maxCols: "max. columns", maxRows: "max. rows",
     perRun: "plates per run", composedHint: "Leave empty = fixed text, as it is in the .ezd (nothing is asked with an order). Otherwise: a column name (e.g. serialno), or composed with = e.g. =Batch {batch}/{year}. Date: {today} {date} {year} {yy} {month} {day} {week}",
+    colNotInTpl: "Template {tpl} does not read “{col}”: not needed for this position",
     newOrder: "New order", positions: "Positions", firstPos: "first pos.", step: "step", addColumn: "Add column",
     showClosed: "show done", close: "Done", reopen: "Reopen", del: "Delete", importCsv: "Import CSV", exportCsv: "Export CSV",
     imported: "Imported",
@@ -122,6 +124,9 @@ Object.assign(T.de, {
   "st.Offline": "Nicht verbunden", "st.Idle": "Bereit", "st.Loaded": "Bereit, Auftrag geladen", "st.Preview": "Rotlicht an",
   "st.Marking": "Markiert …", "st.Error": "Fehler", "st.unreachable": "Laserdienst läuft nicht", "st.noportal": "Keine Verbindung zum Portal",
   noPortal: "Keine Verbindung zum Portal (Netz oder Programm beendet). Es wird weiter versucht …",
+  noAnswer: "Keine Antwort vom Portal (Netz weg, oder das Programm startet gerade neu). Bitte gleich nochmal versuchen.",
+  pageFailed: "Diese Seite konnte nicht geladen werden", tryAgain: "Nochmal versuchen",
+  signedOutMsg: "Abgemeldet (Sitzung abgelaufen oder Benutzer geändert). Bitte neu anmelden. Was in einem offenen Fenster stand, ist nicht gespeichert.",
   "js.Open": "Offen", "js.Marked": "Markiert", "js.Failed": "Nicht fertig markiert", "js.Unknown": "Ergebnis unklar", "js.Cancelled": "Abgebrochen",
   "js.marked": "markiert", "js.failed": "fehlgeschlagen", "js.stopped": "gestoppt", "js.not_fired": "nicht gelasert",
   stop: "Stopp", stopShort: "Stopp", reconnect: "Neu verbinden", connectShort: "Verbinden", release: "Freigeben (für SIC Laser PC)",
@@ -203,6 +208,9 @@ Object.assign(T.en, {
   "st.Offline": "Not connected", "st.Idle": "Ready", "st.Loaded": "Ready, job loaded", "st.Preview": "Red light on",
   "st.Marking": "Marking …", "st.Error": "Error", "st.unreachable": "Laser service not running", "st.noportal": "No connection to the portal",
   noPortal: "No connection to the portal (network, or the program ended). Still trying …",
+  noAnswer: "No answer from the portal (network gone, or the program is restarting). Please try again in a moment.",
+  pageFailed: "This page could not be loaded", tryAgain: "Try again",
+  signedOutMsg: "Signed out (the session ended, or the user was changed). Please sign in again. What was typed in an open window is not saved.",
   "js.Open": "Open", "js.Marked": "Marked", "js.Failed": "Not finished", "js.Unknown": "Result unclear", "js.Cancelled": "Cancelled",
   "js.marked": "marked", "js.failed": "failed", "js.stopped": "stopped", "js.not_fired": "not fired",
   stop: "Stop", stopShort: "Stop", reconnect: "Reconnect", connectShort: "Connect", release: "Release (for SIC Laser PC)",
@@ -299,6 +307,10 @@ Object.assign(T.de, {
   "fld.template": "Vorlage", "fld.add": "in Warteschlange", "fld.remove": "aus Warteschlange", "fld.reset": "Reihenfolge zurückgesetzt",
   loadedRun: "Lauf #{id} · {n} Platten", loadedJob: "Auftrag #{id}", openLoaded: "Geladenen Auftrag öffnen",
   takeOverTitle: "Laser ist belegt", takeOver: "Übernehmen",
+  replaceQ: "Geladenen Auftrag ersetzen?", replaceOk: "Ersetzen",
+  replaceBody: "Auf dem Laser ist {job} geladen. Beim Ersetzen gehen Ausrichtung, geänderte Laserparameter und ausgeschaltete Stifte dieses Laufs verloren.",
+  posExistQ: "Positionen überschreiben?", posExistOk: "Überschreiben",
+  posExistBody: "Diese Positionen gibt es schon: {refs}. Beim Überschreiben werden ihre Werte durch die aus diesem Fenster ersetzt.",
   takeOverBody: "Auf dem Laser ist {job} von {by} geladen (seit {at}). Übernehmen? Dann kann {by} diesen Auftrag erst nach erneutem Laden markieren.",
   takeOverUnknown: "Auf dem Laser ist {job} geladen (vor dem Neustart des Programms, von wem ist nicht bekannt). Übernehmen?",
   badNumber: "Keine gültige Zahl im Feld {f} (Komma statt Punkt?). Nichts gespeichert.",
@@ -311,6 +323,7 @@ Object.assign(T.de, {
   needOrderNo: "Bitte eine Auftragsnummer eingeben.", colsAfterTpl: "Die Spalten kommen aus der Vorlage: erst eine Vorlage wählen.",
   partTplHint: "Für dieses Teil gibt es keine Vorlage: alle Vorlagen stehen zur Wahl.", removeAssign: "Zuordnung entfernen",
   changes: "Änderungen", orderChanges: "Änderungen am Auftrag", noChanges: "Keine Änderungen.", noHistory: "Keine Markierungen für diese Auswahl.",
+  ordersCut: "Nur die ersten {n} Positionen (nach Auftragsnummer); es gibt mehr. Über die Suche eingrenzen.",
   historyCut: "Die neuesten {n} Einträge; es gibt mehr. Filter eingrenzen oder die CSV-Datei laden (sie enthält alle).",
   tabMarks: "Markierungen", tabChanges: "Änderungen", area: "Bereich", subject: "Gegenstand", field: "Feld", oldNew: "Alt → neu",
   "area.order": "Auftrag", "area.queue": "Warteschlange", "area.template": "Vorlage", "area.user": "Benutzer", "area.setting": "Einstellung", "area.job": "Markierauftrag",
@@ -351,6 +364,10 @@ Object.assign(T.en, {
   "fld.template": "Template", "fld.add": "into the queue", "fld.remove": "out of the queue", "fld.reset": "order reset",
   loadedRun: "Run #{id} · {n} plates", loadedJob: "Job #{id}", openLoaded: "Open the loaded job",
   takeOverTitle: "The laser is in use", takeOver: "Take over",
+  replaceQ: "Replace the loaded job?", replaceOk: "Replace",
+  replaceBody: "{job} is loaded on the laser. Replacing it loses the alignment, changed laser settings and pens switched off for this run.",
+  posExistQ: "Overwrite positions?", posExistOk: "Overwrite",
+  posExistBody: "These positions already exist: {refs}. Overwriting replaces their values with the ones from this window.",
   takeOverBody: "{job} is loaded on the laser by {by} (since {at}). Take over? Then {by} can only mark it after loading it again.",
   takeOverUnknown: "{job} is loaded on the laser (from before the program restarted; by whom is not known). Take over?",
   badNumber: "Not a valid number in field {f} (comma instead of point?). Nothing saved.",
@@ -363,6 +380,7 @@ Object.assign(T.en, {
   needOrderNo: "Please enter an order number.", colsAfterTpl: "The columns come from the template: choose a template first.",
   partTplHint: "This part has no template: all templates are offered.", removeAssign: "Remove assignment",
   changes: "Changes", orderChanges: "Changes to the order", noChanges: "No changes.", noHistory: "No marks for this selection.",
+  ordersCut: "Only the first {n} positions (by order number); there are more. Narrow it with the search.",
   historyCut: "The newest {n} entries; there are more. Narrow the filter or download the CSV (it has all of them).",
   tabMarks: "Markings", tabChanges: "Changes", area: "Area", subject: "Subject", field: "Field", oldNew: "Old → new",
   "area.order": "Order", "area.queue": "Queue", "area.template": "Template", "area.user": "User", "area.setting": "Setting", "area.job": "Marking job",
@@ -430,6 +448,10 @@ Object.assign(T.de, {
   "op.name": "Objekt {i} heißt jetzt {to}", "op.rename": "{name} heißt jetzt {to}", "op.text": "{name}: Text „{text}“",
   "op.move": "{name} verschoben um {dx} / {dy} mm", "op.rotate": "{name} gedreht um {angle}°", "op.scale": "{name} skaliert ×{sx} / ×{sy}",
   "op.pen": "{name}: Stift {pen}", "op.delete": "{name} gelöscht", "op.add_text": "Text {name} „{text}“ neu bei {x} / {y} mm",
+  "op.pen_set": "Stift {pen}: {values}",
+  edPensTitle: "Stifte (Laserparameter)", edPensHint: "Ein Stift gilt für alle Objekte, die ihn benutzen: wer nur ein Objekt anders lasern will, gibt ihm oben zuerst einen eigenen Stift. Wird in der neuen Version gespeichert; die übrigen Einstellungen des Stifts bleiben.",
+  edPensOff: "Stifte ändern ist an diesem Laser ausgeschaltet (laser.pen_adjust, erst nach dem Stift-Schritt des Smoke-Tests): Speichern mit geänderten Stiften wird abgelehnt.",
+  edPenAsFile: "wie .ezd", edPenNewHint: "„neu“: in dieser Vorlage bisher von keinem Objekt benutzt. Die Werte sind hier noch nicht bekannt; leere Felder bleiben, wie der Stift in der .ezd steht.",
   edCheckNote: "Nach dem Speichern liest der Laser-PC die neue Datei zurück und vergleicht sie mit dieser Version: hat die DLL noch etwas anderes verändert, wird die Datei verworfen.",
   dxfAddBtn: "DXF hinzufügen", dxfPensUsed: "In der Basisvorlage benutzte Stifte: {pens}", dxfPensUnknown: "Benutzte Stifte unbekannt.",
   dxfChooseFile: "Bitte eine .dxf-Datei wählen.", unitNone: "keine",
@@ -447,6 +469,7 @@ Object.assign(T.de, {
   penLimSave: "Bereiche speichern", penLimSaved: "Bereiche gespeichert.", penFrom: "von", penTo: "bis",
   pensBtn: "Laserparameter …", pensTitle2: "Laserparameter für diesen Lauf", pensDlgHint: "Gilt nur für diesen Lauf: beim nächsten Laden gelten wieder die Werte der Vorlage. Das Rotlicht geht dabei aus.",
   pensApply: "Übernehmen", pensReset: "Vorlage-Werte", pensCancel: "Abbrechen", pensSet: "Laserparameter übernommen.",
+  penRangeMsg: "Stift {pen}: {what} muss zwischen {lo} und {hi} {unit} liegen.",
   pensTpl: "Vorlage {v}", pensRange: "{lo} – {hi}", pensChangedRun: "Laser angepasst: {list}", pensOffLaser: "Stiftänderung ist an diesem Laser ausgeschaltet.",
   objBarcode: "Barcode", objFont: "{font}, {h} mm hoch, {w} mm breit",
   "ow.barcode_as_text": "{obj} ist in der .ezd ein Barcode, hier aber „text“: datamatrix oder qr wählen, damit die Länge gegen die Kapazität des Codes geprüft wird.",
@@ -495,6 +518,10 @@ Object.assign(T.en, {
   "op.name": "object {i} is now {to}", "op.rename": "{name} is now {to}", "op.text": "{name}: text “{text}”",
   "op.move": "{name} moved by {dx} / {dy} mm", "op.rotate": "{name} turned by {angle}°", "op.scale": "{name} scaled ×{sx} / ×{sy}",
   "op.pen": "{name}: pen {pen}", "op.delete": "{name} deleted", "op.add_text": "text {name} “{text}” added at {x} / {y} mm",
+  "op.pen_set": "pen {pen}: {values}",
+  edPensTitle: "Pens (laser settings)", edPensHint: "A pen applies to every object that uses it: to mark one object differently, give it a pen of its own above first. Saved in the new version; the pen's other settings stay.",
+  edPensOff: "Pen changes are switched off for this laser (laser.pen_adjust, only after the smoke test's pen step): saving with changed pens is refused.",
+  edPenAsFile: "as in .ezd", edPenNewHint: "\"new\": no object in this template used it so far. Its values are not known here yet; empty fields stay as the pen is in the .ezd.",
   edCheckNote: "After saving, the laser PC reads the new file back and compares it with this version: if the DLL changed anything else, the file is thrown away.",
   dxfAddBtn: "Add DXF", dxfPensUsed: "Pens used in the base template: {pens}", dxfPensUnknown: "Pens used: not known.",
   dxfChooseFile: "Please choose a .dxf file.", unitNone: "none",
@@ -512,6 +539,7 @@ Object.assign(T.en, {
   penLimSave: "Save ranges", penLimSaved: "Ranges saved.", penFrom: "from", penTo: "to",
   pensBtn: "Laser settings …", pensTitle2: "Laser settings for this run", pensDlgHint: "For this run only: the next load has the template's values again. The red light is switched off.",
   pensApply: "Apply", pensReset: "Template values", pensCancel: "Cancel", pensSet: "Laser settings applied.",
+  penRangeMsg: "Pen {pen}: {what} must be between {lo} and {hi} {unit}.",
   pensTpl: "template {v}", pensRange: "{lo} – {hi}", pensChangedRun: "Laser adjusted: {list}", pensOffLaser: "Pen changes are switched off for this laser.",
   objBarcode: "barcode", objFont: "{font}, {h} mm high, {w} mm wide",
   "ow.barcode_as_text": "{obj} is a barcode in the .ezd but “text” here: choose datamatrix or qr so its length is checked against the code's capacity.",
@@ -580,9 +608,8 @@ function penLimitsHtml(tp) {
     ${rows.map((r) => `<tr><td><b>${r.no}</b> <span class="muted small-text">${esc(r.name || "")}</span></td>${PEN_ADJ.map((k) => cell(r, k)).join("")}</tr>`).join("")}
     </tbody></table><button id="penLimSave" class="small" type="button">${t("penLimSave")}</button>`;
 }
-function bindPenLimits(tp) {
-  if (!$("#penLimSave")) return;
-  $("#penLimSave").onclick = run(async () => {
+// The ranges as typed on the template page, saved.
+async function savePenLimits(tp) {
     const out = {};
     document.querySelectorAll(".plim").forEach((el) => {
       if (el.value === "") return;
@@ -592,6 +619,13 @@ function bindPenLimits(tp) {
     });
     for (const p of Object.values(out)) for (const [k, r] of Object.entries(p)) if (r[0] == null || r[1] == null) delete p[k];
     await api("PUT", `/api/templates/${tp.id}/pen-limits`, { pens: out });
+}
+// BEFORE: saves what else is typed on the page (the page is drawn again afterwards).
+function bindPenLimits(tp, before) {
+  if (!$("#penLimSave")) return;
+  $("#penLimSave").onclick = run(async () => {
+    if (before) await before();
+    await savePenLimits(tp);
     toast(t("penLimSaved"));
     viewTemplate(tp.id);
   });
@@ -625,13 +659,48 @@ const stLabel = (s) => label("st.", s);
 const jsLabel = (s) => label("js.", s);
 const chip = (status) => (status ? `<span class="badge b-${esc(status)}">${esc(jsLabel(status))}</span>` : "");
 
+// A modal window (showModal) is drawn above everything else on the page, the toast included: while
+// one is open the toast lives inside the top-most window, so an error is seen where it happens.
+const toastEl = $("#toast");
+const modalStack = [];  // the open modal windows, the top-most last
+function homeToast() {
+  for (let i = modalStack.length - 1; i >= 0; i--) if (!modalStack[i].open || !document.body.contains(modalStack[i])) modalStack.splice(i, 1);
+  const place = modalStack.length ? modalStack[modalStack.length - 1] : document.body;
+  if (toastEl.parentNode !== place) place.appendChild(toastEl);
+}
+if (window.HTMLDialogElement && HTMLDialogElement.prototype.showModal) {
+  const showModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    showModal.apply(this, arguments);
+    const i = modalStack.indexOf(this);
+    if (i >= 0) modalStack.splice(i, 1);
+    modalStack.push(this);
+    homeToast();
+  };
+  // "close" does not bubble: caught on the way down, before the window's own onclose empties it.
+  document.addEventListener("close", homeToast, true);
+}
+
+// A message that comes while another is fresh is shown under it, not instead of it (e.g. the
+// import report and "names were given" after an upload).
+const TOAST_JOIN_MS = 1500;
 function toast(msg, ms = 4000, bad = false) {
-  const el = $("#toast");
+  const el = toastEl, now = Date.now();
+  homeToast();
+  msg = String(msg == null ? "" : msg);
+  let until = now + ms;
+  if (!el.hidden && toast._at && now - toast._at < TOAST_JOIN_MS && toast._msg && toast._msg !== msg
+      && toast._msg.split("\n").indexOf(msg) < 0) {
+    msg = toast._msg + "\n" + msg;
+    bad = bad || el.classList.contains("bad");
+    until = Math.max(until, toast._until || 0);
+  }
+  toast._msg = msg; toast._at = now; toast._until = until;
   el.textContent = msg;
   el.classList.toggle("bad", bad);
   el.hidden = false;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => (el.hidden = true), ms);
+  toast._t = setTimeout(() => { el.hidden = true; toast._msg = ""; }, until - now);
 }
 
 /* Preview zoom. Every <img class="preview"> gets a small viewer: + / − / show all / show large,
@@ -794,9 +863,18 @@ function ask({ title, body = "", input = false, choices = null, okLabel = null, 
 // Signed out (session expired, password reset, user switched off): the page shown and its live
 // updates end with it, and the sign-in form comes up.
 function signedOut() {
+  const was = me;
   me = null; current = {};
   if (events) { events.close(); events = null; }
+  // An open window would cover the sign-in form (it is drawn above the page), and nothing would
+  // seem to happen. Its buttons can do nothing any more.
+  closeDialogs();
+  portalLost = false;  // the portal answered (401): not "no connection" after signing in again
   renderLogin();
+  if (was) toast(t("signedOutMsg"), 8000);
+}
+function closeDialogs() {
+  document.querySelectorAll("dialog[open]").forEach((d) => { try { d.close(); } catch (e) { /* not open any more */ } });
 }
 
 async function api(method, path, body, isForm) {
@@ -805,7 +883,16 @@ async function api(method, path, body, isForm) {
     if (isForm) opt.body = body;
     else { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
   }
-  const r = await fetch(path, opt);
+  let r;
+  try {
+    r = await fetch(path, opt);
+  } catch (e) {
+    // No answer at all (the program restarts, the network is gone): the browser's own text for
+    // it ("Failed to fetch") says nothing to an operator.
+    const err = new Error(t("noAnswer"));
+    err.offline = true;
+    throw err;
+  }
   if (r.status === 401 && path !== "/api/login") {
     signedOut();
     throw new Error("401");
@@ -834,7 +921,7 @@ async function api(method, path, body, isForm) {
     }
     if (d && typeof d === "object" && "code" in d && "call" in d) detail = " " + explainError({ last_error: d });  // laser driver error
     if (text === "values_changed") text = t("valuesChanged");  // the order changed after loading
-    if (lang === "de") text = deMessage(text);
+    text = shownMessage(text);
     const e = new Error(text + detail);
     e.data = data;
     e.status = r.status;
@@ -845,11 +932,20 @@ async function api(method, path, body, isForm) {
 }
 /* German for the server's messages (they are English in the logs). [pattern, text]; $1.. are the matches. */
 const DE_MESSAGES = [
+  [/^test mode \(laser\.test_mode\): .*$/, "Testmodus (laser.test_mode): Die Laser-DLL läuft ohne Steuerkarte, es wird nichts gelasert."],
   [/^template (.+) v(\d+) is not the active version$/, "Vorlage $1 v$2 ist nicht die aktive Version."],
   [/^part type '(.*)' has several templates; choose one$/, "Teiletyp „$1“ hat mehrere Vorlagen: bitte eine auswählen."],
   [/^no source record '(.*)'$/, "Kein Auftrag „$1“ in der Quelle."],
   [/^the last active admin cannot lose the admin role or be deactivated$/, "Der letzte aktive Administrator kann die Rolle nicht abgeben und nicht abgeschaltet werden."],
+  [/^stopped before the mark started: nothing was marked$/, "Vor dem Markieren gestoppt: Es wurde nichts markiert."],
   [/^this job is being marked; stop the laser first$/, "Dieser Auftrag wird gerade markiert: zuerst den Laser stoppen."],
+  [/^(.+): the laser DLL cannot process this file \((.*)\)$/, "$1: Die Laser-DLL kann diese Datei nicht verarbeiten ($2). Die Vorlage in SIC Laser PC prüfen und neu hochladen."],
+  [/^the mark did not end within ([\d.]+) s after Stop; use the emergency stop and restart the program$/, "Das Markieren hat $1 s nach STOPP nicht aufgehört: NOT-AUS drücken und das Programm neu starten."],
+  [/^the mark did not end within ([\d.]+) s after Stop$/, "Das Markieren hat $1 s nach STOPP nicht aufgehört. Der Laser wurde angehalten: „Neu verbinden“."],
+  [/^the mark did not end within ([\d.]+) s; restart the program$/, "Das Markieren ist nach $1 s nicht fertig geworden: das Programm neu starten."],
+  [/^the laser DLL failed: (.*)$/, "Die Laser-DLL ist ausgefallen: $1. „Neu verbinden“; hilft das nicht, das Programm neu starten."],
+  [/^job not found$/, "Diesen Auftrag gibt es nicht (mehr)."],
+  [/^batch not found$/, "Diesen Lauf gibt es nicht (mehr)."],
   [/^job is not Unknown$/, "Das Ergebnis dieses Auftrags ist schon bekannt."],
   [/^date: YYYY-MM-DD$/, "Datum: JJJJ-MM-TT, z. B. 2026-12-31."],
   [/^language must be de or en$/, "Sprache: de oder en."],
@@ -923,6 +1019,21 @@ const DE_MESSAGES = [
   [/^laser driver error$/, "Laserfehler."],
   [/^cannot release the board while marking$/, "Während des Markierens kann der Laser nicht freigegeben werden."],
   [/^door is open$/, "Die Tür ist offen. Erst die Tür schließen."],
+  [/^door is moving$/, "Die Tür bewegt sich noch. Warten, bis sie zu ist."],
+  [/^door is stuck between open and closed$/, "Die Tür steht zwischen offen und zu. Tür prüfen und ganz schließen."],
+  [/^door end switches both active$/, "Beide Tür-Endschalter melden gleichzeitig: Endschalter prüfen."],
+  [/^the door was opened while marking: the laser was cut off$/, "Die Tür wurde beim Markieren geöffnet: Der Laser wurde abgeschaltet. Das Teil ist nicht fertig markiert."],
+  [/^the door was opened during the test burn: the laser was cut off$/, "Die Tür wurde beim Testbrand geöffnet: Der Laser wurde abgeschaltet."],
+  [/^(door is open|door is moving|door is stuck between open and closed|door end switches both active) at the end of the mark: the laser was cut off$/, (m) =>
+    ({ "door is open": "Die Tür war am Ende des Markierens offen", "door is moving": "Die Tür bewegte sich am Ende des Markierens",
+       "door is stuck between open and closed": "Die Tür stand am Ende des Markierens zwischen offen und zu",
+       "door end switches both active": "Am Ende des Markierens meldeten beide Tür-Endschalter" })[m[1]]
+      + ": Der Laser wurde abgeschaltet. Das Teil ist nicht fertig markiert."],
+  [/^the laser source was not ready at the end of the mark \(emergency stop, key switch\): the laser was cut off$/,
+    "Die Laserquelle war am Ende des Markierens nicht bereit (NOT-AUS, Schlüsselschalter): Der Laser wurde abgeschaltet. Das Teil ist nicht fertig markiert."],
+  [/^the laser source is not ready \(lmc1_IsLaserReady\)$/, "Die Laserquelle ist nicht bereit (NOT-AUS gelöst? Schlüsselschalter an?)."],
+  [/^pen (\d+) (\w+) cannot be changed at the station \(no range set on the Templates screen\)$/, (m) =>
+    `Stift ${m[1]}: ${penLabel(m[2])} kann an der Station nicht geändert werden (kein Bereich auf der Vorlagen-Seite eingetragen).`],
   [/^(?:before plate (.+): )?inputs not ready to mark \(laser\.mark_input_condition\): (.+)$/, (m) =>
     `${m[1] ? `Vor Platte ${m[1]}: ` : ""}Die Maschine ist nicht bereit zum Markieren (Tür zu? STOP gelöst? Startsignal zu Ende?). ` +
     m[2].replace(/must be off: /, "Diese Eingänge müssen aus sein: ").replace(/must be on: /, "Diese Eingänge müssen an sein: ")
@@ -1016,6 +1127,26 @@ function offlineText(a) {
 function stationInfo(st) {  // what every /api/station answer brings besides the agent
   agent = st.agent;
   released = st.released || null;
+}
+
+// A server or agent message as the screen shows it: values in the units of the fields, in German
+// when the screen is German.
+function shownMessage(msg) {
+  msg = String(msg == null ? "" : msg);
+  // "pen 1 freq must be 20000..40000" (Hz): the field shows kHz.
+  const m = msg.match(/^pen (\d+) (\w+) must be (-?[\d.e+]+)\.\.(-?[\d.e+]+)$/);
+  if (m && PEN_UNIT[m[2]]) {
+    msg = tf("penRangeMsg", { pen: m[1], what: penLabel(m[2]), lo: penVal(m[2], Number(m[3])), hi: penVal(m[2], Number(m[4])), unit: PEN_UNIT[m[2]] });
+    return msg;
+  }
+  return lang === "de" ? deMessage(msg) : msg;
+}
+
+// An attempt's note or error as the attempts table shows it ("not fired: <why>").
+function noteShown(n) {
+  if (!n) return n;
+  const m = /^not fired: (.*)$/.exec(String(n));
+  return m ? (lang === "de" ? "Nicht gelasert: " : "not fired: ") + shownMessage(m[1]) : shownMessage(n);
 }
 
 function deMessage(msg) {
@@ -1139,9 +1270,12 @@ function renderAgent() {
   s.className = "st-" + state;
   showLoadedJob(state);
   const sub = [];
+  const testMode = !portalLost && agent && agent.test_mode;
+  if (testMode) sub.push(t("testModeBar"));  // first and highlighted: nothing is marked
   if (agent && (agent.door_state || agent.door_open != null)) sub.push(doorText(agent));
   if (me) sub.push(me.is_station ? t("station") : t("office"));
   $("#agentsub").textContent = portalLost ? "" : sub.join(", ");
+  $("#agentsub").classList.toggle("warnval", !!testMode);
   const b = $("#statusAct");
   b.hidden = true;
   if (stationOp() && agent && ["Preview", "Marking"].includes(state)) {
@@ -1236,7 +1370,8 @@ function startEvents() {
 
 function renderLogin() {
   applyChrome();
-  $("#main").innerHTML = `<div class="card login"><div class="brand">${towerHtml()}<h1>SickShitServer</h1></div>
+  $("#pageAct").innerHTML = "";
+  $("#main").innerHTML = `<div class="card login"><div class="brand">${towerHtml()}<h1>SickShitLaser</h1></div>
     <form id="lf"><input name="u" placeholder="${t("user")}" aria-label="${t("user")}" autocomplete="username" required>
     <input name="p" type="password" placeholder="${t("password")}" aria-label="${t("password")}" autocomplete="current-password" required>
     <button class="primary" style="width:100%">${t("login")}</button></form></div>`;
@@ -1274,6 +1409,25 @@ async function releaseLaser() {
 // Load onto the laser. If another person's job is loaded, ask before taking the laser over
 // (their page then cannot mark any more: the server checks what is loaded). Resolves null if not.
 // auto: loading by itself on opening a page – then never ask, just leave the other job loaded.
+// Whether replacing the loaded job loses work: a run of several plates, an alignment, changed pens.
+function loadedHasWork(j) {
+  const a = (j && j.align) || {};
+  return !!j && ((j.slots || []).length > 1 || Object.keys(j.pens || {}).length > 0 || (j.pens_off || []).length > 0
+    || !!a.dx || !!a.dy || !!a.angle);
+}
+
+// Opening a job or run page loads it at once (auto). OTHER: something else is loaded now; if that
+// has work in it, ask first instead of replacing it by a tap on a link.
+async function autoLoad(url, body, other) {
+  const j = agent && agent.job;
+  if (other && loadedHasWork(j)) {
+    const run_ = /^B(\d+)$/.exec(j.job_id || "");
+    const what = run_ ? tf("loadedRun", { id: run_[1], n: (j.slots || []).length }) : loadedNames[j.job_id] || tf("loadedJob", { id: j.job_id });
+    if (!(await ask({ title: t("replaceQ"), body: tf("replaceBody", { job: what }), okLabel: t("replaceOk"), danger: true }))) return null;
+  }
+  return loadOnLaser(url, body, { auto: true });
+}
+
 async function loadOnLaser(url, body, { auto = false } = {}) {
   try {
     return await api("POST", url, body);
@@ -1785,15 +1939,31 @@ async function viewQueue() {
   $("#q").onkeydown = run(async (e) => {
     if (e.key !== "Enter" || !canPlan) return;
     clearTimeout(timer);
+    // Only what was scanned: the order or reference itself, or the one position the text finds.
+    // The search also finds "V26-1000" for "V26-100" and any value that contains the text: with
+    // several hits the list is shown and the operator chooses. An empty field opens nothing.
+    const term = q().trim().toLowerCase();
+    if (!term) return load();
     const data = await api("GET", "/api/plan?q=" + encodeURIComponent(q()));
-    const g = data.groups.find((x) => x.template_id && groupItems(x).length);
-    if (g) await openRef(groupItems(g)[0].ref, g.template_id);
+    const hits = [];
+    for (const g of data.groups) if (g.template_id) for (const it of groupItems(g)) hits.push([it, g]);
+    const same = (v) => String(v == null ? "" : v).trim().toLowerCase() === term;
+    const exact = hits.filter(([it]) => same(it.ref) || same(it.order_no));
+    const pick = exact.length ? exact[0] : hits.length === 1 ? hits[0] : null;
+    if (pick) await openRef(pick[0].ref, pick[1].template_id);
     else await load();
   });
   // A page of its own: Back returns to the queue, and a reload keeps it.
   if ($("#manualBtn")) $("#manualBtn").onclick = () => { location.hash = "#/manual"; };
   current.onData = load;  // someone else changed something: show it
   await load();
+  // The scanner types into the search field: it has the focus whenever the queue comes up (the
+  // autofocus attribute only works once per page load, and not at all with an address like #/queue).
+  // Not over an open window, and not when something else was already tapped.
+  const a = document.activeElement;
+  if ($("#q") && !document.querySelector("dialog[open]") && (!a || a === document.body || a.tagName === "A" || a.tagName === "BUTTON")) {
+    try { $("#q").focus({ preventScroll: true }); } catch (e) { $("#q").focus(); }
+  }
 }
 
 // Open a single job for a queue position; without a template id, the position's group in the plan decides.
@@ -2493,6 +2663,10 @@ function openPens(spec) {
     d.close();
   });
   $("#pApply").onclick = () => {
+    // Not a submit button, so the fields' min/max are checked here: the browser says which value
+    // is out of range, in the unit the field shows.
+    const f = d.querySelector("form");
+    if (f && f.reportValidity && !f.reportValidity()) return;
     const pens = {};
     d.querySelectorAll(".pval").forEach((el) => {
       pens[el.dataset.pen] = pens[el.dataset.pen] || {};
@@ -2768,7 +2942,8 @@ async function viewBatch(id) {
     || b.jobs.some((j) => { const sl = (agent.job.slots || []).find((x) => x.key === String(j.id)); return sl && !sameValues(sl.values, j.current_values || j.values); }));
   if (station && agent && (agent.state === "Idle" || otherLoaded) && !b.jobs.every((j) => ["Marked", "Cancelled"].includes(j.status))
       && !b.jobs.some((j) => Object.keys(j.validation).length)) {
-    run(() => loadOnLaser(`/api/batches/${b.id}/load`, { include_marked: false }, { auto: true }))();
+    const other = otherLoaded && (!agent.job || agent.job.job_id !== key);
+    run(() => autoLoad(`/api/batches/${b.id}/load`, { include_marked: false }, other))();
   }
 }
 
@@ -2797,8 +2972,7 @@ async function viewOrders() {
       ${ORDER_STATUS_ON ? `<select id="fStatus" aria-label="${t("orderStatus")}"><option value="">${t("allStatus")}</option>${ORDER_ST.map((s) => `<option value="${s}">${t("os." + s)}</option>`).join("")}</select>` : ""}
       <label class="row" style="gap:6px"><input type="checkbox" id="fClosed">${t("showClosed")}</label>
       <label class="btn" style="display:inline-flex;align-items:center">${t("importCsv")}<input type="file" id="csvIn" accept=".csv,text/csv" hidden></label>
-      <a class="btn" style="display:inline-flex;align-items:center" href="/api/source/export">${t("exportCsv")}</a>
-      <button id="oNew" class="primary">+ ${t("newBtn")}</button></div>
+      <a class="btn" style="display:inline-flex;align-items:center" href="/api/source/export">${t("exportCsv")}</a></div>
       <div id="olist" style="margin-top:12px"></div></div>`;
   // New order: a window, kept as typed while it is closed (Esc or Abbrechen) until it is saved.
   let od = $("#orderDlg");
@@ -2816,7 +2990,8 @@ async function viewOrders() {
       <div class="row" style="margin-top:12px"><button id="oCol" type="button" class="small">${t("addColumn")}</button>
         <span class="spacer"></span><button id="oCancel" type="button">${t("cancel")}</button>
         <button id="oSave" type="button" class="primary">${t("save")}</button></div>`;
-  $("#oNew").onclick = () => { od.showModal(); $("#oNo").focus(); };
+  // The header's "+ Neu" (on every page) opens this window here; from another page it comes here first.
+  current.newOrder = () => { od.showModal(); $("#oNo").focus(); };
   $("#oCancel").onclick = () => od.close();
 
   // Grid columns: what the order's template and the positions' own templates read, plus columns
@@ -2841,6 +3016,19 @@ async function viewOrders() {
     else if (i.dataset.c === "__tpl") r.tpl = i.value;
     else r.values[i.dataset.c] = i.value;
   });
+  // The template a row is marked with (its own, or the order's), and whether it reads column C:
+  // columns of another template are grayed out in that row and not saved for it. Columns added by
+  // hand, and every column while no template is known yet, stay open.
+  const rowTpl = (r) => r.tpl || $("#oTpl").value;
+  const uses = (r, c) => {
+    if (extraCols.includes(c)) return true;
+    const read = rowTpl(r) ? colCache[rowTpl(r)] : null;
+    return !read || read.includes(c);
+  };
+  const cell = (r, i, c) => (uses(r, c)
+    ? `<td><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" aria-label="${esc(c)}"></td>`
+    : `<td><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" aria-label="${esc(c)}" disabled
+        placeholder="–" title="${esc(tf("colNotInTpl", { col: c, tpl: rowTpl(r) }))}"></td>`);
   const grid = () => {
     sync();
     cols = [...tplCols];
@@ -2849,7 +3037,7 @@ async function viewOrders() {
     $("#oGrid").innerHTML = `<table class="ogrid"><tr><th>${t("pos")}</th><th>${t("template")}</th>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}<th></th></tr>
       ${rows.map((r, i) => `<tr><td><input data-r="${i}" data-c="__pos" value="${esc(r.pos)}" style="width:80px" aria-label="${t("pos")}"></td>
         <td><select data-r="${i}" data-c="__tpl" aria-label="${t("template")}">${tplOptsRow(r.tpl)}</select></td>
-        ${cols.map((c) => `<td><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" aria-label="${esc(c)}"></td>`).join("")}
+        ${cols.map((c) => cell(r, i, c)).join("")}
         <td>${rows.length > 1 ? `<button type="button" class="small icon odelrow" data-r="${i}" title="${t("delRow")}" aria-label="${t("delRow")}">×</button>` : ""}</td></tr>`).join("")}
       <tr><td colspan="${cols.length + 3}"><button type="button" id="oAdd" class="small icon" title="${t("addRow")}" aria-label="${t("addRow")}">+</button></td></tr></table>`;
   };
@@ -2909,10 +3097,22 @@ async function viewOrders() {
     if (!order_no) { $("#oNo").focus(); return toast(t("needOrderNo")); }
     if (!template_name) { $("#oTpl").focus(); return toast(t("chooseTpl")); }
     sync();
-    const positions = rows.map((r) => ({ position: r.pos.trim(), values: Object.fromEntries(cols.map((c) => [c, r.values[c] || ""])),
+    const positions = rows.map((r) => ({ position: r.pos.trim(),
+      values: Object.fromEntries(cols.filter((c) => uses(r, c)).map((c) => [c, r.values[c] || ""])),
       ...(r.tpl ? { template_name: r.tpl } : {}) }));
-    await api("POST", "/api/source/orders", { order_no, part_type: $("#oPart").value.trim(), template_name,
-      laser_date: $("#oDate").value || null, status: ORDER_STATUS_ON ? $("#oStatus").value : undefined, positions });
+    const send = (replace) => api("POST", "/api/source/orders", { order_no, part_type: $("#oPart").value.trim(), template_name,
+      laser_date: $("#oDate").value || null, status: ORDER_STATUS_ON ? $("#oStatus").value : undefined, positions, replace });
+    try {
+      await send(false);
+    } catch (e) {
+      // A position of that number is already there (e.g. an order number typed a second time):
+      // never replaced without a question.
+      const b = (e && e.data && typeof e.data === "object") ? e.data : {};
+      if (b.error !== "positions_exist") throw e;
+      if (!(await ask({ title: t("posExistQ"), body: tf("posExistBody", { refs: (b.refs || []).join(", ") }),
+                        okLabel: t("posExistOk"), danger: true }))) return;
+      await send(true);
+    }
     toast(t("saved"));
     $("#oNo").value = "";
     rows = [{ pos: "001", tpl: "", values: {} }];
@@ -2936,8 +3136,9 @@ async function viewOrders() {
   const list = run(async () => {
     const seq = ++listSeq;
     const fs = ORDER_STATUS_ON ? $("#fStatus").value : "";  // "Erledigt" orders have no open positions: show closed ones for that filter
-    const items = (await api("GET", `/api/source/items?q=${encodeURIComponent($("#fq").value.trim())}&closed=${$("#fClosed").checked || fs === "done"}`))
-      .filter((x) => !fs || x.status === fs);
+    const all = await api("GET", `/api/source/items?q=${encodeURIComponent($("#fq").value.trim())}&closed=${$("#fClosed").checked || fs === "done"}`);
+    const items = all.filter((x) => !fs || x.status === fs);
+    const cut = all.more ? `<p class="muted">${tf("ordersCut", { n: all.length })}</p>` : "";  // the server cut the list
     if (left(here) || seq !== listSeq || !$("#olist")) return;
     // One block per order: head (template, laser date), then its positions with the order's own
     // columns: first what its templates read, then other values it has (greyed).
@@ -2978,7 +3179,7 @@ async function viewOrders() {
     };
     // Field widths follow the longest entry of the column (in characters), within limits.
     const chW = (texts, min, max) => Math.max(min, Math.min(max, Math.max(0, ...texts.map((s) => String(s || "").length + 2))));
-    $("#olist").innerHTML = items.length ? orders.map((o) => {
+    $("#olist").innerHTML = cut + (items.length ? orders.map((o) => {
       const { needed, cols } = orderCols(o);
       const w = {};
       cols.forEach((c) => (w[c] = chW([c, ...o.items.map((x) => x.values[c])], 5, 28)));
@@ -3002,7 +3203,7 @@ async function viewOrders() {
           <td class="ostat">${posStatus(x)}</td>
           <td class="oact"><button class="small icon pmenu" data-ref="${esc(x.ref)}" title="${t("more")}" aria-label="${t("more")} ${esc(x.ref)}">⋯</button></td></tr>`;
         }).join("")}</table></div></div>`;
-    }).join("") : `<p class="muted">${t("noRecords")}</p>`;
+    }).join("") : `<p class="muted">${t("noRecords")}</p>`);
     // A position's part (known parts offered; a new name may be typed).
     document.querySelectorAll("#olist .iPartIn").forEach((inp) => (inp.onchange = run(async () => {
       const x = byRef.get(inp.dataset.ref), part = await pickPart(inp);
@@ -3109,7 +3310,15 @@ async function viewOrders() {
   $("#fClosed").onchange = list;
   if (ORDER_STATUS_ON) $("#fStatus").onchange = list;
   current.onData = list;  // someone else changed something: show it
-  here.unsaved = () => !left(here) && pending.size > 0;
+  // Also what is typed in the new-order window while it is closed (Esc) or open: leaving the page
+  // or changing the language would draw the page, and the window with it, again.
+  const orderTyped = () => {
+    if (!document.body.contains(od)) return false;
+    sync();
+    return !!$("#oNo").value.trim() || rows.length > 1
+      || rows.some((r) => Object.keys(r.values).some((k) => String(r.values[k] || "").trim()));
+  };
+  here.unsaved = () => !left(here) && (pending.size > 0 || orderTyped());
   // The laser finished: the values kept while it marked are sent again.
   let lastState = agent ? agent.state : null;
   here.onAgent = (a) => {
@@ -3120,6 +3329,7 @@ async function viewOrders() {
   };
   fillTpl();
   grid();
+  if (wantNewOrder) { wantNewOrder = false; here.newOrder(); }  // "+ Neu" pressed on another page
   await list();
 }
 
@@ -3247,7 +3457,7 @@ async function viewJob(id) {
     } else if (ev.result === "marked") {
       redo = false;  // the done card, once the laser is unloaded (the next state event draws it)
       toast(t("marked_ok"));
-    } else toast(ev.result === "stopped" ? t("stopped") : t("failed") + ": " + (ev.error_message || ""), 8000, true);
+    } else toast(ev.result === "stopped" ? t("stopped") : t("failed") + ": " + shownMessage(ev.error_message || ""), 8000, true);
   });
   draw();
   if (job.order_no && !job.manual) {
@@ -3261,7 +3471,8 @@ async function viewJob(id) {
     || !sameValues(agent.job.values, job.current_values || job.values));
   if (station && agent && (agent.state === "Idle" || otherLoaded) && !Object.keys(job.validation).length
       && ["Open", "Failed"].includes(job.status)) {  // a marked job only by Nachmarkieren
-    run(() => loadOnLaser(`/api/jobs/${job.id}/load`, undefined, { auto: true }))();
+    const other = otherLoaded && (!agent.job || agent.job.job_id !== String(job.id));
+    run(() => autoLoad(`/api/jobs/${job.id}/load`, undefined, other))();
   }
 }
 
@@ -3279,7 +3490,7 @@ function attemptsTable(rows) {
         : a.result === "failed" && /^not fired/.test(a.note || "") ? `<span class="badge b-Open">${esc(jsLabel("not_fired"))}</span>`  // the laser never reached it
         : chip(a.result)}</td>
       <td><span class="val">${esc(Object.values(a.values_marked).join(" | "))}</span></td><td>${a.duration_ms != null ? (a.duration_ms / 1000).toFixed(1) + " s" : ""}</td>
-      <td>${esc([a.remark_reason, a.note, a.agent_error].filter(Boolean).join("; "))}</td></tr>`).join("")}</tbody></table>`;
+      <td>${esc([a.remark_reason, noteShown(a.note), noteShown(a.agent_error)].filter(Boolean).join("; "))}</td></tr>`).join("")}</tbody></table>`;
 }
 
 /* ------------------------------------------------------------ change log */
@@ -3544,7 +3755,14 @@ async function viewTemplate(id) {
 
   let dirty = false;
   here.unsaved = () => !left(here) && dirty;  // leaving the page asks first
-  main.oninput = (e) => { if (e.target.closest(".tpledit") && !e.target.closest("#pf")) { dirty = true; $("#dirty").textContent = t("unsaved"); } };
+  // Two things can be typed here, each with its own button: fields and layout ("Speichern"), and the
+  // pen ranges ("Bereiche speichern"). Either button saves both, so neither loses the other's edits.
+  let fieldsDirty = false, limDirty = false;
+  main.oninput = (e) => {
+    if (!e.target.closest(".tpledit") || e.target.closest("#pf")) return;
+    if (e.target.classList.contains("plim")) limDirty = true; else fieldsDirty = true;
+    dirty = true; $("#dirty").textContent = t("unsaved");
+  };
   const collect = () => {
     const confirmed = $("#confirmVar") && $("#confirmVar").checked;
     return [...main.querySelectorAll("tr[data-obj]")].map((tr) => {
@@ -3556,6 +3774,10 @@ async function viewTemplate(id) {
     });
   };
   const save = async () => {
+    await saveFields();
+    if (limDirty && $("#penLimSave")) await savePenLimits(tp);
+  };
+  const saveFields = async () => {
     const body = {};
     main.querySelectorAll(".lay").forEach((i) => {
       // A number field the browser cannot read (e.g. "12,5" in an English browser) reports "": that
@@ -3590,7 +3812,7 @@ async function viewTemplate(id) {
     if (out.renamed && out.renamed.length) toast(tf("renamedToast", { names: out.renamed.join(", ") }), 9000);
     viewTemplate(tp.id);
   });
-  bindPenLimits(tp);
+  bindPenLimits(tp, async () => { if (fieldsDirty) await saveFields(); });
   $("#nvFile").onchange = run(async (e) => {
     const inp = e.target;
     if (!inp.files.length) return;
@@ -3661,6 +3883,9 @@ async function viewTplEdit(baseId) {
           <label>${t("edAddH")}<br>${num("", "", 'name="height" min="0.1" placeholder="—"')}</label>
           <label>${t("edPen")}<br><input name="pen" type="number" min="0" max="255" step="1" style="width:64px" value="${(tp.pens || [0])[0] || 0}"></label>
           <button class="small">${t("edAddBtn")}</button></form></div>
+      <div class="card"><h2>${t("edPensTitle")}</h2><p class="muted small-text">${esc(t("edPensHint"))}</p>
+        ${agent && agent.pen_adjust === false ? `<div class="warn">${esc(t("edPensOff"))}</div>` : ""}
+        <div id="edPens" class="scrollx"></div></div>
       <div class="card"><div id="edOut" class="muted">${t("edNoChanges")}</div><p class="muted small-text">${esc(t("edCheckNote"))}</p></div>
     </div>
     <aside class="card side"><h2>${t("preview")}</h2><img class="preview tplPreview" id="edImg" alt="${t("preview")}" src="/api/templates/${tp.id}/preview?ts=${Date.now()}"></aside></div>
@@ -3694,8 +3919,65 @@ async function viewTplEdit(baseId) {
       const pen = nval(tr, "ePen");
       if (pen != null && pen !== o.pen) out.push({ op: "pen", name: cur, pen });
     });
-    return out.concat(added.map((a) => Object.assign({ op: "add_text" }, a)));
+    out.push(...added.map((a) => Object.assign({ op: "add_text" }, a)));
+    // A pen's own settings: only those typed and different from the file's (a pen new to the
+    // template: every value typed counts, the rest stays as that pen is in the .ezd).
+    for (const no of Object.keys(penEdits).map(Number).sort((a, b) => a - b)) {
+      if (!pensUsed().has(no)) continue;
+      const base = penBase[no] || null, values = {};
+      for (const [k, v] of Object.entries(penEdits[no])) {
+        if (String(v).trim() === "") continue;
+        const n = fromShown(k, String(v).replace(",", "."));
+        if (!base || base[k] == null || Math.abs(n - Number(base[k])) > 1e-9 * Math.max(1, Math.abs(n))) values[k] = n;
+      }
+      if (Object.keys(values).length) out.push({ op: "pen_set", pen: no, values });
+    }
+    return out;
   };
+  // Pens: the file's settings (from reading the fields), the values typed here, and which objects
+  // use which pen after the changes above (a pen given to an object here is "new").
+  const penBase = Object.fromEntries((tp.pen_table || []).map((r) => [r.no, r.params || {}]));
+  const penOffIn = new Set((tp.pen_table || []).filter((r) => r.disabled).map((r) => r.no));
+  const penEdits = {};
+  const penUsers = () => {
+    const by = {};
+    const put = (no, name) => { if (no == null || Number.isNaN(no)) return; (by[no] = by[no] || []).push(name); };
+    main.querySelectorAll("#edRows tr").forEach((tr) => {
+      const o = objs[Number(tr.dataset.i)];
+      if (tr.querySelector(".eDel").checked) return;
+      const p = nval(tr, "ePen");
+      put(p == null ? o.pen : p, val(tr, "eName") || o.name || t("edUnnamed"));
+    });
+    added.forEach((a) => put(a.pen, a.name));
+    return by;
+  };
+  const pensUsed = () => new Set(Object.keys(penUsers()).map(Number));
+  const drawPens = () => {
+    const by = penUsers();
+    const nos = Object.keys(by).map(Number).sort((a, b) => a - b);
+    if (!nos.length) { $("#edPens").innerHTML = `<p class="muted">${t("pensNone")}</p>`; return; }
+    const cell = (no, k) => {
+      const typed = (penEdits[no] || {})[k];
+      const base = penBase[no] ? toShown(k, penBase[no][k]) : null;
+      const v = typed != null ? typed : base == null ? "" : base;
+      const chg = typed != null && String(typed).trim() !== "" && (base == null || Math.abs(Number(String(typed).replace(",", ".")) - base) > 1e-9);
+      return `<td class="num${chg ? " chg" : ""}"><input class="pSet" data-pen="${no}" data-k="${k}" type="number" min="0" step="any" style="width:80px"
+        value="${esc(String(v))}" placeholder="–" title="${esc(t("edPenAsFile"))}" aria-label="${t("penCol")} ${no} ${penLabel(k)}">
+        ${chg && base != null ? `<div class="muted small-text">${esc(tf("penWas", { v: penVal(k, penBase[no][k]) }))}</div>` : ""}</td>`;
+    };
+    $("#edPens").innerHTML = `<table class="fields pens"><thead><tr><th>${t("penCol")}</th><th>${t("penObjects")}</th>
+      ${PEN_ADJ.map((k) => `<th>${penLabel(k)} ${PEN_UNIT[k]}</th>`).join("")}</tr></thead><tbody>
+      ${nos.map((no) => `<tr${penOffIn.has(no) ? ' class="off"' : ""}><td><b>${no}</b>${penOffIn.has(no) ? ` <span class="badge b-failed">${t("penOff")}</span>` : ""}${penBase[no] ? "" : ` <span class="badge b-Unknown">${t("penNew")}</span>`}</td>
+        <td class="small-text">${esc(by[no].join(", "))}</td>${PEN_ADJ.map((k) => cell(no, k)).join("")}</tr>`).join("")}
+      </tbody></table>${nos.some((no) => !penBase[no]) ? `<p class="muted small-text">${esc(t("edPenNewHint"))}</p>` : ""}`;
+  };
+  $("#edPens").addEventListener("input", (e) => {
+    const i = e.target.closest(".pSet");
+    if (!i) return;
+    (penEdits[i.dataset.pen] = penEdits[i.dataset.pen] || {})[i.dataset.k] = i.value;
+    later();
+  });
+  $("#edPens").addEventListener("change", () => drawPens());
 
   let imgUrl = null, timer = null, seq = 0;
   const check = async () => {
@@ -3711,7 +3993,8 @@ async function viewTplEdit(baseId) {
       const out = await api("POST", `/api/templates/${tp.id}/edit/check`, { ops: list });
       if (mine !== seq || left(here)) return;
       const fmt = (v) => (typeof v === "number" ? v.toLocaleString(lang === "de" ? "de-DE" : "en-GB", { maximumFractionDigits: 3 }) : v);
-      const opLine = (o) => tf("op." + o.op, Object.fromEntries(Object.entries(Object.assign({ i: o.index }, o)).map(([k, v]) => [k, esc(String(fmt(v)))])));
+      const penVals = (vs) => Object.entries(vs || {}).map(([k, v]) => `${penLabel(k)} ${penVal(k, v)} ${PEN_UNIT[k] || ""}`.trim()).join(", ");
+      const opLine = (o) => tf("op." + o.op, Object.fromEntries(Object.entries(Object.assign({ i: o.index }, o, o.op === "pen_set" ? { values: penVals(o.values) } : {})).map(([k, v]) => [k, esc(String(fmt(v)))])));
       $("#edOut").innerHTML = `<ul class="todo">${out.ops.map((o) => `<li>${opLine(o)}</li>`).join("")}</ul>${out.warnings.length ? `<div class="warn"><b>${t("layoutWarn")}</b>${warnList(out.warnings)}</div>` : ""}`;
       if (imgUrl) URL.revokeObjectURL(imgUrl);
       imgUrl = URL.createObjectURL(new Blob([out.svg], { type: "image/svg+xml" }));
@@ -3741,6 +4024,7 @@ async function viewTplEdit(baseId) {
       }
     }
     tr.classList.toggle("del", tr.querySelector(".eDel").checked);
+    if (["ePen", "eDel", "eName"].some((c) => e.target.classList.contains(c))) drawPens();
     later();
   });
   rows.addEventListener("change", later);
@@ -3748,7 +4032,9 @@ async function viewTplEdit(baseId) {
     $("#edNew").innerHTML = added.map((a, i) => `<tr class="added"><td><b>${esc(a.name)}</b> <span class="badge b-Open">${t("edAdded")}</span></td>
       <td>${esc(a.text)}</td><td>${fmtMm(a.x)}</td><td>${fmtMm(a.y)}</td><td></td><td>${a.height ? fmtMm(a.height) : "—"}</td><td></td><td>${a.pen}</td>
       <td><button type="button" class="small icon" data-rm="${i}" aria-label="${t("edDel")}">×</button></td></tr>`).join("");
+    drawPens();
   };
+  drawPens();
   $("#edNew").onclick = (e) => { const b = e.target.closest("[data-rm]"); if (b) { added.splice(Number(b.dataset.rm), 1); drawAdded(); check(); } };
   $("#edAddF").onsubmit = (e) => {
     e.preventDefault();
@@ -3857,6 +4143,7 @@ Object.assign(T.de, {
   "sig.stop": "Stopp-Taste", "sig.auto_door": "Tür-Modus Automatik", "sig.safety": "NOT-AUS / Sicherheitskreis",
   "sig.focus_up": "Säule/Fokus hoch", "sig.focus_down": "Säule/Fokus runter",
   sigInput: "Eingang", sigState: "Jetzt", sigAssign: "Zuordnen", sigRemove: "Entfernen", sigCustom: "Eigenes Signal …",
+  sigRemoveQ: "Zuordnung „{name}“ entfernen?", sigRemoveBody: "Gilt sofort: Das Portal sieht dieses Signal dann nicht mehr (Anzeige, Sperren, Taste), bis es an der Maschine neu zugeordnet wird.",
   sigNotOnBoard: "nicht an der Steuerkarte", sigUnassigned: "—", sigActive: "aktiv", sigInactive: "nicht aktiv",
   sigNotNormal: "nicht in Arbeitsstellung", sigReady: "Bereit", sigDone: "Fertig", sigNoChange: "Noch keine Änderung …",
   sigChanged: "Geändert: Eingang {list}",
@@ -3902,6 +4189,7 @@ Object.assign(T.en, {
   "sig.stop": "Stop button", "sig.auto_door": "Door mode automatic", "sig.safety": "Emergency stop / safety circuit",
   "sig.focus_up": "Column/focus up", "sig.focus_down": "Column/focus down",
   sigInput: "Input", sigState: "Now", sigAssign: "Assign", sigRemove: "Remove", sigCustom: "Custom signal …",
+  sigRemoveQ: "Remove the assignment “{name}”?", sigRemoveBody: "Takes effect at once: the portal no longer sees this signal (display, lock-outs, button) until it is assigned again at the machine.",
   sigNotOnBoard: "not on the controller", sigUnassigned: "—", sigActive: "active", sigInactive: "not active",
   sigNotNormal: "not in working position", sigReady: "Ready", sigDone: "Done", sigNoChange: "No change yet …",
   sigChanged: "Changed: input {list}",
@@ -3993,6 +4281,10 @@ function drawSignals(a, station) {
   box.querySelectorAll(".sigLearn").forEach((b) => (b.onclick = run(() => learnSignal(b.dataset.step))));
   box.querySelectorAll(".sigDel").forEach((b) => (b.onclick = run(async () => {
     const m = sigMap(agent);
+    // Takes effect at once (Stop button, door switch, emergency stop): never by a slip of the finger.
+    const s = byRole[b.dataset.role];
+    const name = s ? sigName(s) : t("sig." + b.dataset.role);
+    if (!(await ask({ title: tf("sigRemoveQ", { name }), body: t("sigRemoveBody"), okLabel: t("sigRemove"), danger: true }))) return;
     delete m[b.dataset.role];
     await saveSignals(m);
   })));
@@ -4150,6 +4442,7 @@ async function viewStation() {
   const users = isAdmin() ? await api("GET", "/api/users") : [];
   if (s.agent !== undefined) stationInfo(s);
   if (left(here)) return;  // the agent's answer was slow and the user went on
+  stopAllCams();  // drawn again on the same page (role changed, user created): end its live pictures first
   const main = $("#main");
   const station = s.is_station;
   let baseline = null;  // inputs when the page opened (or "Start again"): changes are outlined
@@ -4360,6 +4653,7 @@ async function viewStation() {
 T.de.version = "Version"; T.en.version = "Version";
 Object.assign(T.de, {
   yes: "ja", no: "nein",
+  testModeBar: "TESTMODUS: ohne Steuerkarte, es wird nichts gelasert",
   boardTitle: "Laser und Steuerkarte", boardUnknown: "Unbekannt: Laser nicht verbunden.", boardReady: "Laserquelle bereit",
   boardReadyRequired: "ohne „bereit“ wird nicht gelasert", boardField: "Linsenfeld (Steuerkarte)", boardFieldSet: "Einstellung {w} × {h} mm",
   boardType: "Kartentyp", boardSn: "Karten-Nr.", boardDemo: "Demo-Modus (ohne Lizenz)", boardFonts: "Schriften in SIC Laser PC",
@@ -4381,6 +4675,7 @@ Object.assign(T.de, {
 });
 Object.assign(T.en, {
   yes: "yes", no: "no",
+  testModeBar: "TEST MODE: no controller board, nothing is marked",
   boardTitle: "Laser and controller board", boardUnknown: "Unknown: laser not connected.", boardReady: "Laser source ready",
   boardReadyRequired: "no marking without “ready”", boardField: "Lens field (board)", boardFieldSet: "setting {w} × {h} mm",
   boardType: "Board type", boardSn: "Board no.", boardDemo: "Demo mode (no licence)", boardFonts: "Fonts in SIC Laser PC",
@@ -4888,6 +5183,7 @@ function followUpdate(v, old) {
 /* ------------------------------------------------------------ router */
 
 let current = {};
+let wantNewOrder = false;  // "+ Neu" pressed on another page: the orders page opens the window
 // A view keeps the `current` it started with; once the user has gone to another page (route()
 // made a new one) a late answer must not draw over that page or act for it.
 const left = (here) => current !== here;
@@ -4926,8 +5222,43 @@ const route = run(async () => {
   stopAllCams();  // the live pictures of the page left
   current = {};
   $("#main").oninput = null;
+  // "+ Neu" (new order) in the header on every page, for whoever may open the orders page.
+  $("#pageAct").innerHTML = isOperator() ? `<button id="oNew" class="primary">+ ${t("newBtn")}</button>` : "";
+  if ($("#oNew")) $("#oNew").onclick = () => {
+    if (current.newOrder) return current.newOrder();
+    wantNewOrder = true;
+    location.hash = "#/orders";
+  };
   applyChrome();
   const [, view, arg, arg2] = location.hash.split("/");
+  if (view !== "orders") wantNewOrder = false;  // left before the orders page came up
+  const mine = current;
+  try {
+    await showView(view, arg, arg2);
+  } catch (e) {
+    if (e.message === "401" || current !== mine) return;  // the sign-in form is up, or another page by now
+    return pageFailed(e);
+  }
+  renderAgent();
+});
+
+// The page could not be loaded (the portal restarts, the job is gone): say so in the page itself
+// instead of leaving the page before under the new address, and try again by itself when the
+// portal did not answer.
+function pageFailed(e) {
+  const hash = location.hash;
+  const here = current = { failed: true };
+  const again = () => { if (current === here && location.hash === hash) route(); };
+  here.onData = again;  // the portal is back, or something changed
+  $("#main").innerHTML = `<div class="card"><h2>${esc(t("pageFailed"))}</h2><p>${esc(e && e.message ? e.message : "")}</p>
+    <div class="row" style="justify-content:flex-start"><button id="pageRetry" class="primary big">${esc(t("tryAgain"))}</button>
+    ${hash && hash !== "#/queue" ? `<a class="btn big" href="#/queue">${esc(t("toList"))}</a>` : ""}</div></div>`;
+  $("#pageRetry").onclick = again;
+  if (e && e.offline) setTimeout(again, 3000);
+  renderAgent();
+}
+
+async function showView(view, arg, arg2) {
   if (view === "job" && arg) await viewJob(arg);
   else if (view === "batch" && arg) await viewBatch(arg);
   else if (view === "orders" && isOperator()) await viewOrders();
@@ -4940,8 +5271,7 @@ const route = run(async () => {
   else if (view === "settings" && isAdmin()) await viewSettings();
   else if (view === "logs" && isAdmin()) await viewLogs();
   else await viewQueue();
-  renderAgent();
-});
+}
 
 async function boot() {
   try {
@@ -4990,6 +5320,9 @@ $("#logout").onclick = run(async () => {
   renderLogin();
 });
 $("#lang").onclick = run(async () => {
+  // The page is drawn again in the other language: what is typed and not saved would be gone.
+  const u = current.unsaved;
+  if (u && u() && !(await ask({ title: t("leaveQ"), body: t("leaveBody"), okLabel: t("leaveOk"), cancelLabel: t("leaveStay"), danger: true }))) return;
   lang = lang === "de" ? "en" : "de";
   localStorage.setItem("lang", lang);
   if (me) await api("PATCH", "/api/me", { language: lang });

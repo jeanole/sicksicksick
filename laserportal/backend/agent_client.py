@@ -25,7 +25,10 @@ class AgentClient:
     def __init__(self, base_url: str = "", api_key: str = "", http: Optional[httpx.Client] = None,
                  timeout: float = 15.0):
         # `http` lets tests pass a TestClient that wraps the agent app in-process.
-        self.http = http or httpx.Client(base_url=base_url, timeout=timeout)
+        # trust_env off: the agent is on this PC (127.0.0.1). With it on, httpx takes the proxy from
+        # the environment or the Windows settings, where "bypass for local addresses" is not seen,
+        # and every call to the agent would go to the company's proxy.
+        self.http = http or httpx.Client(base_url=base_url, timeout=timeout, trust_env=False)
         self.headers = {"X-API-Key": api_key}
 
     def _req(self, method: str, path: str, **kw):

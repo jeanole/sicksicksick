@@ -63,6 +63,9 @@ class AgentConfig:
     # Refuse to mark while the DLL reports the laser source not ready (lmc1_IsLaserReady). Only after
     # the smoke test's extras step showed the flag right on this laser.
     require_laser_ready: bool = False
+    # Start the DLL in the SDK's test mode, without a board (lmc1_Initial bTestMode): templates can be
+    # read and edited on an office PC; nothing is marked (marks and test burns are refused).
+    test_mode: bool = False
     log_dir: str = "data/logs"
     mock_mark_seconds: float = 2.0
 

@@ -37,6 +37,7 @@ class PortalConfig:
     field_width_mm: float = 100.0
     field_height_mm: float = 100.0
     backup_dir: str = ""                      # network share for the nightly copy
+    backup_keep: int = 30                     # nightly copies kept there (the oldest go); 0 = all
     # Camera in the laser compartment (backend/camera.py): {"source": "off" | "usb" | "mock", "device": 0,
     # "width", "height", "fps", "rotate", "mirror", "settle_ms", "tolerance_mm", "tolerance_deg", "focus_tolerance_mm"}.
     camera: Dict = field(default_factory=dict)

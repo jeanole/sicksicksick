@@ -1,7 +1,10 @@
 """The .ezd's own picture of the layout under the preview's boxes (fixed marking visible)."""
 
+import os
 import struct
 import zlib
+
+import pytest
 
 from laserportal.common.ezd_thumb import HEADER_AT, MAGIC, PIXELS_AT, fits, read_thumbnail
 from laserportal.common.preview import field_svg
@@ -79,3 +82,16 @@ def test_field_svg_draws_lines_but_not_inside_text_boxes():
     assert paths.count("M") == 1  # only the line outside the text box
     assert 'fill="none" stroke="#777"' in svg  # the object with lines is an outline
     assert svg.count('fill="#efefef"') == 1  # the one without lines stays a grey box
+
+
+SAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "samples", "ezd")
+
+
+@pytest.mark.parametrize("name, size", [("CE-Schild.ezd", (112, 182)), ("Fassungsring.ezd", (102, 182))])
+def test_real_templates_have_their_picture(name, size):
+    """The layouts from the laser PC (samples/ezd, not in the public repository)."""
+    path = os.path.join(SAMPLES, name)
+    if not os.path.exists(path):
+        pytest.skip("samples/ezd is not in this checkout")
+    png, w, h = read_thumbnail(path)
+    assert (w, h) == size and png.startswith(b"\x89PNG")

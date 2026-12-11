@@ -224,9 +224,35 @@ def _exit_with_parent() -> None:
     threading.Thread(target=watch, name="parent-watch", daemon=True).start()
 
 
+def console_no_quick_edit() -> None:
+    """Windows 10's console window stops every program writing to it while text is selected, and one
+    click into the window starts a selection ("QuickEdit"): the portal and the agent would stand
+    still at their next line, without any error, until someone presses Enter there. Switch it off for
+    this window. Never fatal: no console (started hidden), Windows 7, or not Windows."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        k32.GetStdHandle.restype = ctypes.c_void_p
+        k32.GetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+        k32.SetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        h = k32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_ulong()
+        if not h or not k32.GetConsoleMode(h, ctypes.byref(mode)):
+            return  # no console window
+        new = (mode.value & ~0x0040) | 0x0080  # ENABLE_QUICK_EDIT_MODE off; ENABLE_EXTENDED_FLAGS: it counts
+        if new != mode.value:
+            k32.SetConsoleMode(h, new)
+    except Exception as e:  # noqa: BLE001
+        log.debug("console mode not changed: %s", e)
+
+
 def run_agent(cfg) -> None:
     from .agent.__main__ import run as agent_run
 
+    console_no_quick_edit()
     _exit_with_parent()
     agent_run(cfg.agent())
 
@@ -296,6 +322,7 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
 
     import uvicorn
 
+    console_no_quick_edit()
     # timeout_graceful_shutdown: an open portal page keeps a live event stream; without a limit
     # End / Restart would wait for it forever.
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, ssl_certfile=ssl_certfile,
@@ -343,8 +370,7 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
                             lambda: webbrowser.open(url), lambda: stop(True), lambda: stop(False)).start()
         except Exception as e:  # the server runs without it
             log.warning("no tray icon: %s", e)
-    if open_browser and not os.environ.get(RESTARTED_ENV):  # a restart does not open a second tab
-        threading.Timer(2.0, webbrowser.open, args=(url,)).start()
+    browser = None
     try:
         try:
             if host == "0.0.0.0":
@@ -356,11 +382,19 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
         except (OSError, OverflowError) as e:
             log.error("cannot listen on port %s: %s", port, e)  # the console may close at once
             sys.exit(port_taken_message(port, e))
+        # Only once the port is this program's: with the port taken, the browser would open the
+        # other program's page while the reason is only in startup-error.log.
+        if open_browser and not os.environ.get(RESTARTED_ENV):  # a restart does not open a second tab
+            browser = threading.Timer(2.0, webbrowser.open, args=(url,))
+            browser.daemon = True
+            browser.start()
         if sockets:
             server.run(sockets=sockets)
         else:
             server.run()
     finally:
+        if browser is not None:
+            browser.cancel()  # the server ended within its 2 s (e.g. uvicorn could not bind)
         if tray:
             tray.close()
         mdns_stop.set()
@@ -463,6 +497,11 @@ def cmd_run(path: str) -> bool:
     if not cfg.v["security"]["api_key"]:
         sys.exit("security.api_key is empty: run 'sickshitserver.exe init'.")
     lock = _take_instance_lock(cfg)  # before the agent: it opens the board
+    if FROZEN:
+        from . import updater
+
+        updater.at_start(updater.program_root())  # a swap of the program files its helper did not finish
+        refresh_autostart(cfg.path)
     stop = threading.Event()
     state = {"proc": None}
 
@@ -534,19 +573,55 @@ def _remove_old_install() -> None:
         subprocess.run(["schtasks", "/Delete", "/F", "/TN", OLD_APP_NAME + " Backup"], capture_output=True)
 
 
+def autostart_script(config_path: str) -> str:
+    """The batch file in the Startup folder. cmd.exe reads it in the console's (OEM) code page, not
+    UTF-8: a folder like C:\\Users\\Jürgen must be written in it (the caller encodes), and a % in a
+    path doubled. Every word of the start line is in quotes: unquoted, a folder like C:\\R&D or
+    C:\\Laser(alt) would cut the line in two and nothing would start.
+
+    Before the start: update\\recover.cmd, if an update's swap of the program files was cut off
+    (power loss): it puts the files back, with the copy of the program in versions\\ (updater.recover)."""
+    words = " ".join('"%s"' % w for w in self_command("run", "--config", config_path))
+    return ('@echo off\r\ncd /d "%s"\r\nif exist "update\\recover.cmd" call "update\\recover.cmd"\r\n'
+            'start "%s" %s\r\n') % (program_dir().replace("%", "%%"), APP_NAME, words.replace("%", "%%"))
+
+
+def refresh_autostart(config_path: str) -> bool:
+    """A Startup file written by an earlier version, written again as this version writes it (the
+    call of update\\recover.cmd, the quotes). Only one that is there and is this program's; never
+    raises. True when it was rewritten."""
+    if sys.platform != "win32" or not FROZEN:
+        return False
+    try:
+        path = _startup_file()
+        with open(path, "rb") as f:
+            old = f.read()
+        new = autostart_script(config_path).encode("oem")
+        if old == new or ('start "%s"' % APP_NAME).encode("ascii") not in old:
+            return False
+        # Only the start of this same program with this same settings file (a start by hand with
+        # another --config must not change what starts at logon).
+        for word in (sys.executable, config_path):
+            if word.replace("%", "%%").encode("oem").lower() not in old.lower():
+                return False
+        with open(path + ".tmp", "wb") as f:
+            f.write(new)
+        os.replace(path + ".tmp", path)
+        log.info("autostart file %s written again for this version", path)
+        return True
+    except (OSError, UnicodeError) as e:
+        log.debug("autostart file not refreshed: %s", e)
+        return False
+
+
 def cmd_install(path: str) -> int:
     """Start at logon via the Startup folder (no admin rights, works on Windows 7); backup via schtasks."""
     if sys.platform != "win32":
         sys.exit("install only works on the laser PC (Windows)")
     cfg = load(path)
     _remove_old_install()
-    cmd = subprocess.list2cmdline(self_command("run", "--config", cfg.path))
-    # cmd.exe reads a batch file in the console's (OEM) code page, not UTF-8: a folder like
-    # C:\Users\Jürgen must be written in it, and a % in a path doubled.
-    script = '@echo off\r\ncd /d "%s"\r\nstart "%s" %s\r\n' % (
-        program_dir().replace("%", "%%"), APP_NAME, cmd.replace("%", "%%"))
     try:
-        data = script.encode("oem")
+        data = autostart_script(cfg.path).encode("oem")
     except UnicodeEncodeError:
         sys.exit("The program's folder %s has characters a batch file cannot hold: move the folder "
                  "(e.g. to C:\\SickShitServer) and run install again." % program_dir())
@@ -662,11 +737,12 @@ MENU_TEXT = {
 }
 
 
-def _ask(prompt: str) -> str:
+def _ask(prompt: str, eof: str = "") -> str:
+    """EOF: the answer when there is no keyboard to ask (started by a task, input from NUL)."""
     try:
         return input(prompt + ": ").strip().strip('"')
     except EOFError:
-        return ""
+        return eof
 
 
 def menu(path: str) -> None:
@@ -679,7 +755,7 @@ def menu(path: str) -> None:
         print("\n" + t["title"] % __version__ + "\n" + "=" * 60)
         for key, name in items:
             print("  %s  %s" % (key, t[name]))
-        choice = _ask("\n" + t["choice"])
+        choice = _ask("\n" + t["choice"], eof="0")  # nobody to choose: end, not the menu for ever
         if choice == "0":
             return
         if choice not in dict(items):
@@ -790,7 +866,9 @@ def _main(raw: List[str]) -> None:
         sp = sub.add_parser(name)
         sp.add_argument("--config", default=None)
         if name == "apply-update":
-            sp.add_argument("--plan", required=True, help="update\\plan.json, written by the portal")
+            sp.add_argument("--plan", help="update\\plan.json, written by the portal")
+            sp.add_argument("--recover", metavar="FOLDER", help="put the program files of FOLDER back after a "
+                            "swap that was cut off (update\\recover.cmd)")
         if name == "init":
             sp.add_argument("--admin-user", help="create this admin without asking (installers, tests)")
             sp.add_argument("--admin-password")
@@ -833,8 +911,14 @@ def _main(raw: List[str]) -> None:
         if run_portal(cfg):
             _restart_self("portal", "--config", path)
     elif args.cmd == "apply-update":
-        from .updater import apply
+        from .updater import apply, recover
 
+        if args.recover:
+            result = recover(os.path.abspath(args.recover))
+            print((result or {}).get("message", "nothing to put back"), flush=True)
+            sys.exit(0)  # the Startup script goes on to start the program either way
+        if not args.plan:
+            sys.exit("apply-update needs --plan FILE or --recover FOLDER")
         result = apply(os.path.abspath(args.plan))  # the helper: swap the files, start, check, go back if needed
         print(result.get("message", ""), flush=True)
         sys.exit(0 if result.get("ok") else 1)

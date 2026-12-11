@@ -80,12 +80,29 @@ def _subject(order_nos) -> str:
     return orders[0] if len(orders) == 1 else ", ".join(orders)
 
 
+_hash_cache: Dict[str, tuple] = {}  # path -> (mtime_ns, size, sha256)
+_hash_lock = threading.Lock()
+
+
 def file_hash(path: str) -> str:
+    """SHA-256 of the file. Kept per path while its size and time of change stay the same: the
+    template list asks for every version's hash, and every job and run page for its template's."""
+    st = os.stat(path)
+    key = (st.st_mtime_ns, st.st_size)
+    with _hash_lock:
+        got = _hash_cache.get(path)
+    if got is not None and got[:2] == key:
+        return got[2]
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
-    return h.hexdigest()
+    digest = h.hexdigest()
+    with _hash_lock:
+        if len(_hash_cache) > 5000:
+            _hash_cache.clear()
+        _hash_cache[path] = (key[0], key[1], digest)
+    return digest
 
 
 def _row(r: Optional[sqlite3.Row]) -> Optional[Dict]:
@@ -617,32 +634,39 @@ class Portal:
         if meta.get("ezd_sha256") and hashlib.sha256(ezd).hexdigest() != meta["ezd_sha256"]:
             raise PortalError(422, "the .ezd in the package does not match its checksum")
         t = self.upload_template(name or meta["name"], ezd, user)
-        by_name = {f["object_name"]: f for f in meta.get("fields", [])}
-        here = {f["object_name"] for f in t["fields"]}
-        if t["fields_read"]:
-            updates = self._package_field_updates(t["fields"], meta.get("fields", []))
-            if updates:
-                self.update_fields(t["id"], updates, user)
-        elif by_name:
-            # Laser not connected: the fields are read later (read_template_fields), and the package's
-            # mapping is applied then; until that, nothing can be said about its objects.
-            here = set(by_name)
-            with self.db.connect() as conn:
-                conn.execute("UPDATE template SET package_fields = ? WHERE id = ?",
-                             (json.dumps(meta.get("fields", []), ensure_ascii=False), t["id"]))
-        layout = {k: v for k, v in (meta.get("layout") or {}).items() if k in LAYOUT_KEYS and v is not None}
-        if layout:
-            self.update_layout(t["id"], layout, user)
-        a = meta.get("align") or {}
-        if any(a.get(k) for k in ALIGN_KEYS):
-            self.save_align(t["id"], {"dx": a.get("align_dx_mm"), "dy": a.get("align_dy_mm"),
-                                      "angle": a.get("align_angle_deg"), "cx": a.get("align_cx_mm"),
-                                      "cy": a.get("align_cy_mm")}, user)
-        assigned = []
-        if assign_part_types:
-            for pt in meta.get("part_types", []):
-                self.assign_part_type(pt, t["name"], user)
-                assigned.append(pt)
+        # The package's values are checked as they are stored (fields, layout, alignment, part
+        # types), each in its own step: if one is refused, the version just made is taken away
+        # again, so a bad package leaves nothing behind and a second try makes no second version.
+        try:
+            by_name = {f["object_name"]: f for f in meta.get("fields", [])}
+            here = {f["object_name"] for f in t["fields"]}
+            if t["fields_read"]:
+                updates = self._package_field_updates(t["fields"], meta.get("fields", []))
+                if updates:
+                    self.update_fields(t["id"], updates, user)
+            elif by_name:
+                # Laser not connected: the fields are read later (read_template_fields), and the package's
+                # mapping is applied then; until that, nothing can be said about its objects.
+                here = set(by_name)
+                with self.db.connect() as conn:
+                    conn.execute("UPDATE template SET package_fields = ? WHERE id = ?",
+                                 (json.dumps(meta.get("fields", []), ensure_ascii=False), t["id"]))
+            layout = {k: v for k, v in (meta.get("layout") or {}).items() if k in LAYOUT_KEYS and v is not None}
+            if layout:
+                self.update_layout(t["id"], layout, user)
+            a = meta.get("align") or {}
+            if any(a.get(k) for k in ALIGN_KEYS):
+                self.save_align(t["id"], {"dx": a.get("align_dx_mm"), "dy": a.get("align_dy_mm"),
+                                          "angle": a.get("align_angle_deg"), "cx": a.get("align_cx_mm"),
+                                          "cy": a.get("align_cy_mm")}, user)
+            assigned = []
+            if assign_part_types:
+                for pt in meta.get("part_types", []):
+                    self.assign_part_type(pt, t["name"], user)
+                    assigned.append(pt)
+        except PortalError:
+            self._drop_new_version(t)
+            raise
         with self.db.connect() as conn:
             out = self._template(conn, t["id"])
         out["import_report"] = {
@@ -655,6 +679,25 @@ class Portal:
             "fields_pending": not t["fields_read"],
         }
         return out
+
+    def _drop_new_version(self, t: Dict) -> None:
+        """Take away a version that was only just created by an import that failed: nothing refers
+        to it yet (no job, no mark). Its rows and its file go; older versions are not touched."""
+        with self.db.connect() as conn:
+            used = conn.execute("SELECT (SELECT COUNT(*) FROM job WHERE template_id = ?) + (SELECT COUNT(*) FROM batch"
+                                " WHERE template_id = ?) + (SELECT COUNT(*) FROM template WHERE id = ? AND active = 1)",
+                                (t["id"], t["id"], t["id"])).fetchone()[0]
+            if used:
+                return  # never the case for a new version; nothing in use is ever removed
+            conn.execute("DELETE FROM template_field WHERE template_id = ?", (t["id"],))
+            conn.execute("DELETE FROM template WHERE id = ?", (t["id"],))
+        for path in (os.path.join(self.template_dir, t["ezd_file"]),
+                     os.path.join(self.template_dir, t["ezd_file"]) + self.LINES_SUFFIX):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        log.info("template %s v%s removed again: its package was refused", t["name"], t["version"])
 
     @staticmethod
     def _package_field_updates(fields: List[Dict], package: List[Dict]) -> List[Dict]:
@@ -1155,12 +1198,22 @@ class Portal:
         refs = [r.ref for r in records]
         if job["source_ref"] not in refs:
             return None
+        # The portal's own orders are planned in queue_item and can be set aside; an outside
+        # database only lists what is open, and has no queue of the portal's.
+        local = isinstance(self.source, LocalSource)
         with self.db.connect() as conn:
             for ref in refs[refs.index(job["source_ref"]) + 1:]:
-                done = conn.execute("SELECT 1 FROM job WHERE source_ref = ? AND status IN ('Marked', 'Cancelled')",
-                                    (ref,)).fetchone()
-                if not done:
-                    return ref
+                # Only a position the queue shows: in the queue, not set aside, and not marked. A
+                # cancelled job does not make it done (its template was changed, or it was made again).
+                if local and not conn.execute("SELECT 1 FROM queue_item WHERE ref = ?", (ref,)).fetchone():
+                    continue
+                last = conn.execute("SELECT status FROM job WHERE source_ref = ? AND status != 'Cancelled' "
+                                    "ORDER BY id DESC LIMIT 1", (ref,)).fetchone()
+                if last is not None and last["status"] == "Marked":
+                    continue
+                if local and not self.source.is_open(ref, conn=conn):
+                    continue
+                return ref
         return None
 
     def cancel_job(self, job_id: int, user: Optional[Dict] = None) -> Dict:
@@ -1420,6 +1473,12 @@ class Portal:
             else:
                 self.agent.mark(attempt_id)
         except AgentRefused as e:
+            if e.status_code >= 500 and self._agent_has_attempt(attempt_id):
+                # An error inside the agent after it took the attempt: the laser may have fired.
+                # Not logged as "not fired": the watcher or recovery settles it with the real result.
+                self._watch(attempt_id, reserved=True)
+                raise PortalError(503, "agent error; the attempt is open until its result is known",
+                                  e.body.get("error", ""))
             # The agent refused before firing (door open, wrong state): close every plate's attempt.
             for i in range(len(slots)):
                 self._record_result("%s.%d" % (attempt_id, i), S.RESULT_FAILED, 0, None, None,
@@ -1437,6 +1496,17 @@ class Portal:
             raise
         self._watch(attempt_id, reserved=True)
         return {"attempt_id": attempt_id, "plates": len(slots)}
+
+    def _agent_has_attempt(self, attempt_id: str) -> bool:
+        """After an error answer to Mark: whether the agent took the attempt all the same. Only its
+        404 (the agent registers an attempt in the step that starts the mark) proves it did not."""
+        try:
+            self.agent.attempt(attempt_id)
+        except AgentRefused as e:
+            return e.status_code != 404
+        except AgentUnavailable:
+            return True  # not known: treated as possibly fired
+        return True
 
     def _log_started(self, attempt_id: str, slots, jobs: Dict[str, Dict], user: Dict,
                      remark_reason: Optional[str], note: Optional[str], entity: Optional[str] = None) -> None:
@@ -1771,9 +1841,10 @@ class Portal:
         try:
             ops = ezd_edit.normalise(ops)
             expected = ezd_edit.expect(ents, texts, ops, estimate=True)
+            pen_sets = ezd_edit.pen_changes(expected, ops)
         except ezd_edit.EditError as e:
             raise PortalError(422, str(e))
-        return {"template": t, "ops": ops, "expected": expected, "texts": texts}
+        return {"template": t, "ops": ops, "expected": expected, "texts": texts, "pen_sets": pen_sets}
 
     def edit_check(self, base_id: int, ops: List[Dict], lang: str = "de") -> Dict:
         """What the editor's changes would give, drawn in the lens field; nothing is saved, no laser needed."""
@@ -1801,8 +1872,10 @@ class Portal:
                                       "bad": x["name"] in bad} for x in exp if x["box"] and x["touched"]])
         objects = [{k: x[k] for k in ("name", "box", "pen", "is_text", "text", "was", "touched", "new", "approx",
                                       "index")} for x in exp]
+        pens_used = sorted({x["pen"] for x in exp if x["pen"] is not None})
         return {"base": {k: t[k] for k in ("id", "name", "version", "ezd_file")}, "ops": plan["ops"],
                 "objects": objects, "warnings": warnings, "summary": ezd_edit.summary(plan["ops"]),
+                "pens_used": pens_used, "pen_sets": {str(k): v for k, v in plan["pen_sets"].items()},
                 "svg": svg.decode("utf-8")}
 
     def edit_template(self, base_id: int, ops: List[Dict], user: Dict) -> Dict:
@@ -2299,19 +2372,20 @@ class Portal:
             return PortalError(409, "position %s is being marked right now: change it after the mark" % ref)
         return PortalError(409, "position %s has an attempt without result; resolve it first" % ref)
 
-    def source_items(self, text: str = "", include_closed: bool = False) -> List[Dict]:
+    def source_items(self, text: str = "", include_closed: bool = False, limit: int = 1000) -> List[Dict]:
+        """At most LIMIT positions (the caller asks for one more than it shows, to say the list is cut)."""
         src = self._local()
         items = []
         with self.db.connect() as conn:
             plans = {r["order_no"]: r for r in conn.execute("SELECT order_no, laser_date, template_name, status FROM order_plan")}
             own = {r["ref"]: r["template_name"] for r in conn.execute(
                 "SELECT ref, template_name FROM queue_item WHERE template_name IS NOT NULL")}
-            for r in src.search(text, limit=1000, include_closed=include_closed):
+            for r in src.search(text, limit=limit, include_closed=include_closed):
                 j = conn.execute("SELECT id, status FROM job WHERE source_ref = ? AND status != 'Cancelled' "
                                  "ORDER BY id DESC LIMIT 1", (r.ref,)).fetchone()
                 op = plans.get(r.order_no)
                 items.append({"ref": r.ref, "order_no": r.order_no, "position": r.position,
-                              "part_type": r.part_type, "open": bool(src.is_open(r.ref)),
+                              "part_type": r.part_type, "open": bool(src.is_open(r.ref, conn=conn)),
                               "values": _item_values(r.values),
                               "laser_date": op["laser_date"] if op else None,
                               "status": (op["status"] if op else None) or "ready",  # of the whole order
@@ -2379,14 +2453,23 @@ class Portal:
 
     def source_order(self, order_no: str, positions: List[Dict], user: Dict, part_type: str = "",
                      template_name: Optional[str] = None, laser_date: Optional[str] = None,
-                     status: Optional[str] = None) -> Dict:
+                     status: Optional[str] = None, replace: bool = False) -> Dict:
         """An order from the Orders screen: its positions, its plan (template, laser date, part) and
         its items in the queue, in one transaction. template_name None: not given (the part's only
-        template is used if it has one)."""
+        template is used if it has one). A position that already exists is only replaced with
+        REPLACE: an order number typed a second time must not overwrite the first order's values."""
         src = self._local()
         order_no = str(order_no or "").strip()
         if not order_no:
             raise PortalError(422, "missing order_no")
+        if not replace:
+            there = []
+            for p in positions:
+                ref = LocalSource.make_ref(order_no, str(p.get("position", "") or "").strip())
+                if ref not in there and src.get(ref) is not None:
+                    there.append(ref)
+            if there:
+                raise PortalError(409, "positions_exist", body={"error": "positions_exist", "refs": there})
         part_type = str(part_type or "").strip()
         changes: Dict = {}
         if template_name is not None:
@@ -2644,11 +2727,23 @@ class Portal:
         with self.db.connect() as conn:
             known = {r["order_no"] for r in conn.execute("SELECT order_no FROM source_item UNION SELECT order_no FROM order_plan")}
             new = []
+
+            def queue_new():
+                # With every part written: an import that ends half-way (database busy, the program
+                # ended) must not leave open positions that are not in the queue.
+                self._queue_add(conn, new, user, note="CSV import")
+                # New orders start "In Prüfung", like those entered on the Orders screen.
+                for order_no in sorted({o for _r, o in new} - known) if ORDER_STATUS_ON else ():
+                    self._set_plan_fields(conn, order_no, {"status": "review"}, user, note="CSV import")
+                known.update(o for _r, o in new)
+                del new[:]
+
             chunk = time.monotonic()
             for line, row in enumerate(rows, start=2):
                 if time.monotonic() - chunk > IMPORT_CHUNK_S:
                     # Written in parts with a gap between: a big file must not hold the database for
                     # longer than others wait (10 s), or a mark's log entries and Stop fail meanwhile.
+                    queue_new()
                     conn.commit()
                     time.sleep(IMPORT_GAP_S)
                     chunk = time.monotonic()
@@ -2686,10 +2781,7 @@ class Portal:
                 report["created" if out["created"] else "updated"] += 1
                 if out["created"] and open_ is not False:
                     new.append((out["ref"], str(row.get("order_no") or "").strip()))
-            self._queue_add(conn, new, user, note="CSV import")
-            # New orders start "In Prüfung", like those entered on the Orders screen.
-            for order_no in sorted({o for _r, o in new} - known) if ORDER_STATUS_ON else ():
-                self._set_plan_fields(conn, order_no, {"status": "review"}, user, note="CSV import")
+            queue_new()
             log_change(conn, _uname(user), "order", "import", "import", None, report, note="CSV import")
         return report
 
@@ -2736,6 +2828,9 @@ class Portal:
             for r in conn.execute("SELECT j.source_ref, j.id, j.status FROM job j JOIN queue_item q ON q.ref = j.source_ref"
                                   " WHERE j.status != 'Cancelled' ORDER BY j.id"):
                 jobs[r["source_ref"]] = r  # the latest one wins
+        # Marked positions leave the queue but keep their queue_item row: left out here, before
+        # their source records are fetched and parsed, or every request grows with all history.
+        qis = [q for q in qis if q["ref"] not in jobs or jobs[q["ref"]]["status"] != "Marked"]
         got = self._source_records([q["ref"] for q in qis])
         kind = "local" if getattr(self.source, "writable", False) else "sql"
         items, recs, base = [], {}, {}
@@ -2744,8 +2839,6 @@ class Portal:
             if rec is None or not open_:
                 continue  # deleted or closed
             j = jobs.get(q["ref"])
-            if j is not None and j["status"] == "Marked":
-                continue  # marked: leaves the queue
             op = ops.get(rec.order_no) or {}
             if ORDER_STATUS_ON and (op.get("status") or "ready") not in ORDER_IN_QUEUE:
                 continue  # In Prüfung, Zurückgestellt (or Erledigt): not planned yet
@@ -2981,7 +3074,7 @@ class Portal:
 
     # ================================================================ history
 
-    def _attempts(self, conn, where: str, args) -> List[Dict]:
+    def _attempts(self, conn, where: str, args, limit: Optional[int] = None) -> List[Dict]:
         rows = conn.execute(
             "SELECT s.attempt_id, s.job_id, s.timestamp AS started_at, s.operator, s.template_id,"
             " s.template_version, s.values_marked, s.remark_reason, s.manual, s.app_version, s.entity,"
@@ -2991,7 +3084,8 @@ class Portal:
             " j.order_no, j.position, j.source_ref, t.name AS template_name "
             "FROM mark_log s LEFT JOIN mark_log r ON r.attempt_id = s.attempt_id AND r.entry = 'result' "
             "JOIN job j ON j.id = s.job_id JOIN template t ON t.id = s.template_id "
-            + where + (" AND " if where else "WHERE ") + "s.entry = 'started' ORDER BY s.timestamp DESC",
+            + where + (" AND " if where else "WHERE ") + "s.entry = 'started' ORDER BY s.timestamp DESC"
+            + ("" if limit is None else " LIMIT %d" % int(limit)),  # only the rows the page shows are read
             args,
         ).fetchall()
         out = []
@@ -3023,7 +3117,7 @@ class Portal:
             where.append("r.result = ?")
             args.append(result)
         with self.db.connect() as conn:
-            rows = self._attempts(conn, ("WHERE " + " AND ".join(where)) if where else "", args)
+            rows = self._attempts(conn, ("WHERE " + " AND ".join(where)) if where else "", args, limit=limit)
         return rows[:limit]
 
     @staticmethod

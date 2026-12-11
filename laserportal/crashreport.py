@@ -86,6 +86,7 @@ _recent: Dict[str, List[float]] = {}  # signature -> [last written, times left o
 _recent_lock = threading.Lock()
 _counter = itertools.count()
 _sender: Optional["Sender"] = None
+_stopped_sender: Optional["Sender"] = None  # the last one stopped: see flush()
 
 
 # --------------------------------------------------------------------------- console copy
@@ -387,8 +388,14 @@ def report(kind: str, title: str, details: str = "", signature: Optional[str] = 
             details = (details or "") + "\n\n(The same problem %d more time(s) before this, not written separately.)" % repeated
         spool = os.path.join(d, SPOOL)
         os.makedirs(spool, exist_ok=True)
-        if len([n for n in os.listdir(spool) if n.endswith(".json")]) >= SPOOL_MAX:
-            return None
+        # Full (nothing can be sent, or no way of sending is set up): the oldest go, so what happens
+        # now is still written down. Sorted by name = by time.
+        waiting = sorted(n for n in os.listdir(spool) if n.endswith(".json") and n != "state.json")
+        for n in waiting[:max(0, len(waiting) - SPOOL_MAX + 1)]:
+            try:
+                os.remove(os.path.join(spool, n))
+            except OSError:
+                pass
         rec = {"time": now, "kind": kind, "title": (title or "")[:300], "details": (details or "")[-DETAILS_MAX:],
                "process": process or _installed.get("name") or "?", "pid": os.getpid(), "version": __version__,
                "host": socket.gethostname(), "signature": sig}
@@ -419,7 +426,9 @@ def report_exception(what: str, e: BaseException) -> None:
 
 def flush(timeout: float = 20.0) -> None:
     """Send what is waiting now, if this process sends reports (the program is about to end)."""
-    s = _sender
+    # Also the sender that was just stopped: an error that ends the portal passes run_portal's
+    # clean-up (which stops it) before it is reported, and the next start may fail the same way.
+    s = _sender or _stopped_sender
     if s is None:
         return
     t = threading.Thread(target=lambda: s.cycle(force=True), name="report-flush", daemon=True)
@@ -574,10 +583,11 @@ class Sender:
         return self
 
     def stop(self) -> None:
-        global _sender
+        global _sender, _stopped_sender
         self._stop.set()
         if _sender is self:
             _sender = None
+            _stopped_sender = self  # flush() can still send through it
 
     def _loop(self) -> None:
         if self._stop.wait(FIRST_WAIT):
@@ -776,13 +786,16 @@ class Sender:
                 p = os.path.join(d, i)
                 if os.path.isfile(p):
                     with open(p, encoding="utf-8") as f:
-                        items.append([json.load(f), 1, []])
+                        items.append((i, [json.load(f), 1, []]))
                     break
             else:
                 raise KeyError(i)
         if not items:
             raise KeyError("")
-        subject, body = self.compose(sorted(items, key=lambda it: float(it[0].get("time") or 0)), copy=True)
+        # Oldest first. Two reports can share a time (Windows' clock ticks every ~15 ms); the name,
+        # which carries a counter per process, then keeps the order they were made in.
+        items.sort(key=lambda x: (float(x[1][0].get("time") or 0), x[0]))
+        subject, body = self.compose([it for _i, it in items], copy=True)
         return self.redact(subject), body
 
     def redact(self, text: str) -> str:

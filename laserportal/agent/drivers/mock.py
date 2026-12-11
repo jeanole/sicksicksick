@@ -254,7 +254,12 @@ class MockDriver(Driver):
         data = {"objects": objs}
         if self._box:
             data["box"] = self._box
-        pens = dict(self._pens, **self._pen_mem)  # like the DLL: what is in memory, written pens too
+        # Like the DLL: what is in memory, written pens too. Writing sets the settings only: the pen's
+        # name and colour stay, and it is on again (unless switched off since, below).
+        pens = dict(self._pens)
+        for no, params in self._pen_mem.items():
+            kept = {k: v for k, v in (self._pens.get(no) or {}).items() if k != "disabled"}
+            pens[no] = dict(kept, **params)
         for no, off in self._pen_off.items():
             pens[no] = dict(pens.get(no) or {}, disabled=off)
         if pens:
@@ -424,24 +429,28 @@ class MockDriver(Driver):
             raise DriverError(call, 2, "board lost during mark")
         return not stopped
 
-    def mark(self) -> None:
-        if self._fire("mark", self.mark_seconds):
+    def mark(self) -> bool:
+        done = self._fire("mark", self.mark_seconds)
+        if done:
             off = self._off_pens()
             # Objects whose pen is switched off are not marked.
             self.marks.append({n: v for n, v in self._texts.items()
                                if not any(e["name"] == n and e["pen"] in off for e in self._ents)})
             self.mark_offsets.append(self.offset)
             self.mark_rotations.append(self.rotation)
+        return not done  # as the DLL: True when the mark was stopped
 
-    def mark_entity(self, name: str) -> None:
+    def mark_entity(self, name: str) -> bool:
         self._check("mark_entity")
         if name not in {e["name"] for e in self._ents if e["name"]}:
             raise DriverError("mark_entity", 18, "NOFINDENT (object not found)")
-        if self._fire("mark_entity", self.mark_seconds / 2):
+        done = self._fire("mark_entity", self.mark_seconds / 2)
+        if done:
             self.entity_marks.append(name)
             self.marks.append({name: self._texts[name]} if name in self._texts else {})
             self.mark_offsets.append(self.offset)
             self.mark_rotations.append(self.rotation)
+        return not done
 
     # -- board, fonts, test burns -----------------------------------------------------
 

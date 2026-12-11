@@ -22,7 +22,7 @@
  *   FAKE_MARK_MS     duration of one mark in ms (default 500)
  *   FAKE_MARK_LOG    file to which each finished mark or test burn appends a UTF-8 line
  *   FAKE_INPUTS      value returned by lmc1_ReadPort (default 0)
- *   FAKE_NO_DEVICE   if set, lmc1_Initial returns 4 (LMC1_ERR_NODEVICE)
+ *   FAKE_NO_DEVICE   if set, lmc1_Initial returns 4 (LMC1_ERR_NODEVICE), except in test mode (bTestMode)
  *   FAKE_LASER_READY value lmc1_IsLaserReady reports (default 1)
  */
 #include <windows.h>
@@ -109,10 +109,10 @@ API(int) lmc1_Initial(wchar_t *strEzCadPath, BOOL bTestMode, HWND hOwenWnd)
         return 2; /* LMC1_ERR_NOFINDCFGFILE */
     if (GetFileAttributesW(strEzCadPath) == INVALID_FILE_ATTRIBUTES)
         return 2;
-    if (env_int(L"FAKE_NO_DEVICE", 0))
-        return 4; /* LMC1_ERR_NODEVICE */
     if (bTestMode != FALSE && bTestMode != TRUE)
         return 9; /* a garbled BOOL shows up as an unknown error */
+    if (env_int(L"FAKE_NO_DEVICE", 0) && !bTestMode)
+        return 4; /* LMC1_ERR_NODEVICE; the SDK's test mode needs no board */
     g_init = 1;
     return 0;
 }

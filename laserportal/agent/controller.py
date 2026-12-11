@@ -63,6 +63,12 @@ INTERRUPTED = -20
 
 # A DLL call that takes longer than this is treated as a hang (risk table, section 11).
 DEFAULT_CALL_TIMEOUT = 30.0
+# A template job (read, import, edit, load) is several DLL calls in a row: it may take this many
+# call timeouts in all before it counts as a hang.
+FILE_JOB_CALLS = 4
+# Stop that the DLL answers although the mark does not end (lmc1_Mark waiting inside the
+# template's IO Input object): after this long the mark is given up and the driver process ended.
+STOP_ESCALATE_SECONDS = 10.0
 
 
 def _serialised(fn):
@@ -242,8 +248,12 @@ class Controller:
         cycle_output_level: int = 1,
         mark_input_condition: Optional[str] = None,
         mark_input_wait: float = 5.0,
+        test_mode: bool = False,
     ):
         self.driver = driver
+        # The DLL runs in the SDK's test mode without a board (laser.test_mode): templates can be
+        # checked, but marks and test burns are refused, so no part is ever logged as marked.
+        self.test_mode = bool(test_mode)
         self.template_dir = os.path.abspath(template_dir)
         self.door_input_bit = door_input_bit
         self.door_open_level = door_open_level
@@ -333,6 +343,12 @@ class Controller:
         # Set while a test burn runs (it has no attempt): Stop repeats until it is set, as for a mark.
         self._burn_done: Optional[threading.Event] = None
         self._stop_requested = False
+        # Counts every Stop (portal or button), in any state. A Mark notes it when it is asked for
+        # and is cancelled if it has changed before the laser fires: while the Mark waits for the
+        # door or the inputs the state is still Loaded, and Stop would otherwise find nothing to stop.
+        self._stop_seq = 0
+        self._stop_escalating = False  # a thread is giving up a mark that Stop did not end
+        self._mark_seq: Optional[int] = None  # the count a Mark in preparation started with
         self._preview_stop = threading.Event()
         self._preview_future: Optional[concurrent.futures.Future] = None
         self._subscribers: List["queue.Queue"] = []
@@ -388,16 +404,31 @@ class Controller:
         if self.state not in allowed:
             raise AgentError(409, "not allowed in state %s (needs %s)" % (self.state, " or ".join(allowed)))
 
-    def _dll(self, fn: Callable):
-        """Run fn on the worker. A DriverError or a hang puts the agent in Error."""
+    def _dll(self, fn: Callable, calls: int = 1, any_oserror: bool = False):
+        """Run fn on the worker. A DriverError or a hang puts the agent in Error.
+
+        CALLS: fn is a job of several DLL calls (reading or writing a template): it gets that many
+        call timeouts. Each single call is still held to one call timeout by the driver process;
+        a healthy but slow read of a large template must not fault the laser.
+
+        Without the driver process (isolate_driver false) a crash inside the DLL comes as
+        OSError("exception: access violation ..."): a fault too, the DLL cannot be trusted after
+        it. ANY_OSERROR: every OSError of fn is the DLL's (lmc1_Initial: the DLL cannot be loaded);
+        otherwise an OSError of fn's own file work is not taken for a laser fault."""
+        timeout = self.call_timeout * max(1, int(calls)) if self.call_timeout else self.call_timeout
         try:
-            return self.worker.run(fn, timeout=self.call_timeout)
+            return self.worker.run(fn, timeout=timeout)
         except DriverError as e:
             self._fault(e.call, e.code, str(e))
             raise AgentError(502, "laser driver error", self.last_error)
         except concurrent.futures.TimeoutError:
-            self._fault("worker", -1, "DLL call did not return within %.0f s" % self.call_timeout)
+            self._fault("worker", -1, "DLL call did not return within %.0f s" % timeout)
             raise AgentError(504, "laser driver not responding", self.last_error)
+        except OSError as e:
+            if not (any_oserror or str(e).startswith("exception:")):
+                raise
+            self._fault("dll", -1, "the laser DLL failed: %s" % e)
+            raise AgentError(502, "laser driver error", self.last_error)
 
     def _fault(self, call: str, code: int, message: str) -> None:
         self.last_error = {"call": call, "code": code, "message": message, "at": time.time()}
@@ -748,8 +779,14 @@ class Controller:
         portal. Runs on its own thread: this is called from the poll, the mark watch or from inside
         the red-light loop itself. (During a mark the port is only read with inputs_while_marking.)"""
         if state not in (S.PREVIEW, S.MARKING):
-            log.info("stop button: nothing to stop in state %s", state)
-            return
+            with self._lock:
+                self._stop_seq += 1  # cancels a Mark still waiting for the door or the inputs
+                preparing = self._mark_seq is not None
+                state = self.state  # the mark may have begun since the press was read
+            if state != S.MARKING:
+                log.info("stop button: %s", "the mark in preparation is cancelled before it fires" if preparing
+                         else "nothing to stop in state %s" % state)
+                return
         log.info("stop button: stopping the %s", "mark" if state == S.MARKING else "red light")
 
         def run():
@@ -826,6 +863,7 @@ class Controller:
         self._pulse_now(self.door_close_output_bit, int(self.door_close_pulse_ms), "close door before marking")
         limit = time.monotonic() + io.door_stuck_seconds(self._sig("door_closed"))
         while time.monotonic() < limit:
+            self._not_stopped()
             self.inputs = self._dll(self.driver.read_inputs)
             if self.door_open() is False:
                 log.info("door closed before marking")
@@ -859,6 +897,7 @@ class Controller:
                  st, ", START pressed %.1f s ago" % (started - pressed) if recent else "",
                  "not assigned" if auto is None else "auto" if auto else "manual")
         while True:
+            self._not_stopped()
             self.inputs = self._dll(self.driver.read_inputs)
             st = self.door_state()
             if st == "closed":
@@ -903,11 +942,19 @@ class Controller:
             why = self._condition_refusal(self._inputs)
             waited = time.monotonic() - started
             if why is None:
+                self._not_stopped()  # the inputs match: only a Stop still keeps the mark from firing
                 if waited >= FAST_POLL_SECONDS:
                     log.info("mark %s: inputs match the start condition after %.1f s: %s", attempt_id, waited,
                              format(self._inputs, "016b"))
                 return
             if waited >= self.mark_input_wait:
+                break
+            with self._lock:
+                stopped = self._mark_seq is not None and self._stop_seq != self._mark_seq
+            if stopped:
+                # Stop came while the inputs do not match (a stop input held active is itself such
+                # an input): no more waiting, and the refusal that names the inputs says more
+                # than "stopped".
                 break
             time.sleep(FAST_POLL_SECONDS)
         log.info("mark %s refused after waiting %.1f s: %s (inputs %s, condition %s: %s)", attempt_id, waited, why,
@@ -1066,6 +1113,7 @@ class Controller:
             "preview": {"mode": self._preview_mode, "entity": self._preview_entity},
             "board": None if self.board is None else dict(self.board),
             "require_laser_ready": self.require_laser_ready,
+            "test_mode": self.test_mode,
             "burn_kinds": list(BURN_KINDS),
             "current_attempt": cur.attempt_id if cur is not None and not cur.done.is_set() else None,
             "unacked_attempt": unacked.attempt_id if unacked else None,
@@ -1111,13 +1159,23 @@ class Controller:
             if owner:
                 self._emit({"type": "state", **self.status()})
                 raise AgentError(409, "%s is running; close it before connecting the agent" % owner)
-        self._dll(self.driver.initialise)
+        # Without the driver process a DLL that cannot be loaded comes as a bare OSError: a fault
+        # (Error, Reset, Connect), not an exception that ends the agent at start-up.
+        self._dll(self.driver.initialise, any_oserror=True)
         self._set_state(S.IDLE)
         self.inputs = self._dll(self.driver.read_inputs)
         try:
             self.outputs = self.worker.run(self.driver.read_outputs, timeout=self.call_timeout)
         except Exception:  # noqa: BLE001 - optional (older DLLs)
             self.outputs = None
+        if self.cycle_output_bit is not None and self.outputs is not None:
+            # A mark that ended with the driver process killed (hang, crash) could not switch
+            # "cycle in progress" off: the board keeps the output, and the button box would go
+            # on waiting. No cycle runs at connect, so it is switched off here.
+            try:
+                self.worker.run(lambda: self._cycle_output(False, "at connect"), timeout=self.call_timeout)
+            except Exception as e:  # noqa: BLE001 - never a reason not to connect
+                log.warning("cycle output %d could not be switched off at connect: %s", self.cycle_output_bit, e)
         # Through _dll: if reading it ends the driver process, that is a fault like any other.
         self.board = self._dll(self.driver.board_info)
         if self.board:
@@ -1201,6 +1259,7 @@ class Controller:
         with self._lock:
             self._require(S.IDLE, S.LOADED, S.PREVIEW)
             resume_preview = self.state == S.PREVIEW
+            stops = self._stop_seq
         if resume_preview:
             # The red-light loop holds the one worker thread until it is stopped: queued behind
             # it the pulse would time out and fault the agent. Pause it, pulse, then go on.
@@ -1210,7 +1269,9 @@ class Controller:
         try:
             self._pulse_now(bit, ms, what)
         finally:
-            if resume_preview and self.state == S.LOADED:
+            # Not after a Stop (portal or button) during the pulse: the red light was paused, so
+            # that Stop found nothing to stop, and it must not come back on by itself.
+            if resume_preview and self.state == S.LOADED and self._stop_seq == stops:
                 self.preview_start()
         return self.status()
 
@@ -1391,7 +1452,7 @@ class Controller:
             out.update(renamed=renamed, naming=naming, original=original, curves=self._read_curves(template))
             return out
 
-        out = self._dll(work)
+        out = self._dll(work, calls=FILE_JOB_CALLS)
         if isinstance(out, AgentError):
             raise out
         return {"template": template, **out}
@@ -1486,7 +1547,7 @@ class Controller:
                 log.warning("could not remove %s after a failed import: %s", out, e)
 
         try:
-            res = self._dll(work)
+            res = self._dll(work, calls=FILE_JOB_CALLS)
         except AgentError:
             drop_out_file()
             raise
@@ -1525,6 +1586,11 @@ class Controller:
             d.set_entity_pen(o["name"], o["pen"])
         elif k == "delete":
             d.delete_entity(o["name"])
+        elif k == "pen_set":
+            p = d.pen(o["pen"])
+            d.set_pen(o["pen"], dict(p.params, **o["values"]))
+            if p.disabled:  # writing a pen switches it on (the DLL does): it stays as the file had it
+                d.set_pen_disabled(o["pen"], True)
         elif k in ("rotate", "scale"):
             box = d.entity_box(o["name"])
             if box is None:
@@ -1560,6 +1626,9 @@ class Controller:
             ops = ezd_edit.normalise(ops)
         except ezd_edit.EditError as e:
             raise AgentError(422, str(e))
+        if any(o["op"] == "pen_set" for o in ops) and not self.pen_adjust:
+            raise AgentError(409, "pen settings are written with the same DLL call as the station's pen "
+                                  "adjustment: only with laser.pen_adjust on (after the smoke test's pen step)")
         restore = self._keep_loaded_job()  # refuses before anything else outside Idle / Loaded
 
         def work():
@@ -1576,6 +1645,7 @@ class Controller:
                                            "file could not be checked: edit it in SIC Laser PC")
                 try:
                     expected = ezd_edit.expect(before["entities"], before["texts"], ops)
+                    pen_sets = ezd_edit.pen_changes(expected, ops)
                 except ezd_edit.EditError as e:
                     return AgentError(422, str(e))
                 # entities() lends unnamed objects a name for a moment: start again from the file.
@@ -1593,7 +1663,8 @@ class Controller:
                 self.driver.load_ezd(out_path)
                 after = self._snapshot()
                 diffs = ezd_edit.differences(expected, after["entities"] or [], before["texts"], after["texts"],
-                                             before["fonts"], after["fonts"], before["pens"], after["pens"])
+                                             before["fonts"], after["fonts"], before["pens"], after["pens"],
+                                             pen_sets)
                 if diffs:
                     log.warning("edited %s -> %s not kept as asked: %s", base, out, "; ".join(diffs))
                     return AgentError(422, "the DLL saved the edited file with other changes too: it is not used",
@@ -1620,7 +1691,7 @@ class Controller:
                 log.warning("could not remove %s after a failed edit: %s", out, e)
 
         try:
-            res = self._dll(work)
+            res = self._dll(work, calls=FILE_JOB_CALLS)
         except AgentError:
             drop_out_file()
             raise
@@ -1654,7 +1725,7 @@ class Controller:
                 if restore:
                     restore()
 
-        objects = self._dll(work)
+        objects = self._dll(work, calls=FILE_JOB_CALLS)
         if isinstance(objects, DriverError):
             raise AgentError(501, str(objects))
         return {"template": template, "objects": [asdict(o) for o in objects]}
@@ -1702,7 +1773,16 @@ class Controller:
         job = LoadedJob(job_id, template, slots, align=self._clean_align(align))
 
         def work():
-            self.driver.load_ezd(path)
+            try:
+                self.driver.load_ezd(path)
+            except DriverError as e:
+                # Reading the file is file work (as in inspect_template): a damaged .ezd, or one
+                # from a newer EzCad, is that file's error. The board is fine and nothing is loaded.
+                err = self._file_error(e, template)
+                if err is None:
+                    raise
+                log.warning("loading %s for job %s failed: %s", template, job_id, e)
+                return err
             if job.transformed and not getattr(self.driver, "layout_supported", False):
                 return "no-layout"
             names = [o.name for o in self.driver.text_objects()]
@@ -1743,7 +1823,9 @@ class Controller:
                     job.align["cx"], job.align["cy"] = centre
             return None if job.multi else self.driver.preview_image()
 
-        out = self._dll(work)
+        out = self._dll(work, calls=FILE_JOB_CALLS)
+        if isinstance(out, AgentError):
+            raise out
         if out == "no-layout":
             raise AgentError(409, "this laser DLL cannot move the layout (no lmc1_SetRotateMoveParam): "
                                   "mark the plates one at a time, without alignment")
@@ -1974,15 +2056,26 @@ class Controller:
         fut = self.worker.submit(loop)
         self._preview_future = fut
 
-        def done(f: concurrent.futures.Future):
-            e = f.exception()
-            if isinstance(e, DriverError):
-                self._fault(e.call, e.code, str(e))
-            elif e is not None:
-                self._fault("red_light", -1, repr(e))
-
-        fut.add_done_callback(done)
+        fut.add_done_callback(self._preview_ended)
         return self.status()
+
+    def _preview_ended(self, f: concurrent.futures.Future) -> None:
+        """The red-light loop ended: a failed pass is a fault. Called as the future's callback and
+        by _end_preview itself (a waiter is woken before the callbacks run, and would otherwise set
+        Loaded over the Error that is about to come); only the first call counts."""
+        if f.cancelled():
+            return
+        e = f.exception()
+        if e is None:
+            return
+        with self._lock:
+            if getattr(f, "_fault_done", False):
+                return
+            f._fault_done = True
+        if isinstance(e, DriverError):
+            self._fault(e.call, e.code, str(e))
+        else:
+            self._fault("red_light", -1, repr(e))
 
     def _end_preview(self) -> None:
         self._preview_stop.set()
@@ -1998,21 +2091,29 @@ class Controller:
                 fut.result(timeout=self.call_timeout)
             except concurrent.futures.TimeoutError:
                 self._fault("red_light", -1, "red-light pass did not stop")
-            except Exception:  # noqa: BLE001 - already handled by the done callback
+            except Exception:  # noqa: BLE001 - a failed pass: the fault is set just below
                 pass
+            if fut.done():
+                self._preview_ended(fut)  # before the caller looks at the state
 
     def preview_stop(self) -> Dict:
         with self._lock:
             self._require(S.PREVIEW)
         self._end_preview()
         with self._lock:
-            # A pass that failed just now has faulted the agent (Error, no job): keep that.
+            # A pass that failed just now has faulted the agent (Error, no job): keep that. Checked
+            # and set under one lock, so a fault or a disconnect in between is not overwritten.
             back = self.state == S.PREVIEW and self.job is not None
+            if back:
+                old, self.state = self.state, S.LOADED
         if back:
-            self._set_state(S.LOADED)
+            log.info("state %s -> %s", old, S.LOADED)
+            self._emit({"type": "state", **self.status()})
         return self.status()
 
     # -- marking ------------------------------------------------------------------
+
+    TEST_MODE_REFUSAL = "test mode (laser.test_mode): the laser DLL runs without a board, nothing is marked"
 
     def _check_laser_ready(self) -> None:
         if not self.require_laser_ready:
@@ -2021,11 +2122,32 @@ class Controller:
         if (self.board or {}).get("laser_ready") is False:
             raise AgentError(409, "the laser source is not ready (lmc1_IsLaserReady)")
 
-    @_serialised
+    STOPPED_BEFORE_MARK = "stopped before the mark started: nothing was marked"
+
+    def _not_stopped(self) -> None:
+        """Refuse the Mark in preparation if Stop was pressed since it was asked for."""
+        with self._lock:
+            if self._mark_seq is not None and self._stop_seq != self._mark_seq:
+                raise AgentError(409, self.STOPPED_BEFORE_MARK)
+
     def mark(self, attempt_id: str, entity: Optional[str] = None) -> Dict:
         """Mark the loaded job; with ENTITY only that named object (lmc1_MarkEntity), and the job then
-        stays loaded, since the rest of the layout is not marked yet."""
+        stays loaded, since the rest of the layout is not marked yet.
+
+        A Stop that comes after this request and before the laser fires (while it waits for the
+        command lock, the door or the inputs) cancels it: nothing is marked."""
+        seq = self._stop_seq  # read before waiting for the command lock
+        with self._op():
+            self._mark_seq = seq
+            try:
+                return self._mark(attempt_id, entity)
+            finally:
+                self._mark_seq = None
+
+    def _mark(self, attempt_id: str, entity: Optional[str]) -> Dict:
         entity = entity or None
+        if self.test_mode:
+            raise AgentError(409, self.TEST_MODE_REFUSAL)
         with self._lock:
             self._require(S.LOADED)
             if attempt_id in self.attempts:
@@ -2071,6 +2193,8 @@ class Controller:
         with self._lock:
             if self.state != S.LOADED or self.job is not job:
                 raise AgentError(409, "state changed to %s" % self.state)
+            # Under the lock Stop counts under: a Stop is either seen here, or finds Marking.
+            self._not_stopped()
             self.attempts[attempt_id] = attempt
             self._current_attempt = attempt
             self._stop_requested = False
@@ -2090,10 +2214,11 @@ class Controller:
         def work():
             fault = None
             cut = None  # why a mark the DLL ended normally does not count (_interrupted)
+            halted = False  # the DLL reported a stop the agent did not ask for
             try:
                 self._cycle_output(True, "before mark %s" % attempt_id)
                 for rec, sl in zip(attempt.slots, job.slots):
-                    if self._stop_requested or fault is not None or cut is not None:
+                    if self._stop_requested or halted or fault is not None or cut is not None:
                         rec["result"] = "not_fired"  # Stop or a fault ended the run before this plate
                         continue
                     rec["started_at"] = time.time()
@@ -2114,15 +2239,23 @@ class Controller:
                                 self.driver.set_text(name, value)
                         if job.transformed:
                             self._place(job, sl)
+                        # True: the DLL says the mark was stopped (USERSTOP), whoever stopped it.
                         if entity:
-                            self.driver.mark_entity(entity)
+                            dll_stopped = bool(self.driver.mark_entity(entity))
                         else:
-                            self.driver.mark()
+                            dll_stopped = bool(self.driver.mark())
                         if self._stop_requested:
                             rec["result"] = S.RESULT_STOPPED
                         else:
                             cut = self._interrupted()
-                            if cut is None:
+                            if cut is None and dll_stopped:
+                                # Not stopped by the agent: the board's own stop input (the Stop
+                                # button wired to it) ended the mark. The plate is not complete.
+                                halted = True
+                                log.warning("mark of %s was stopped at the board (the DLL returned USERSTOP), not "
+                                            "by the agent: it does not count as marked", sl["key"])
+                                rec["result"] = S.RESULT_STOPPED
+                            elif cut is None:
                                 rec["result"] = S.RESULT_MARKED
                             else:
                                 log.warning("mark of %s does not count: %s", sl["key"], cut)
@@ -2219,7 +2352,11 @@ class Controller:
             self.driver.stop_mark()
         except Exception as e:  # noqa: BLE001
             log.warning("stop after the mark time limit failed: %s", e)
-        msg = "the mark did not end within %.0f s; restart the program" % limit
+        self._give_up_mark(attempt, "the mark did not end within %.0f s; restart the program" % limit)
+
+    def _give_up_mark(self, attempt: Attempt, msg: str) -> None:
+        """End ATTEMPT (already claimed with _close) as failed and fault the agent: the DLL call
+        of the mark has not returned and nothing here can make it."""
         for rec in attempt.slots:
             if rec["result"] is None:
                 rec["result"] = S.RESULT_FAILED if rec["started_at"] else "not_fired"
@@ -2236,9 +2373,50 @@ class Controller:
             attempt.done.set()
             self._emit({"type": "attempt", **attempt.to_dict()})
 
+    def _stop_escalation(self, attempt: Optional[Attempt], done: threading.Event, waited: float) -> None:
+        """Stop was answered by the DLL but the mark (or test burn) has not ended, e.g. lmc1_Mark
+        waiting inside the template's IO Input object. Keep sending Stop; after
+        STOP_ESCALATE_SECONDS in all, give the mark up: the driver process is ended (the laser stops
+        with it, the attempt ends as failed, the agent goes to Error), so the operator is not left
+        in Marking until the mark timeout, and the laser cannot fire later when the inputs match."""
+        try:
+            deadline = time.monotonic() + max(0.0, STOP_ESCALATE_SECONDS - waited)
+            while time.monotonic() < deadline:
+                if done.wait(0.25):
+                    return
+                try:
+                    self.driver.stop_mark()
+                except DriverError as e:
+                    if e.code in (HUNG, DIED):
+                        log.error("stop: %s", e)
+                        return  # the process was killed: the mark ends as failed by itself
+                except Exception as e:  # noqa: BLE001
+                    log.warning("stop: %s", e)
+            if done.is_set():
+                return
+            msg = "the mark did not end within %.0f s after Stop" % STOP_ESCALATE_SECONDS
+            kill = getattr(self.driver, "kill", None)
+            if callable(kill):
+                log.error("%s: ending the driver process, the laser stops with it", msg)
+                kill()  # the mark's call then fails (driver died): failed attempt, Error, Reset + Connect
+            elif attempt is not None and self._close(attempt):
+                log.error("%s and there is no driver process to end: the DLL may still run it", msg)
+                self._give_up_mark(attempt, msg + "; use the emergency stop and restart the program")
+            else:
+                log.error("%s and there is no driver process to end: use the emergency stop", msg)
+        finally:
+            with self._lock:
+                self._stop_escalating = False
+
     def stop(self) -> Dict:
-        """Abort marking or red light at once. Always accepted."""
-        state = self.state
+        """Abort marking or red light at once. Always accepted. A Mark still in preparation (state
+        Loaded: waiting for the door or the inputs) is cancelled before it fires."""
+        with self._lock:
+            self._stop_seq += 1
+            state = self.state
+            preparing = self._mark_seq is not None
+        if preparing and state == S.LOADED:
+            log.info("stop: the mark in preparation is cancelled before it fires")
         if state == S.MARKING:
             self._stop_requested = True
             attempt = self._current_attempt
@@ -2260,6 +2438,16 @@ class Controller:
                     raise AgentError(501, "this laser DLL cannot stop a mark: use the emergency stop", str(e))
                 if done is None or done.wait(0.1) or time.time() > deadline:
                     break
+            if done is not None and not done.is_set():
+                # Stop is answered, the mark runs on: do not hold this request, escalate behind it.
+                with self._lock:
+                    start = not self._stop_escalating
+                    self._stop_escalating = True
+                if start:
+                    log.warning("stop: answered by the DLL, but the mark has not ended after 3 s; Stop is "
+                                "repeated, and the mark given up after %.0f s", STOP_ESCALATE_SECONDS)
+                    threading.Thread(target=self._stop_escalation, args=(attempt, done, 3.0),
+                                     name="stop-escalation", daemon=True).start()
         elif state == S.PREVIEW:
             self.preview_stop()
         return self.status()
@@ -2327,6 +2515,8 @@ class Controller:
         """Fire a test pattern that needs no template: a line or point with a pen of what is loaded,
         crosses to measure the field, or the DLL's check pattern. Idle or Loaded (the job stays);
         Stop ends it like a mark. Not logged as a mark: no part is marked."""
+        if self.test_mode:
+            raise AgentError(409, self.TEST_MODE_REFUSAL)
         with self._lock:
             self._require(S.IDLE, S.LOADED)
             before = self.state

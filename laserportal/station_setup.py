@@ -242,6 +242,9 @@ def checks(cfg: AppConfig, running: bool = False) -> List[Dict]:
     laser = cfg.v["laser"]
     line("Laser", True if laser["driver"] in ("ezcad", "mock") else False, "driver: %s" % laser["driver"],
          "laser.driver")
+    if laser["driver"] == "ezcad" and laser.get("test_mode"):
+        line("Laser", None, "test mode on: the DLL starts without a board, nothing is marked "
+                            "(laser.test_mode; never at the laser)", "laser.test_mode")
     if laser["driver"] == "ezcad":
         d = cfg.find_ezcad_dir()
         dll = os.path.join(d, laser["dll_name"]) if d else ""

@@ -114,6 +114,11 @@ DEFAULTS: Dict = {
         "require_laser_ready": False,
         "_require_laser_ready": "UNCLEAR: true = no mark while the DLL reports the laser source not ready. Only after "
                                 "the smoke test's extras step showed 'laser ready' right on this laser.",
+        "test_mode": False,
+        "_test_mode": "true = start MarkEzd.dll in the SDK's test mode (lmc1_Initial bTestMode), without a "
+                      "controller board: to check .ezd templates (fields, preview, editor) on an office PC with "
+                      "a copy of the whole SIC Laser PC folder. Nothing is marked: marks and test burns are "
+                      "refused. Never on at the laser.",
     },
     "camera": {
         "source": "off",
@@ -179,6 +184,8 @@ DEFAULTS: Dict = {
         "dir": "",
         "_dir": "UNCLEAR: network share for the nightly copy, e.g. \\\\server\\backup\\sickshitserver. Empty = off.",
         "time": "02:30",
+        "keep": 30,
+        "_keep": "Nightly copies kept in backup.dir (folders named by date and time); older ones are deleted. 0 = keep all.",
     },
     "update": {
         "repo": "jeanole/sicksicksick",
@@ -498,6 +505,7 @@ class AppConfig:
         c.isolate_driver = bool(laser["isolate_driver"])
         c.pen_adjust = bool(laser.get("pen_adjust", False))
         c.require_laser_ready = bool(laser.get("require_laser_ready", False))
+        c.test_mode = bool(laser.get("test_mode", False))
         c.inputs_while_marking = bool(laser.get("inputs_while_marking", False))
         c.door_opens_after_mark = bool(laser.get("door_opens_after_mark", False))
         c.start_ack_after_fault = bool(laser.get("start_ack_after_fault", True))
@@ -526,6 +534,10 @@ class AppConfig:
         c.field_width_mm = float(laser["field_width_mm"])
         c.field_height_mm = float(laser["field_height_mm"])
         c.backup_dir = self.v["backup"]["dir"]
+        try:
+            c.backup_keep = max(0, int(self.v["backup"].get("keep", 30)))
+        except (TypeError, ValueError):
+            c.backup_keep = 30  # not a number: the default, never a start that fails over it
         c.camera = dict(self.v["camera"])
         if src["type"] == "sql":
             c.source = "sql:" + src["sql_connection"]

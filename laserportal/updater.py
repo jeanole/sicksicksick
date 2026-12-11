@@ -8,6 +8,8 @@ there is. Everything happens in the program folder, next to sickshitserver.exe:
     update\\staging\\<version>\\  the unpacked new version
     update\\trash\\            the replaced program files, until the new version answers
     update\\plan.json          what the helper is to do
+    update\\swap.json          the file moves of a swap under way (gone once it is settled)
+    update\\recover.cmd        puts the files back after a swap that was cut off (see recover)
     update\\result.json        how the last update or rollback went (shown in Settings)
     update\\update.log         every step, for both processes
 
@@ -30,6 +32,12 @@ The steps, started by an admin in Settings while the laser is idle:
 Going back is the same with versions\\<older> as the source instead of update\\staging. Nothing
 in the database is undone: an older version opens a newer database (columns are only ever added),
 and the copy from step 2 is there if a newer version's data must go.
+
+A swap that is cut off (power loss, the helper ended, a file that stays locked) leaves the folder
+half-swapped, possibly without a program that starts. update\\swap.json lists the moves, written
+before the first one; recover() puts back whatever was moved. It runs from the Startup script at
+logon (update\\recover.cmd, with the copy in versions\\<old>, which no swap touches) and at the
+start of 'run'.
 """
 
 import hashlib
@@ -40,6 +48,7 @@ import os
 import re
 import shutil
 import ssl
+import stat
 import subprocess
 import sys
 import threading
@@ -63,6 +72,10 @@ KEEP = {"sickshitserver.json", "laserportal.json", "data", "demo-data", "version
 COMPLETE = ".complete"  # in versions\<v>: the copy is whole (a copy cut off half-way has none)
 HEALTH_TIMEOUT = 180.0  # s for the new version to answer (a slow PC loads the camera libraries)
 WAIT_EXIT_TIMEOUT = 120.0
+# A swap.json older than this belongs to no helper still at work, whatever its process id says now
+# (the id may have gone to another program after a restart of the PC).
+JOURNAL_FRESH = 900.0
+HELPER_SETTLE = 3.0  # s the portal watches the helper it started before it ends itself
 
 
 class UpdateError(Exception):
@@ -96,6 +109,7 @@ def _dirs(root: str) -> Dict[str, str]:
     return {"versions": os.path.join(root, "versions"), "update": up,
             "download": os.path.join(up, "download"), "staging": os.path.join(up, "staging"),
             "trash": os.path.join(up, "trash"), "plan": os.path.join(up, "plan.json"),
+            "journal": os.path.join(up, "swap.json"), "recover": os.path.join(up, "recover.cmd"),
             "result": os.path.join(up, "result.json"), "log": os.path.join(up, "update.log")}
 
 
@@ -264,9 +278,16 @@ def _remove(path: str) -> None:
 
 
 def _rmtree(path: str) -> None:
-    if os.path.isdir(path):
-        shutil.rmtree(path, ignore_errors=True)
-    elif os.path.exists(path):
+    def writable(fn, p, _exc):  # a read-only file (copied with its attributes): once more, writable
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            fn(p)
+        except OSError:
+            pass
+
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, onerror=writable)
+    elif os.path.lexists(path):
         _remove(path)
 
 
@@ -317,33 +338,174 @@ def keep_current(root: str, version: str) -> str:
     return dest
 
 
-def swap(root: str, source: str) -> List[Tuple[str, str]]:
-    """Old program files to update\\trash, SOURCE's into ROOT. Returns the moves done (for undo);
-    on an error everything done is undone before it is raised."""
+def _trash_dirs(root: str) -> List[str]:
+    """update\\trash and the stand-ins made when it could not be emptied (trash-<time>)."""
+    up = _dirs(root)["update"]
+    return [os.path.join(up, n) for n in (os.listdir(up) if os.path.isdir(up) else [])
+            if n == "trash" or n.startswith("trash-")]
+
+
+def _clear_trash(root: str) -> None:
+    for p in _trash_dirs(root):
+        _rmtree(p)
+
+
+def _empty_trash(root: str) -> str:
+    """An empty folder for the files moved away. What an earlier update left in update\\trash and
+    cannot be deleted (a file held open) must not stop this one: then a folder of its own."""
+    _clear_trash(root)
+    trash = _dirs(root)["trash"]
+    if os.path.lexists(trash):
+        trash = "%s-%d" % (trash, int(time.time()))
+        log.warning("update\\trash cannot be emptied (a file in it is in use?): using %s", trash)
+    os.makedirs(trash)
+    return trash
+
+
+def recover_script(exe: str, root: str) -> bytes:
+    """update\\recover.cmd: EXE (the helper's own program, in versions\\) puts the files of ROOT back.
+    In the console's code page, as cmd.exe reads a batch file; a % in a path doubled."""
+    line = '@echo off\r\n"%s" apply-update --recover "%s"\r\n' % (exe.replace("%", "%%"), root.replace("%", "%%"))
+    try:
+        return line.encode("oem" if sys.platform == "win32" else "utf-8")
+    except (UnicodeEncodeError, LookupError):
+        return line.encode("utf-8", "replace")
+
+
+def _write_journal(root: str, moves: List[Tuple[str, str]], helper_exe: Optional[str], info: Optional[Dict]) -> None:
     d = _dirs(root)
+    if helper_exe:
+        os.makedirs(d["update"], exist_ok=True)
+        with open(d["recover"], "wb") as f:
+            f.write(recover_script(helper_exe, root))
+    _write_json(d["journal"], dict(info or {}, pid=os.getpid(), at=time.time(), moves=[list(m) for m in moves]))
+
+
+def journal(root: str) -> Optional[Dict]:
+    """update\\swap.json: the moves of a swap that is not settled yet, or None."""
+    try:
+        with open(_dirs(root)["journal"], encoding="utf-8") as f:
+            j = json.load(f)
+        return j if isinstance(j, dict) and isinstance(j.get("moves"), list) else None
+    except (OSError, ValueError):
+        return None
+
+
+def forget(root: str) -> None:
+    """The swap is settled (the new version answers, or everything is back): nothing to recover."""
+    d = _dirs(root)
+    _remove(d["journal"])
+    _remove(d["recover"])
+
+
+def swap(root: str, source: str, helper_exe: Optional[str] = None, info: Optional[Dict] = None) -> List[Tuple[str, str]]:
+    """Old program files to update\\trash, SOURCE's into ROOT. Returns the moves done (for undo);
+    on an error everything done is undone before it is raised.
+
+    All moves are written to update\\swap.json before the first one (with update\\recover.cmd, run
+    by HELPER_EXE, by default this program when it is the exe): cut off at any point, recover()
+    puts back what was moved. The caller forgets it (forget) once the swap is settled."""
     current, incoming = program_names(root, source)
-    _rmtree(d["trash"])
-    os.makedirs(d["trash"])
+    trash = _empty_trash(root)
+    moves = [(os.path.join(root, n), os.path.join(trash, n)) for n in current] + \
+            [(os.path.join(source, n), os.path.join(root, n)) for n in incoming]
+    if helper_exe is None and getattr(sys, "frozen", False):
+        helper_exe = sys.executable
+    _write_journal(root, moves, helper_exe, info)
     done: List[Tuple[str, str]] = []
     try:
-        for n in current:
-            a, b = os.path.join(root, n), os.path.join(d["trash"], n)
-            _retry(lambda: os.rename(a, b), "%s cannot be moved (still in use?)" % a)
-            done.append((a, b))
-        for n in incoming:
-            a, b = os.path.join(source, n), os.path.join(root, n)
-            _retry(lambda: os.rename(a, b), "%s cannot be moved in" % b, timeout=20)
+        for i, (a, b) in enumerate(moves):
+            out = i < len(current)
+            _retry(lambda: os.rename(a, b), "%s cannot be moved (still in use?)" % a if out
+                   else "%s cannot be moved in" % b, timeout=60 if out else 20)
             done.append((a, b))
     except Exception:
         undo(done)
+        forget(root)  # everything is back
         raise
-    keep_sniffer_logs(os.path.join(d["trash"], "sic-sniffer"), os.path.join(root, "sic-sniffer"))
+    keep_sniffer_logs(os.path.join(trash, "sic-sniffer"), os.path.join(root, "sic-sniffer"))
     return done
 
 
-def undo(done: List[Tuple[str, str]]) -> None:
+def undo(done: List[Tuple[str, str]], timeout: float = 60.0) -> None:
+    """Puts back the moves (a to b) in DONE, last first. A move that did not happen (a is still
+    there, or b is not) is passed over, so the list of a swap that was cut off can be given too."""
     for a, b in reversed(done):
-        _retry(lambda: os.rename(b, a), "cannot put %s back to %s" % (b, a))
+        if os.path.lexists(a) or not os.path.lexists(b):
+            continue
+        _retry(lambda: os.rename(b, a), "cannot put %s back to %s" % (b, a), timeout=timeout)
+
+
+def _helper_at_work(j: Dict) -> bool:
+    """Is the helper that wrote this swap.json still running? (Then the files are its business.)"""
+    pid = int(j.get("pid") or 0)
+    fresh = time.time() - float(j.get("at") or 0) < JOURNAL_FRESH
+    return bool(pid and pid != os.getpid() and fresh and _alive(pid))
+
+
+def recover(root: str, timeout: float = 60.0) -> Optional[Dict]:
+    """After a swap that was cut off: put the moved files back, so the version from before starts
+    again. None when there is nothing to do (no swap.json, or its helper is still at work); else
+    the result, also written to update\\result.json. If a file cannot be moved yet, swap.json
+    stays and the next start tries again."""
+    j = journal(root)
+    if j is None or _helper_at_work(j):
+        return None
+    d = _dirs(root)
+    handler = _file_log(root)
+    log.addHandler(handler)
+    result = {"kind": j.get("kind") or "update", "from": j.get("from"), "to": j.get("to"), "ok": False,
+              "started_at": j.get("at"), "finished_at": time.time()}
+    try:
+        log.warning("the swap to %s was cut off: putting the files of %s back", j.get("to"), j.get("from"))
+        try:
+            undo([(str(a), str(b)) for a, b in j["moves"]], timeout=timeout)
+        except (UpdateError, OSError, ValueError, TypeError) as e:
+            log.error("files not put back: %s", e)
+            result["message"] = "the update to %s was cut off, and the files of %s are not back yet: %s" % (
+                j.get("to"), j.get("from"), e)
+            _write_json(d["result"], result)
+            return result
+        forget(root)
+        _remove(d["plan"])
+        _clear_trash(root)
+        result["message"] = "the update to %s was cut off (power loss, or the helper was ended); the files of %s " \
+                            "were put back" % (j.get("to"), j.get("from"))
+        log.warning(result["message"])
+        _write_json(d["result"], result)
+        return result
+    finally:
+        log.removeHandler(handler)
+        handler.close()
+
+
+def at_start(root: Optional[str]) -> Optional[Dict]:
+    """At the start of 'run' in the program folder: settle a swap its helper did not finish. Never
+    raises. This program runs, so its own files are whole (the exe is moved last, out and in):
+    as the new version, the swap is complete and only the helper's tidying up is left; as the old
+    one, at most the first small files were moved away, and they are put back."""
+    try:
+        j = journal(root) if root else None
+        if j is None or _helper_at_work(j):
+            return None  # the usual case: the helper started this program and waits for its answer
+        d = _dirs(root)
+        if j.get("to") == __version__:
+            forget(root)
+            _remove(d["plan"])
+            _clear_trash(root)
+            result = {"kind": j.get("kind") or "update", "from": j.get("from"), "to": j.get("to"), "ok": True,
+                      "started_at": j.get("at"), "finished_at": time.time(),
+                      "message": "%s runs (the update helper ended before it could confirm it)" % __version__}
+            _write_json(d["result"], result)
+            log.warning("update: %s", result["message"])
+            return result
+        if j.get("from") == __version__:
+            return recover(root, timeout=5.0)
+        log.warning("update: update\\swap.json is from a swap %s -> %s, this is %s: left as it is",
+                    j.get("from"), j.get("to"), __version__)
+    except Exception as e:  # noqa: BLE001 - the program must start whatever the update folder holds
+        log.warning("update: unfinished swap not settled: %s", e)
+    return None
 
 
 def keep_sniffer_logs(old: str, new: str) -> None:
@@ -397,8 +559,11 @@ def answers(url: str, version: Optional[str], timeout: float = 3.0) -> Optional[
 
     VERSION None is for versions before 0.8.0, which have no /api/version: any answer counts."""
     ctx = ssl._create_unverified_context()  # its own address; the certificate is for the LAN name
+    # Never through the system's proxy: Windows sends 127.0.0.1 to a proxy set by hand unless it is
+    # listed as an exception, and the proxy's answer (403, 407) would read as "another version".
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx))
     try:
-        with urllib.request.urlopen(url.rstrip("/") + "/api/version", timeout=timeout, context=ctx) as r:
+        with opener.open(url.rstrip("/") + "/api/version", timeout=timeout) as r:
             body = r.read()
     except urllib.error.HTTPError as e:
         return True if version is None else (None if e.code >= 500 else False)
@@ -442,6 +607,20 @@ def _stop(proc) -> None:
         proc.kill()
 
 
+def _kill(pid: int) -> None:
+    """End the process PID with its children (the agent, the DLL's process); never raises."""
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            import signal
+
+            os.kill(pid, signal.SIGKILL)
+    except (OSError, ValueError) as e:
+        log.warning("process %s not ended: %s", pid, e)
+
+
 def _start(cmd: List[str], root: str):
     from .launcher import RESTARTED_ENV
 
@@ -477,14 +656,24 @@ def apply(plan_path: str, start: Callable = _start) -> Dict:
     try:
         log.info("%s %s -> %s: waiting for the portal (pid %s) to end", plan["kind"], plan["from"], plan["to"],
                  plan["pid"])
-        if not wait_exit(plan["pid"]):
-            raise UpdateError("the portal did not end within %.0f s" % WAIT_EXIT_TIMEOUT)
+        if not wait_exit(plan["pid"], WAIT_EXIT_TIMEOUT):
+            # It was asked to end for this update and hangs in its shutdown: nothing would start it
+            # again, and its files cannot be replaced while it lives. End it (with its agent).
+            log.warning("the portal did not end within %.0f s: ending it", WAIT_EXIT_TIMEOUT)
+            _kill(plan["pid"])
+            if not wait_exit(plan["pid"], 30.0):
+                raise UpdateError("the portal did not end within %.0f s and cannot be ended: nothing was changed"
+                                  % WAIT_EXIT_TIMEOUT)
         try:
-            done = swap(root, plan["source"])
-        except UpdateError as e:
-            log.error("files not swapped: %s; starting %s again", e, plan["from"])
-            _start_old(plan, start)
-            raise
+            done = swap(root, plan["source"], info={"kind": plan["kind"], "from": plan["from"], "to": plan["to"]})
+        except Exception as e:  # noqa: BLE001 - whatever stopped it (a locked file, a full disk, ...)
+            # swap has put back what it had moved, unless swap.json is still there.
+            whole = journal(root) is None and os.path.isfile(os.path.join(root, EXE))
+            log.error("files not swapped: %s%s", e, "; starting %s again" % plan["from"] if whole else "")
+            back = whole and _start_old(plan, start)
+            raise UpdateError("the files were not swapped (%s); %s" % (e, "%s runs again" % plan["from"] if back
+                              else "%s does not answer: start it by hand" % plan["from"] if whole
+                              else "the files of %s are put back at the next start" % plan["from"]))
         log.info("files of %s in place; starting it", plan["to"])
         proc = None
         try:
@@ -495,7 +684,8 @@ def apply(plan_path: str, start: Callable = _start) -> Dict:
             ok, why = False, "%s: %s" % (type(e).__name__, e)
         if ok:
             log.info("%s answers: done", plan["to"])
-            _rmtree(d["trash"])
+            forget(root)  # first: from here on the old files in the trash are no longer whole
+            _clear_trash(root)
             _rmtree(d["staging"])
             _rmtree(d["download"])
             src = plan["source"]
@@ -508,7 +698,14 @@ def apply(plan_path: str, start: Callable = _start) -> Dict:
         else:
             log.error("%s: %s; going back to %s", plan["to"], why, plan["from"])
             _stop(proc)
-            undo(done)
+            try:
+                undo(done)
+            except UpdateError as e:  # swap.json stays: the next start puts the rest back (recover)
+                raise UpdateError("%s did not start (%s), and the files of %s are not all back: %s. They are "
+                                  "put back at the next start of the PC or the program"
+                                  % (plan["to"], why, plan["from"], e))
+            forget(root)
+            _clear_trash(root)
             _rmtree(d["staging"])
             back = _start_old(plan, start)
             result.update(message="%s did not start (%s); %s runs again" % (plan["to"], why, plan["from"]) if back
@@ -619,6 +816,19 @@ class Updater:
                 kind = "rollback" if newer(__version__, version) else "update"
             self._step("keep")  # the running version, for going back (and the helper runs from there)
             kept = keep_current(self.root, __version__)
+            # The helper runs from this copy, and the portal ends itself for it: the copy must start
+            # on this PC now (an older copy may have lost files to the antivirus since it was made).
+            try:
+                check_program(kept, __version__)
+            except UpdateError:
+                log.warning("update: the copy in %s does not start; copying the running version again", kept)
+                _rmtree(kept)
+                kept = keep_current(self.root, __version__)
+                try:
+                    check_program(kept, __version__)
+                except UpdateError as e:
+                    raise UpdateError("the copy of the running version in %s does not start, so nothing could "
+                                      "undo the update: nothing was changed (%s)" % (kept, e))
             self._step("backup")
             backup = self.db_backup("before-%s-%s" % (kind, version))
             why = can_stop()
@@ -633,7 +843,13 @@ class Updater:
             _write_json(d["plan"], plan)
             self._step("restart")
             log.info("update: helper %s starts; the portal ends now", kept)
-            _start([os.path.join(kept, EXE), "apply-update", "--plan", d["plan"]], self.root)
+            helper = _start([os.path.join(kept, EXE), "apply-update", "--plan", d["plan"]], self.root)
+            # It waits for this process to end; if it is gone already, nobody would start the
+            # program again after the portal has ended itself.
+            time.sleep(HELPER_SETTLE)
+            if helper is not None and helper.poll() is not None:
+                _remove(d["plan"])
+                raise UpdateError("the update helper ended at once (code %s): nothing was changed" % helper.returncode)
             stop_portal()
         except Exception as e:  # noqa: BLE001 - shown in Settings
             log.exception("update not prepared")

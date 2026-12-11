@@ -391,7 +391,7 @@ class CameraStation:
         the red light is left on."""
         lock = self._exclusive()
         try:
-            st = self._loaded()
+            st = before = self._loaded()
             start = dict(st["job"]["align"])
             try:
                 look = self._prepare(st)
@@ -408,13 +408,18 @@ class CameraStation:
                                           % (max(abs(new["dx"]), abs(new["dy"])), abs(new["angle"]), ALIGN_LIMIT_MM, ALIGN_LIMIT_DEG))
                     st = self._agent(self.portal.agent.align, new)
                     steps += 1
-            except PortalError:
-                # Half-way is worse than not at all: back to where the operator had it.
+            except Exception:
+                # Half-way is worse than not at all: back to where the operator had it. After any
+                # error, not only the portal's own: one from the picture analysis or an unexpected
+                # answer of the agent must not leave a half-corrected alignment for the next mark.
                 try:
                     self._agent(self.portal.agent.align, {k: start.get(k, 0.0) for k in ("dx", "dy", "angle")})
-                except PortalError:
-                    pass
-                self._restore_red(st)
+                except Exception as e:  # noqa: BLE001 - the first error is the one to report
+                    log.warning("camera auto-align: alignment not put back: %s", e)
+                try:
+                    self._restore_red(before)  # as it was when auto-align began, not after its steps
+                except Exception as e:  # noqa: BLE001
+                    log.warning("camera auto-align: red light not put back: %s", e)
                 raise
             m.update(steps=steps, converged=bool(m["ok"]), template=look["t"]["name"])
             self.last = m

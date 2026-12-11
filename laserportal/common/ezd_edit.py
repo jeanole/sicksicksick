@@ -11,6 +11,10 @@ A change ("op") is one of
     {"op": "delete",   "name": "OLD"}
     {"op": "add_text", "name": "NOTE", "text": "Made in Germany", "x": 0, "y": -20, "pen": 0, "height": 3}
                                                                  centre on (x, y); height mm (optional)
+    {"op": "pen_set",  "pen": 1, "values": {"power": 60, "speed": 800}}
+                                                                 a pen's own settings (common/pens.py: power,
+                                                                 speed, freq, loops); every object with that
+                                                                 pen changes with it
 
 "name" ops are applied first, then the others in the order given (a rename is seen by the ops after it).
 
@@ -26,7 +30,9 @@ import math
 import re
 from typing import Dict, List, Optional
 
-OPS = ("name", "rename", "text", "move", "rotate", "scale", "pen", "delete", "add_text")
+from . import pens as pen_rules
+
+OPS = ("name", "rename", "text", "move", "rotate", "scale", "pen", "delete", "add_text", "pen_set")
 NAME_RE = re.compile(r"[A-Za-z0-9_\-]{1,60}")
 MOVE_LIMIT_MM = 1000.0
 SCALE_MIN, SCALE_MAX = 0.01, 100.0
@@ -90,6 +96,17 @@ def normalise(ops: List[Dict]) -> List[Dict]:
                 o["height"] = _num(raw, "height")
                 if not 0.1 <= o["height"] <= 200:
                     raise EditError("add_text: height must be 0.1-200 mm")
+        elif k == "pen_set":
+            o["pen"] = int(_num(raw, "pen"))
+            values = raw.get("values")
+            if not isinstance(values, dict) or not values:
+                raise EditError("pen_set: which settings (values)?")
+            try:
+                o["values"] = {f: pen_rules.clean(f, v) for f, v in values.items()}
+            except ValueError as e:
+                raise EditError("pen_set: pen %d: %s" % (o["pen"], e))
+            if any(x["op"] == "pen_set" and x["pen"] == o["pen"] for x in out):
+                raise EditError("pen_set: pen %d is changed twice" % o["pen"])
         else:
             if not isinstance(raw.get("name"), str) or not raw["name"]:
                 raise EditError("%s: which object (name)?" % k)
@@ -115,7 +132,24 @@ def normalise(ops: List[Dict]) -> List[Dict]:
         if "pen" in o and not 0 <= o["pen"] <= 255:
             raise EditError("%s: pen must be 0-255" % k)
         out.append(o)
-    return [o for o in out if o["op"] == "name"] + [o for o in out if o["op"] != "name"]
+    # Names first; pen settings last, so a pen an object was just moved onto can be set too.
+    return ([o for o in out if o["op"] == "name"] + [o for o in out if o["op"] not in ("name", "pen_set")]
+            + [o for o in out if o["op"] == "pen_set"])
+
+
+def pen_changes(expected: List[Dict], ops: List[Dict]) -> Dict[int, Dict[str, float]]:
+    """{pen: settings} the pen_set ops ask for. Only a pen some object uses after the changes (the
+    .ezd has pens 0-255; a pen no object uses is not marked and not read back). Raises EditError."""
+    used = {x["pen"] for x in expected if x["pen"] is not None}
+    out = {}
+    for o in ops:
+        if o["op"] != "pen_set":
+            continue
+        if o["pen"] not in used:
+            raise EditError("pen_set: no object uses pen %d (pens used: %s): give an object that pen first"
+                            % (o["pen"], ", ".join(map(str, sorted(used))) or "none"))
+        out[o["pen"]] = dict(o["values"])
+    return out
 
 
 def _centre(box):
@@ -181,6 +215,8 @@ def expect(ents: List[Dict], texts: Dict[str, str], ops: List[Dict], estimate: b
 
     for o in ops:
         k = o["op"]
+        if k == "pen_set":  # the pen's settings, not the objects: see expected_pens()
+            continue
         if k == "name":
             if not 0 <= o["index"] < len(ents):
                 raise EditError("name: there is no object number %d" % o["index"])
@@ -251,8 +287,11 @@ def _dict_diff(a: Optional[Dict], b: Optional[Dict]) -> List[str]:
 
 def differences(expected: List[Dict], after_ents: List[Dict], before_texts: Dict[str, str],
                 after_texts: Dict[str, str], before_fonts: Dict[str, Dict], after_fonts: Dict[str, Dict],
-                before_pens: Dict[int, Dict], after_pens: Dict[int, Dict]) -> List[str]:
-    """What the saved file holds that was not asked for (empty = the file is right)."""
+                before_pens: Dict[int, Dict], after_pens: Dict[int, Dict],
+                pen_sets: Optional[Dict[int, Dict]] = None) -> List[str]:
+    """What the saved file holds that was not asked for (empty = the file is right).
+    pen_sets: pen_changes(), the settings that must have the new values."""
+    pen_sets = pen_sets or {}
     out = []
     got = [e.get("name") or "" for e in after_ents]
     want = [x["name"] for x in expected]
@@ -291,9 +330,23 @@ def differences(expected: List[Dict], after_ents: List[Dict], before_texts: Dict
             if changed:
                 out.append("%s: font settings changed (%s)" % (label, ", ".join(changed)))
     for no, params in sorted(before_pens.items()):
-        changed = _dict_diff(params, after_pens.get(no))
+        asked = pen_sets.get(no, {})  # those are checked below, against the new values
+        changed = _dict_diff({k: v for k, v in params.items() if k not in asked}, after_pens.get(no))
         if changed:
             out.append("pen %d: settings changed (%s)" % (no, ", ".join(changed)))
+
+    def g(v):
+        return "%g" % v if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
+
+    for no, values in sorted(pen_sets.items()):
+        got = after_pens.get(no)
+        if got is None:
+            out.append("pen %d: its settings cannot be read back" % no)
+            continue
+        wrong = ["%s %s, expected %s" % (f, g(got.get(f)), g(v)) for f, v in sorted(values.items())
+                 if not _close(got.get(f), v, 1e-6)]
+        if wrong:
+            out.append("pen %d: %s" % (no, ", ".join(wrong)))
     return out
 
 
@@ -318,6 +371,8 @@ def summary(ops: List[Dict]) -> str:
             out.append("%s pen %d" % (o["name"], o["pen"]))
         elif k == "delete":
             out.append("%s deleted" % o["name"])
+        elif k == "pen_set":
+            out.append("pen %d set to %s" % (o["pen"], ", ".join("%s %g" % (f, v) for f, v in sorted(o["values"].items()))))
         elif k == "add_text":
             out.append("text %s %r added at %g/%g mm%s, pen %d" % (
                 o["name"], o["text"], o["x"], o["y"], (", %g mm high" % o["height"]) if o.get("height") else "",

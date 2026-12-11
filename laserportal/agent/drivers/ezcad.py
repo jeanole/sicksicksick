@@ -206,7 +206,7 @@ class EzCadDriver(Driver):
 
     def __init__(self, ezcad_dir: str, dll_name: str = "MarkEzd.dll", owner_window: str = "desktop",
                  calling_convention: str = "cdecl", string_encoding: str = "unicode", trace_path: str = "",
-                 **_ignored):
+                 test_mode: bool = False, **_ignored):
         if sys.platform != "win32":
             raise RuntimeError("the EzCad driver only runs on Windows")
         if struct.calcsize("P") != 4:
@@ -221,6 +221,9 @@ class EzCadDriver(Driver):
         self.ezcad_dir = os.path.abspath(ezcad_dir)
         self.dll_path = os.path.join(self.ezcad_dir, dll_name)
         self.owner_window = owner_window
+        # The SDK's test mode (lmc1_Initial bTestMode): no board needed, for checking templates on an
+        # office PC. Nothing may be marked then: every call that fires the laser is refused here.
+        self.test_mode = bool(test_mode)
         self.cdecl = calling_convention == "cdecl"
         self.ansi = string_encoding == "ansi"
         self._dll = None
@@ -331,7 +334,12 @@ class EzCadDriver(Driver):
     # -- Driver -------------------------------------------------------------------
 
     def initialise(self) -> None:
-        self._call("lmc1_Initial", self._s(self.ezcad_dir), False, self._owner_hwnd())
+        self._call("lmc1_Initial", self._s(self.ezcad_dir), self.test_mode, self._owner_hwnd())
+
+    def _no_burn(self, fname: str) -> None:
+        """In test mode nothing is marked: refused before the DLL is asked."""
+        if getattr(self, "test_mode", False):
+            raise DriverError(fname, -2, "test mode (laser.test_mode): nothing is marked")
 
     def close(self) -> None:
         if self._dll is not None:
@@ -725,12 +733,13 @@ class EzCadDriver(Driver):
             box = b if box is None else [min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3])]
         return ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0) if box else None
 
-    def _run(self, fname: str, *args) -> None:
+    def _run(self, fname: str, *args) -> bool:
         """A call that fires the laser or the red light: it blocks until done, and Stop ends it
-        with USERSTOP, which is not an error."""
+        with USERSTOP, which is not an error. Returns True when it was stopped."""
         code = self._raw(fname, *args)  # traced: a hang names the call
         if code not in (0, USERSTOP):
             raise DriverError(fname, code, ERROR_NAMES.get(code, ""))
+        return code == USERSTOP
 
     def red_light_once(self, mode: str = "frame", entity: Optional[str] = None) -> None:
         if mode not in self.red_light_modes:
@@ -755,14 +764,16 @@ class EzCadDriver(Driver):
         else:
             self._run("lmc1_RedLightMark")
 
-    def mark(self) -> None:
+    def mark(self) -> bool:
+        self._no_burn("lmc1_Mark")
         self._put_back()  # the objects as the file has them
-        self._run("lmc1_Mark", False)
+        return self._run("lmc1_Mark", False)
 
-    def mark_entity(self, name: str) -> None:
+    def mark_entity(self, name: str) -> bool:
+        self._no_burn("lmc1_MarkEntity")
         self._put_back()  # the objects as the file has them
         self._need("lmc1_MarkEntity")
-        self._run("lmc1_MarkEntity", self._s(name))
+        return self._run("lmc1_MarkEntity", self._s(name))
 
     # -- board, fonts, test burns ----------------------------------------------------
 
@@ -822,19 +833,23 @@ class EzCadDriver(Driver):
         return out
 
     def mark_line(self, x1: float, y1: float, x2: float, y2: float, pen: int) -> None:
+        self._no_burn("lmc1_MarkLine")
         self._need("lmc1_MarkLine")
         self._run("lmc1_MarkLine", float(x1), float(y1), float(x2), float(y2), int(pen))
 
     def mark_point(self, x: float, y: float, ms: float, pen: int) -> None:
+        self._no_burn("lmc1_MarkPoint")
         self._need("lmc1_MarkPoint")
         self._run("lmc1_MarkPoint", float(x), float(y), float(ms), int(pen))
 
     def mark_crosses(self, points, half: float) -> None:
+        self._no_burn("lmc1_MarkCrossLines")
         self._need("lmc1_MarkCrossLines")
         pts = (ctypes.c_double * (2 * len(points)))(*[float(c) for p in points for c in p])
         self._run("lmc1_MarkCrossLines", len(points), pts, float(half))
 
     def mark_check_lines(self) -> None:
+        self._no_burn("lmc1_MarkStdCheckLines")
         self._need("lmc1_MarkStdCheckLines")
         self._run("lmc1_MarkStdCheckLines")
 

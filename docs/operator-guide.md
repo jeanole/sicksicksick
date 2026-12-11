@@ -9,15 +9,21 @@ SIC Laser PC wird für das tägliche Markieren nicht mehr geöffnet.
 ## Ein Teil markieren
 
 1. **Anmelden** mit eigenem Benutzer.
-2. **Warteschlange:** Auftrag, Teiletyp oder einen Wert eingeben – oder den Auftrags-Barcode
-   scannen. Die Zeile antippen.
+2. **Warteschlange:** Auftrag, Teiletyp oder einen Wert eingeben und die Zeile antippen – oder
+   den Auftrags-Barcode scannen: Der gescannte Auftrag öffnet sich mit seiner ersten Position.
+   Passt der Text auf mehrere Aufträge, bleibt die Liste stehen: die richtige Zeile antippen.
 3. **Werte prüfen.** Links stehen die Werte, die markiert werden, rechts die Vorschau.
    Rot markierte Werte sind ungültig: dann nicht markieren, sondern den Fehler melden.
    **Vorschau zoomen:** mit **+ / −**, Mausrad, zwei Fingern oder Doppeltippen; **Antippen** oder **⤢**
    zeigt sie groß im ganzen Fenster (dort genauso zoomen und ziehen, **Schließen** oder Esc).
 4. Teil einlegen, **Tür schließen**, **Rotlicht an** – Lage prüfen – **Rotlicht aus**.
 5. **Markieren.** Während des Markierens sind die anderen Tasten gesperrt.
-6. Nach „Markiert." öffnet sich die **nächste Position** des Auftrags von selbst.
+6. Nach „Markiert." zeigt die Seite, dass die Position fertig ist. **Nächste Position →** öffnet die
+   nächste offene Position des Auftrags, **Zur Liste** geht zurück zur Warteschlange.
+
+Ist beim Öffnen einer Position schon etwas anderes geladen, an dem gearbeitet wurde (ein Lauf mit
+mehreren Schildern, eine Ausrichtung, geänderte Laserparameter), fragt die Seite erst
+**„Geladenen Auftrag ersetzen?"** – nur mit **Ersetzen** wird es vom Laser genommen.
 
 Oben rechts steht immer der Zustand: *Agent: Loaded / Marking / Idle / Error*, dazu *Tür zu / Tür offen*.
 
@@ -80,13 +86,14 @@ das Objekt. **Stifte ausschalten …** lässt für diesen Lauf alle Objekte eine
 
 ## Mehrere Schilder in einem Lauf
 
-1. **Warteschlange:** oben die **Vorlage** wählen, die gewünschten Zeilen ankreuzen
-   (oder alle mit dem Kästchen im Tabellenkopf).
-2. **Ausgewählte markieren.** Die Schilder werden nebeneinander angeordnet; passen nicht alle
-   ins Feld, entstehen mehrere Läufe.
+1. **Warteschlange:** Die Positionen stehen nach Vorlage in **Läufen** (von oben nach unten = die
+   Reihenfolge am Laser). Was zusammen markiert werden soll, gehört in denselben Lauf: eine Position
+   oder einen Auftrag am ⠿ auf den Lauf ziehen.
+2. Am Lauf **Laden** antippen. Die Schilder werden nebeneinander angeordnet; passen nicht alle
+   ins Feld, entstehen mehrere Läufe (die Seite sagt, wie viele).
 3. Schilder so in die Vorrichtung legen, wie die Vorschau sie zeigt (Platz 1 oben links).
 4. **Rotlicht an** fährt jeden Platz nacheinander ab. Dann **Markieren**.
-5. Danach öffnet sich der **nächste Lauf** von selbst. **STOPP** beendet den Lauf:
+5. Danach zeigt die Seite **Nächster Lauf →**, wenn es einen gibt. **STOPP** beendet den Lauf:
    noch nicht markierte Schilder bleiben offen und werden beim nächsten **Laden** wieder angeboten.
 
 ## Aufträge erfassen
@@ -296,13 +303,20 @@ is a convenience – in an emergency always press the **emergency stop**.
 ## Marking a part
 
 1. **Sign in** with your own user.
-2. **Queue:** type the order, part type or a value – or scan the order barcode. Tap the row.
+2. **Queue:** type the order, part type or a value and tap the row – or scan the order barcode:
+   the scanned order opens with its first item. If the text fits several orders, the list stays:
+   tap the right row.
 3. **Check the values** (left) and the preview (right). Values shown in red are invalid:
    do not mark, report it. **Zoom the preview** with **+ / −**, the wheel, two fingers or a double
    tap; **tap** it or **⤢** to show it large in the whole window (zoom and drag there too; **Close** or Esc).
 4. Load the part, **close the door**, **Red light on** – check the position – **Red light off**.
 5. **Mark.** Other buttons are locked while the laser fires.
-6. After "Marked." the **next item** of the order opens by itself.
+6. After "Marked." the page shows that the item is done. **Next position →** opens the next open
+   item of the order, **Back to the list** returns to the queue.
+
+If something else with work in it is already loaded when an item is opened (a run of several
+plates, an alignment, changed laser settings), the page first asks **"Replace the loaded job?"** –
+only **Replace** takes it off the laser.
 
 ## Aligning
 
@@ -356,12 +370,14 @@ and so does history.
 
 ## Several plates in one run
 
-1. **Queue:** choose the **template** at the top, tick the rows (or all, in the table header).
-2. **Mark selected.** The plates are laid out side by side; if they do not all fit, there are
-   several runs.
+1. **Queue:** the items stand in **runs** by template (top to bottom = the order at the laser).
+   What is to be marked together belongs in the same run: drag an item or an order by its ⠿ onto
+   the run.
+2. Tap **Load** on the run. The plates are laid out side by side; if they do not all fit, there are
+   several runs (the page says how many).
 3. Place the plates in the jig as the preview shows (place 1 top left).
 4. **Red light on** traces each place in turn. Then **Mark**.
-5. The **next run** opens by itself. **STOP** ends the run: unmarked plates stay open and are
+5. Then the page shows **Next run →** if there is one. **STOP** ends the run: unmarked plates stay open and are
    offered again on the next **Load**.
 
 ## Entering orders

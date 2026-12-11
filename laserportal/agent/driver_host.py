@@ -359,11 +359,11 @@ class ProcessDriver(Driver):
     def red_light_once(self, mode: str = "frame", entity: Optional[str] = None) -> None:
         self._call("red_light_once", mode, entity)
 
-    def mark(self) -> None:
-        self._call("mark", timeout=self.mark_timeout)
+    def mark(self) -> Optional[bool]:
+        return self._call("mark", timeout=self.mark_timeout)
 
-    def mark_entity(self, name: str) -> None:
-        self._call("mark_entity", name, timeout=self.mark_timeout)
+    def mark_entity(self, name: str) -> Optional[bool]:
+        return self._call("mark_entity", name, timeout=self.mark_timeout)
 
     def board_info(self) -> Dict:
         return self._call("board_info")
