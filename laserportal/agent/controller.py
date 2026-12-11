@@ -263,6 +263,8 @@ class Controller:
         self.door_close_pulse_ms = door_close_pulse_ms
         self.outputs: Optional[int] = None
         self.board_owner_check = board_owner_check
+        self.defensive = False  # set by the agent's start ('run --defensive')
+        self._connected_once = False
         # The other program found holding the board at the last connect attempt (None: none found
         # or not checked): the screens say then that SIC Laser PC has the laser, not "a fault".
         self.board_owner: Optional[Dict] = None
@@ -350,6 +352,7 @@ class Controller:
         self._stop_escalating = False  # a thread is giving up a mark that Stop did not end
         self._mark_seq: Optional[int] = None  # the count a Mark in preparation started with
         self._preview_stop = threading.Event()
+        self._preview_fault_lock = threading.Lock()  # see _preview_ended
         self._preview_future: Optional[concurrent.futures.Future] = None
         self._subscribers: List["queue.Queue"] = []
 
@@ -1114,6 +1117,8 @@ class Controller:
             "board": None if self.board is None else dict(self.board),
             "require_laser_ready": self.require_laser_ready,
             "test_mode": self.test_mode,
+            # 'run --defensive' and not connected since: the board was left to SIC Laser PC on purpose.
+            "defensive": bool(self.defensive) and not self._connected_once,
             "burn_kinds": list(BURN_KINDS),
             "current_attempt": cur.attempt_id if cur is not None and not cur.done.is_set() else None,
             "unacked_attempt": unacked.attempt_id if unacked else None,
@@ -1162,6 +1167,7 @@ class Controller:
         # Without the driver process a DLL that cannot be loaded comes as a bare OSError: a fault
         # (Error, Reset, Connect), not an exception that ends the agent at start-up.
         self._dll(self.driver.initialise, any_oserror=True)
+        self._connected_once = True
         self._set_state(S.IDLE)
         self.inputs = self._dll(self.driver.read_inputs)
         try:
@@ -2062,20 +2068,21 @@ class Controller:
     def _preview_ended(self, f: concurrent.futures.Future) -> None:
         """The red-light loop ended: a failed pass is a fault. Called as the future's callback and
         by _end_preview itself (a waiter is woken before the callbacks run, and would otherwise set
-        Loaded over the Error that is about to come); only the first call counts."""
+        Loaded over the Error that is about to come); only the first call counts, and the second
+        returns only once the first has set the fault (else it would still see Preview)."""
         if f.cancelled():
             return
         e = f.exception()
         if e is None:
             return
-        with self._lock:
+        with self._preview_fault_lock:  # its own lock: _fault takes _lock itself and stops the driver
             if getattr(f, "_fault_done", False):
                 return
             f._fault_done = True
-        if isinstance(e, DriverError):
-            self._fault(e.call, e.code, str(e))
-        else:
-            self._fault("red_light", -1, repr(e))
+            if isinstance(e, DriverError):
+                self._fault(e.call, e.code, str(e))
+            else:
+                self._fault("red_light", -1, repr(e))
 
     def _end_preview(self) -> None:
         self._preview_stop.set()

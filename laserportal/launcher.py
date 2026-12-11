@@ -3,7 +3,10 @@
     sickshitserver.exe init           first start: settings file, data folder, admin user
     sickshitserver.exe check          what is set up, what is found, what is still unclear
     sickshitserver.exe run            agent + portal, opens the browser (what the station starts at logon)
+    sickshitserver.exe run --defensive   the same, but the laser board is left alone until someone connects
+                                      at the station: SIC Laser PC can use the laser meanwhile
     sickshitserver.exe install        start at logon (Startup folder) and nightly backup (scheduled task)
+    sickshitserver.exe install --defensive   start at logon with 'run --defensive'
     sickshitserver.exe uninstall      remove both again
     sickshitserver.exe smoke-test ... milestone 1 smoke test (tools/smoke_test.py; --ezcad-dir from the settings)
     sickshitserver.exe check-header F compare the SDK header with what the agent calls
@@ -249,12 +252,30 @@ def console_no_quick_edit() -> None:
         log.debug("console mode not changed: %s", e)
 
 
-def run_agent(cfg) -> None:
+def run_agent(cfg, defensive: bool = False) -> None:
     from .agent.__main__ import run as agent_run
 
     console_no_quick_edit()
     _exit_with_parent()
-    agent_run(cfg.agent())
+    ac = cfg.agent()
+    if defensive:  # 'run --defensive': the board is opened only when someone connects at the station
+        ac.auto_connect = False
+        ac.defensive = True
+    agent_run(ac)
+
+
+def find_console(cfg):
+    """The console window to hide while the server runs (settings station.hide_console), or None:
+    no window, switched off, or a command prompt shares it (the program was typed there). Asked
+    before the agent is started: it writes to the same window."""
+    if sys.platform != "win32":
+        return None
+    from .tray import Console
+
+    console = Console.find()
+    if console is not None and not (console.own and cfg.v["station"].get("hide_console", True)):
+        console.own = False
+    return console
 
 
 def web_url(host: str, port: int, scheme: str = "http") -> str:
@@ -311,8 +332,11 @@ def listen_sockets(port: int, v4: str = "0.0.0.0", v6: Optional[str] = "::") -> 
 
 
 def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=None,
-          log_level: str = "info", open_browser: bool = False, mdns_name: str = "") -> bool:
-    """Run the portal until it is stopped, with a tray icon on Windows (open / restart / end).
+          log_level: str = "info", open_browser: bool = False, mdns_name: str = "", console=None) -> bool:
+    """Run the portal until it is stopped, with a tray icon on Windows (open / terminal / restart / end).
+
+    CONSOLE (tray.Console): the program's console window. The tray menu shows and hides it; one
+    that is this program's alone (console.own) is hidden once the tray icon is there.
 
     URL is this PC's own address (127.0.0.1: the only one that may fire the laser). When the portal
     listens on the LAN and MDNS_NAME is set, the name is announced as MDNS_NAME.local.
@@ -367,10 +391,12 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
 
         try:
             tray = TrayIcon(APP_NAME, "%s %s – %s" % (APP_NAME, __version__, lan[0] if lan else url),
-                            lambda: webbrowser.open(url), lambda: stop(True), lambda: stop(False)).start()
+                            lambda: webbrowser.open(url), lambda: stop(True), lambda: stop(False),
+                            console=console).start()
         except Exception as e:  # the server runs without it
             log.warning("no tray icon: %s", e)
     browser = None
+    hidden = False
     try:
         try:
             if host == "0.0.0.0":
@@ -388,11 +414,26 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
             browser = threading.Timer(2.0, webbrowser.open, args=(url,))
             browser.daemon = True
             browser.start()
+        if tray and console is not None and console.own and console.visible:
+            # Only with the icon: its menu is the way to get the window back (and to end the server).
+            # Only now that the port is this program's: a start that fails must be seen.
+            log.info("this window is hidden now: tray icon (next to the clock) > Show the terminal / "
+                     "Terminal anzeigen; station.hide_console = false keeps it open")
+            try:
+                console.hide()
+                hidden = True
+            except Exception as e:  # noqa: BLE001 - the server runs with its window shown
+                log.warning("console window not hidden: %s", e)
         if sockets:
             server.run(sockets=sockets)
         else:
             server.run()
     finally:
+        if hidden and sys.exc_info()[0] is not None and not console.visible:
+            try:
+                console.show()  # ended by an error: the menu shows it in this window and waits for Enter
+            except Exception:  # noqa: BLE001
+                pass
         if browser is not None:
             browser.cancel()  # the server ended within its 2 s (e.g. uvicorn could not bind)
         if tray:
@@ -403,7 +444,7 @@ def serve(app, host: str, port: int, url: str, ssl_certfile=None, ssl_keyfile=No
     return wanted["restart"]
 
 
-def run_portal(cfg, open_browser: bool = False) -> bool:
+def run_portal(cfg, open_browser: bool = False, console=None) -> bool:
     """The portal in this process; True when a restart was asked for in the tray."""
     from .backend.__main__ import build, build_camera
     from .backend.app import create_app
@@ -420,7 +461,7 @@ def run_portal(cfg, open_browser: bool = False) -> bool:
                          camera=build_camera(pc, portal))
         url = web_url("127.0.0.1", pc.port, "https" if pc.ssl_certfile else "http")
         return serve(app, pc.host, pc.port, url, ssl_certfile=pc.ssl_certfile, ssl_keyfile=pc.ssl_keyfile,
-                     open_browser=open_browser, mdns_name=pc.mdns_name)
+                     open_browser=open_browser, mdns_name=pc.mdns_name, console=console)
     finally:
         portal.stop_background()
         sender.stop()
@@ -487,9 +528,11 @@ def _take_instance_lock(cfg):
     return lock
 
 
-def cmd_run(path: str) -> bool:
+def cmd_run(path: str, defensive: bool = False) -> bool:
     """Agent as a child process (32-bit DLL side), portal in this process; restarts the agent if it ends.
 
+    DEFENSIVE: the agent does not open the laser board by itself (not at its start, not when it is
+    started again after it ended): SIC Laser PC can use the laser until someone connects at the station.
     Returns True when "restart" was chosen in the tray: everything is stopped, the caller starts anew.
     """
     cfg = load(path)
@@ -502,6 +545,12 @@ def cmd_run(path: str) -> bool:
 
         updater.at_start(updater.program_root())  # a swap of the program files its helper did not finish
         refresh_autostart(cfg.path)
+    console = find_console(cfg)  # before the agent: it joins this console window
+    os.environ.pop(DEFENSIVE_ENV, None)
+    if defensive:
+        os.environ[DEFENSIVE_ENV] = "1"
+        log.warning("defensive start: the laser board is not opened until someone connects at the station")
+    agent_args = ["agent", "--config", cfg.path] + (["--defensive"] if defensive else [])
     stop = threading.Event()
     state = {"proc": None}
 
@@ -511,7 +560,7 @@ def cmd_run(path: str) -> bool:
             env = dict(os.environ, LASERPORTAL_PARENT_PID=str(os.getpid()))
             started = time.time()
             try:
-                state["proc"] = subprocess.Popen(self_command("agent", "--config", cfg.path), env=env)
+                state["proc"] = subprocess.Popen(self_command(*agent_args), env=env)
             except Exception:  # noqa: BLE001 - e.g. the exe quarantined or replaced: keep trying
                 log.exception("agent could not be started; trying again in %.0f s", delay)
                 stop.wait(delay)
@@ -540,7 +589,7 @@ def cmd_run(path: str) -> bool:
     threading.Thread(target=supervise, name="agent-supervisor", daemon=True).start()
     restart = False
     try:
-        restart = run_portal(cfg, open_browser=bool(cfg.v["station"]["open_browser"]))
+        restart = run_portal(cfg, open_browser=bool(cfg.v["station"]["open_browser"]), console=console)
     finally:
         stop.set()
         p = state["proc"]
@@ -573,17 +622,25 @@ def _remove_old_install() -> None:
         subprocess.run(["schtasks", "/Delete", "/F", "/TN", OLD_APP_NAME + " Backup"], capture_output=True)
 
 
-def autostart_script(config_path: str) -> str:
+DEFENSIVE_FLAG = "--defensive"
+DEFENSIVE_ENV = "LASERPORTAL_DEFENSIVE"  # set while 'run --defensive' runs: an update starts it that way again
+
+
+def autostart_script(config_path: str, defensive: bool = False) -> str:
     """The batch file in the Startup folder. cmd.exe reads it in the console's (OEM) code page, not
     UTF-8: a folder like C:\\Users\\Jürgen must be written in it (the caller encodes), and a % in a
     path doubled. Every word of the start line is in quotes: unquoted, a folder like C:\\R&D or
     C:\\Laser(alt) would cut the line in two and nothing would start.
 
     Before the start: update\\recover.cmd, if an update's swap of the program files was cut off
-    (power loss): it puts the files back, with the copy of the program in versions\\ (updater.recover)."""
-    words = " ".join('"%s"' % w for w in self_command("run", "--config", config_path))
+    (power loss): it puts the files back, with the copy of the program in versions\\ (updater.recover).
+
+    The window starts minimised (it is hidden once the tray icon is there). DEFENSIVE: 'run
+    --defensive', the laser board is left to SIC Laser PC until someone connects at the station."""
+    args = ["run", "--config", config_path] + ([DEFENSIVE_FLAG] if defensive else [])
+    words = " ".join('"%s"' % w for w in self_command(*args))
     return ('@echo off\r\ncd /d "%s"\r\nif exist "update\\recover.cmd" call "update\\recover.cmd"\r\n'
-            'start "%s" %s\r\n') % (program_dir().replace("%", "%%"), APP_NAME, words.replace("%", "%%"))
+            'start "%s" /min %s\r\n') % (program_dir().replace("%", "%%"), APP_NAME, words.replace("%", "%%"))
 
 
 def refresh_autostart(config_path: str) -> bool:
@@ -596,7 +653,8 @@ def refresh_autostart(config_path: str) -> bool:
         path = _startup_file()
         with open(path, "rb") as f:
             old = f.read()
-        new = autostart_script(config_path).encode("oem")
+        # A defensive autostart stays one, whichever way this run was started.
+        new = autostart_script(config_path, ('"%s"' % DEFENSIVE_FLAG).encode("ascii") in old).encode("oem")
         if old == new or ('start "%s"' % APP_NAME).encode("ascii") not in old:
             return False
         # Only the start of this same program with this same settings file (a start by hand with
@@ -614,20 +672,69 @@ def refresh_autostart(config_path: str) -> bool:
         return False
 
 
-def cmd_install(path: str) -> int:
-    """Start at logon via the Startup folder (no admin rights, works on Windows 7); backup via schtasks."""
+AUTOSTART_MODES = ("off", "normal", "defensive")
+
+
+def autostart_mode(config_path: str) -> str:
+    """What the Startup folder does at logon: 'off' (no file), 'normal' ('run'), 'defensive'
+    ('run --defensive'), or 'other': a file that starts another program or settings file."""
+    try:
+        with open(_startup_file(), "rb") as f:
+            old = f.read()
+    except OSError:
+        return "off"
+    if ('start "%s"' % APP_NAME).encode("ascii") not in old:
+        return "other"
+    try:
+        for word in (self_command()[0], config_path):
+            if word.replace("%", "%%").encode("oem").lower() not in old.lower():
+                return "other"
+    except UnicodeError:
+        return "other"
+    return "defensive" if ('"%s"' % DEFENSIVE_FLAG).encode("ascii") in old else "normal"
+
+
+def set_autostart(config_path: str, mode: str) -> str:
+    """Write or remove the Startup file (the Settings screen; 'install' also sets up the nightly
+    backup and the firewall). Returns the mode now in place. ValueError: a mode that does not exist,
+    or a folder a batch file cannot hold."""
+    if mode not in AUTOSTART_MODES:
+        raise ValueError("autostart: off, normal or defensive")
+    path = _startup_file()
+    if mode == "off":
+        if os.path.isfile(path):
+            os.remove(path)
+        return autostart_mode(config_path)
+    try:
+        data = autostart_script(config_path, mode == "defensive").encode("oem")
+    except UnicodeEncodeError:
+        raise ValueError("the program's folder %s has characters a batch file cannot hold: move the folder "
+                         "(e.g. to C:\\SickShitServer)" % program_dir())
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(path + ".tmp", path)
+    return autostart_mode(config_path)
+
+
+def cmd_install(path: str, defensive: bool = False) -> int:
+    """Start at logon via the Startup folder (no admin rights, works on Windows 7); backup via schtasks.
+    DEFENSIVE: started at logon, the program leaves the laser board alone ('run --defensive')."""
     if sys.platform != "win32":
         sys.exit("install only works on the laser PC (Windows)")
     cfg = load(path)
     _remove_old_install()
     try:
-        data = autostart_script(cfg.path).encode("oem")
+        data = autostart_script(cfg.path, defensive).encode("oem")
     except UnicodeEncodeError:
         sys.exit("The program's folder %s has characters a batch file cannot hold: move the folder "
                  "(e.g. to C:\\SickShitServer) and run install again." % program_dir())
     with open(_startup_file(), "wb") as f:
         f.write(data)
     print("Starts at logon of %s: %s" % (os.environ.get("USERNAME", "this user"), _startup_file()))
+    if defensive:
+        print("Defensive: the laser is not connected at logon, SIC Laser PC can use it. "
+              "Connect at the station (Verbinden) once SIC Laser PC is closed.")
     b = cfg.v["backup"]
     if b["dir"]:
         tr = subprocess.list2cmdline(self_command("backup", "--config", cfg.path))
@@ -723,6 +830,8 @@ MENU_TEXT = {
            "need_setup": "Noch nicht eingerichtet: zuerst 1 wählen.", "header_path": "Pfad zu MarkEzdDll.h oder MarkEzd.h",
            "ezd": "Pfad zu einer .ezd-Datei für ein PROBETEIL (leer = Testdatei erzeugen lassen)",
            "obj": "Name eines Textobjekts darin (leer = Text nicht ändern)", "text": "Text zum Markieren [SMOKE-01]",
+           "defensive": "Defensiv starten? Der Laser wird beim Anmelden NICHT verbunden, SIC Laser PC kann "
+                        "ihn benutzen;\nverbunden wird erst an der Station (Verbinden). j = ja, n = nein [n]",
            "lang": "Sprache / Language: d = Deutsch, e = English [d]"},
     "en": {"title": "SickShitServer %s – laser marking portal SIC XLbox", "setup": "First-time setup (settings, admin)",
            "start": "Start the portal", "check": "Check: DLL, settings, what is still unclear",
@@ -733,6 +842,8 @@ MENU_TEXT = {
            "need_setup": "Not set up yet: choose 1 first.", "header_path": "Path to MarkEzdDll.h or MarkEzd.h",
            "ezd": "Path to an .ezd file for a SCRAP PART (empty = let it create a test file)",
            "obj": "Name of a text object in it (empty = do not change text)", "text": "Text to mark [SMOKE-01]",
+           "defensive": "Start defensively? The laser is NOT connected at logon, SIC Laser PC can use it;\n"
+                        "it is connected at the station (Connect). y = yes, n = no [n]",
            "lang": "Language: d = Deutsch, e = English [d]"},
 }
 
@@ -792,7 +903,7 @@ def menu(path: str) -> None:
                         args += ["--text-object", obj, "--text", _ask(t["text"]) or "SMOKE-01"]
                 cmd_smoke(path, args)
             elif choice == "7":
-                cmd_install(path)
+                cmd_install(path, defensive=_ask(t["defensive"]).lower()[:1] in ("j", "y"))
             elif choice == "8":
                 cmd_uninstall()
             elif choice == "9":
@@ -869,6 +980,10 @@ def _main(raw: List[str]) -> None:
             sp.add_argument("--plan", help="update\\plan.json, written by the portal")
             sp.add_argument("--recover", metavar="FOLDER", help="put the program files of FOLDER back after a "
                             "swap that was cut off (update\\recover.cmd)")
+        if name in ("run", "agent", "install"):
+            sp.add_argument("--defensive", action="store_true",
+                            help="do not open the laser board until someone connects at the station "
+                                 "(SIC Laser PC can use the laser); install: start at logon that way")
         if name == "init":
             sp.add_argument("--admin-user", help="create this admin without asking (installers, tests)")
             sp.add_argument("--admin-password")
@@ -899,16 +1014,16 @@ def _main(raw: List[str]) -> None:
         code = cmd_check(path)
         sys.exit(code)
     elif args.cmd == "run":
-        if cmd_run(path):
-            _restart_self("run", "--config", path)
+        if cmd_run(path, defensive=args.defensive):  # a restart stays defensive
+            _restart_self("run", "--config", path, *([DEFENSIVE_FLAG] if args.defensive else []))
     elif args.cmd == "agent":
         cfg = load(path)
-        run_agent(cfg)
+        run_agent(cfg, defensive=args.defensive)
     elif args.cmd == "portal":
         cfg = load(path)
         setup_logging(cfg, "portal")
         _lock = _take_instance_lock(cfg)  # noqa: F841 - held until the program ends
-        if run_portal(cfg):
+        if run_portal(cfg, console=find_console(cfg)):
             _restart_self("portal", "--config", path)
     elif args.cmd == "apply-update":
         from .updater import apply, recover
@@ -923,7 +1038,7 @@ def _main(raw: List[str]) -> None:
         print(result.get("message", ""), flush=True)
         sys.exit(0 if result.get("ok") else 1)
     elif args.cmd == "install":
-        sys.exit(cmd_install(path))
+        sys.exit(cmd_install(path, defensive=args.defensive))
     elif args.cmd == "uninstall":
         sys.exit(cmd_uninstall())
     elif args.cmd == "backup":

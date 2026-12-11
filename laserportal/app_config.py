@@ -72,6 +72,9 @@ DEFAULTS: Dict = {
         "mark_timeout_s": 600.0,
         "_timeouts": "A DLL call longer than call_timeout_s counts as a hang; mark_timeout_s is the longest mark.",
         "auto_connect": True,
+        "_auto_connect": "true = the agent connects to the laser board when it starts. Started with "
+                         "'run --defensive' (menu 7, defensive autostart) it never does: the board is left "
+                         "to SIC Laser PC until someone presses Verbinden at the station.",
         "pen_adjust": False,
         "_pen_adjust": "UNCLEAR: true = power, speed, frequency and loops may be changed for a run at the station, "
                        "within the ranges set per template, and pens switched off for a run. Only after the smoke "
@@ -167,6 +170,10 @@ DEFAULTS: Dict = {
         "_mdns_name": "Office PCs open http://sickshitserver.local (the program announces the name on the LAN; "
                       "Windows 10/11, Mac, phones; not Windows 7). Empty = off. The PC's own name works as well.",
         "open_browser": True,
+        "hide_console": True,
+        "_hide_console": "true = the program's terminal (console window) is hidden while the portal runs; the "
+                         "tray icon's menu (next to the clock) shows it again. false = it stays open. "
+                         "Everything it shows is on the Logs page either way.",
         "session_hours": 12.0,
         "ssl_certfile": None,
         "ssl_keyfile": None,

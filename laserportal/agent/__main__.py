@@ -98,7 +98,11 @@ def run(cfg: AgentConfig) -> None:
         raise SystemExit("agent port %d is in use (%s): is SickShitServer already running? "
                          "The laser board was not touched." % (cfg.port, e))
     controller = build(cfg)
-    if cfg.auto_connect:
+    controller.defensive = bool(cfg.defensive)
+    if cfg.defensive or not cfg.auto_connect:
+        logging.warning("not connecting at start (%s): the laser board is not touched until someone "
+                        "connects at the station", "defensive start" if cfg.defensive else "laser.auto_connect is off")
+    elif cfg.auto_connect:
         try:
             controller.connect()
         except AgentError as e:

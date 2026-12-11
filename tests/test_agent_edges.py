@@ -103,6 +103,33 @@ def test_red_light_pass_that_fails_on_stop_leaves_error_not_loaded(make):
         c.shutdown()
 
 
+def test_red_light_stop_waits_for_a_fault_that_is_being_set(make, monkeypatch):
+    """The pass's own callback has taken the fault but not set it yet when Stop looks: Stop must
+    wait for it and answer Error, not Loaded (it used to depend on which thread was faster)."""
+    c, d = make()
+    load(c)
+    go = threading.Event()
+
+    def failing_pass(mode="frame", entity=None):
+        go.wait(5)
+        raise DriverError("lmc1_RedLightMark", 9, "simulated")
+
+    real_fault = c._fault
+
+    def slow_fault(*a):
+        time.sleep(0.3)  # the callback thread is slow: the stopping thread gets there meanwhile
+        real_fault(*a)
+
+    monkeypatch.setattr(c, "_fault", slow_fault)
+    d.red_light_once = failing_pass
+    d.stop_mark = go.set
+    c.preview_start()
+    time.sleep(0.05)
+    st = c.preview_stop()
+    assert st["state"] == S.ERROR and c.job is None
+    c.shutdown()
+
+
 def test_slow_template_job_is_not_a_hang(make):
     c, d = make(call_timeout=0.4)
     slow = d.text_objects

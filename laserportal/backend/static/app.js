@@ -4876,6 +4876,12 @@ Object.assign(T.de, {
   setSearchShort: "Findet MarkEzd.dll und liest den SDK-Header – übernommen wird erst beim Speichern.",
   pickFolder: "Ordner wählen …", pickTitle: "Ordner wählen", pickUp: "Eine Ebene höher", pickThis: "Diesen Ordner wählen",
   pickDrives: "Laufwerke", pickEmpty: "Keine Unterordner.", pickHasDll: "enthält MarkEzd.dll", pickMore: "{n} weitere nicht gezeigt",
+  asTitle: "autostart", asLabel: "Beim Anmelden", asUser: "Windows-Konto", asSave: "Übernehmen",
+  "as.off": "Aus", "as.normal": "Beim Anmelden starten, Laser verbinden", "as.defensive": "Beim Anmelden starten, Laser nicht verbinden (defensiv)",
+  "asShort.off": "aus", "asShort.normal": "an, Laser wird verbunden", "asShort.defensive": "an, defensiv", "asShort.other": "anderer Start",
+  asOther: "Im Autostart-Ordner steht ein anderer Start; „Übernehmen“ ersetzt ihn.",
+  asHint: "Gilt ab der nächsten Windows-Anmeldung. Defensiv: SIC Laser PC kann den Laser benutzen, verbunden wird an der Station.",
+  asUnavailable: "Nur im installierten Programm unter Windows.",
   upTitle: "Programm-Update", upCurrent: "Diese Version", upCheck: "Nach Updates suchen", upChecking: "Frage GitHub …",
   upLatest: "Neueste auf GitHub", upUpToDate: "aktuell", upNew: "neu", upInstall: "Installieren", upBack: "Zurück zu {v}",
   upSwitch: "Wechseln zu {v}", upReleases: "Versionen auf GitHub", upKept: "Frühere Versionen auf diesem PC", upNoKept: "Noch keine – die laufende Version wird beim ersten Update hier aufbewahrt.",
@@ -4903,6 +4909,12 @@ Object.assign(T.en, {
   setSearchShort: "Finds MarkEzd.dll and reads the SDK header – nothing changes until you save.",
   pickFolder: "Choose folder …", pickTitle: "Choose a folder", pickUp: "One level up", pickThis: "Choose this folder",
   pickDrives: "Drives", pickEmpty: "No subfolders.", pickHasDll: "holds MarkEzd.dll", pickMore: "{n} more not shown",
+  asTitle: "autostart", asLabel: "At logon", asUser: "Windows account", asSave: "Apply",
+  "as.off": "Off", "as.normal": "Start at logon, connect the laser", "as.defensive": "Start at logon, do not connect the laser (defensive)",
+  "asShort.off": "off", "asShort.normal": "on, laser is connected", "asShort.defensive": "on, defensive", "asShort.other": "another start",
+  asOther: "The Startup folder holds another start; Apply replaces it.",
+  asHint: "Takes effect at the next Windows logon. Defensive: SIC Laser PC can use the laser; connecting is done at the station.",
+  asUnavailable: "Only in the installed program on Windows.",
   upTitle: "Program update", upCurrent: "This version", upCheck: "Check for updates", upChecking: "Asking GitHub …",
   upLatest: "Latest on GitHub", upUpToDate: "up to date", upNew: "new", upInstall: "Install", upBack: "Back to {v}",
   upSwitch: "Switch to {v}", upReleases: "Versions on GitHub", upKept: "Earlier versions on this PC", upNoKept: "None yet – the running version is kept here at the first update.",
@@ -5012,6 +5024,7 @@ async function viewSettings() {
     <div class="card"><div class="head"><h2>${t("setSearch")}</h2><span class="muted">${t("setSearchShort")}</span>
       <button id="search" class="primary" title="${esc(t("setSearchHint"))}">${t("setSearchBtn")}</button></div><div id="found" class="found"></div></div>
     ${s.sections.map(section).join("")}
+    <div class="card" id="autost"></div>
     <div class="savebar"><button id="save" class="primary" ${s.can_save ? "" : "disabled"}>${t("setSave")}</button>
       <button id="restart" ${s.can_restart ? "" : "disabled"}>${t("setRestart")}</button>
       ${s.can_save ? `<span class="muted" title="${esc(s.path)}">${t("setFile")}: ${esc(s.path)}</span>` : `<span class="err">${t("setOnlyStation")}</span>`}</div>
@@ -5032,6 +5045,7 @@ async function viewSettings() {
   loadChecks();
   $("#recheck").onclick = loadChecks;
   updateCard();
+  autostartCard();
   if ($("#reportTest")) $("#reportTest").onclick = run(async () => {
     const r = await api("POST", "/api/settings/report-test");
     toast(`${t("setReportSent")} ${r.sent_to}` + (r.failed.length ? ` – ${t("setReportFailed")}: ${r.failed.join("; ")}` : ""),
@@ -5099,6 +5113,33 @@ async function viewSettings() {
       setTimeout(wait, 1000);
     };
     setTimeout(wait, 2500);
+  });
+}
+
+/* Settings > Autostart: start at logon of this Windows account; defensive = without connecting the laser. */
+async function autostartCard() {
+  const box = $("#autost");
+  if (!box) return;
+  const here = current;
+  let a;
+  try { a = await api("GET", "/api/autostart"); }
+  catch (e) { box.innerHTML = `<h2>${t("asTitle")}</h2><p class="err">${esc(e.message)}</p>`; return; }
+  if (left(here) || !$("#autost")) return;
+  // A section like the settings' own (laser, station, ...): closed until opened, open after a change.
+  const wasOpen = !!box.querySelector("details[open]");
+  const frame = (count, body) => `<details ${wasOpen ? "open" : ""}><summary><h2>${t("asTitle")}</h2>
+      <span class="count">${count}</span></summary>${body}</details>`;
+  if (!a.available) { box.innerHTML = frame("", `<div class="ro">${t("asUnavailable")}</div>`); return; }
+  const opt = (m) => `<option value="${m}" ${a.mode === m ? "selected" : ""}>${t("as." + m)}</option>`;
+  box.innerHTML = frame(t("asShort." + a.mode), `<div class="sgrid"><div class="sitem wide">
+      <label title="${esc(t("asHint"))}">${t("asLabel")}</label>
+      <div class="withbtn"><select id="asMode" ${a.can_change ? "" : "disabled"}>${["off", "normal", "defensive"].map(opt).join("")}</select>
+        <button type="button" id="asSave" ${a.can_change ? "" : "disabled"}>${t("asSave")}</button></div>
+      <div class="note">${a.mode === "other" ? `<span class="err">${t("asOther")}</span> ` : ""}${t("asHint")}${a.user ? ` ${t("asUser")}: ${esc(a.user)}.` : ""}</div></div></div>`);
+  $("#asSave").onclick = run(async () => {
+    const r = await api("PUT", "/api/autostart", { mode: $("#asMode").value });
+    toast(`Autostart: ${t("asShort." + r.mode)}`, 7000);
+    await autostartCard();
   });
 }
 

@@ -1,4 +1,5 @@
-"""Notification-area (system tray) icon for the running server: open the portal, restart, end.
+"""Notification-area (system tray) icon for the running server: open the portal, show or hide the
+terminal (console window), restart, end.
 
 Plain Win32 through ctypes, no extra packages: it has to run in 32-bit Python 3.8 on Windows 7
 inside the PyInstaller exe. The icon lives in its own thread with its own message loop; the menu
@@ -17,10 +18,12 @@ log = logging.getLogger("laserportal.tray")
 
 TEXT = {
     "de": {"open": "Portal öffnen", "restart": "Neu starten", "quit": "Beenden",
+           "show_console": "Terminal anzeigen", "hide_console": "Terminal ausblenden",
            "ask_restart": "%s neu starten?\n\nEin laufender Markiervorgang wird abgebrochen.",
            "ask_quit": "%s beenden?\n\nDas Portal ist danach nicht mehr erreichbar, "
                        "ein laufender Markiervorgang wird abgebrochen."},
     "en": {"open": "Open the portal", "restart": "Restart", "quit": "End",
+           "show_console": "Show the terminal", "hide_console": "Hide the terminal",
            "ask_restart": "Restart %s?\n\nA mark in progress is cancelled.",
            "ask_quit": "End %s?\n\nThe portal is no longer reachable afterwards; a mark in progress is cancelled."},
 }
@@ -39,7 +42,8 @@ MB_YESNO, MB_ICONQUESTION, MB_DEFBUTTON2, MB_SETFOREGROUND, MB_TOPMOST = 0x4, 0x
 IDYES = 6
 IDI_APPLICATION = 32512
 IMAGE_ICON, LR_LOADFROMFILE, SM_CXSMICON = 1, 0x10, 49
-CMD_OPEN, CMD_RESTART, CMD_QUIT = 1, 2, 3
+CMD_OPEN, CMD_RESTART, CMD_QUIT, CMD_CONSOLE = 1, 2, 3, 4
+SW_HIDE, SW_SHOW, SW_RESTORE = 0, 5, 9
 ICON_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backend", "static", "favicon.ico")
 
 LRESULT = ctypes.c_ssize_t
@@ -93,6 +97,11 @@ def _api():
         (u.LoadImageW, [W.HINSTANCE, W.LPCWSTR, W.UINT, ctypes.c_int, ctypes.c_int, W.UINT], W.HANDLE),
         (u.GetSystemMetrics, [ctypes.c_int], ctypes.c_int),
         (u.MessageBoxW, [W.HWND, W.LPCWSTR, W.LPCWSTR, W.UINT], ctypes.c_int),
+        (u.ShowWindow, [W.HWND, ctypes.c_int], W.BOOL),
+        (u.IsWindowVisible, [W.HWND], W.BOOL),
+        (u.IsIconic, [W.HWND], W.BOOL),
+        (k.GetConsoleWindow, [], W.HWND),
+        (k.GetConsoleProcessList, [ctypes.POINTER(W.DWORD), W.DWORD], W.DWORD),
         (s.ExtractIconW, [W.HINSTANCE, W.LPCWSTR, W.UINT], W.HICON),
         (s.Shell_NotifyIconW, [W.DWORD, ctypes.POINTER(NOTIFYICONDATAW)], W.BOOL),
         (k.GetModuleHandleW, [W.LPCWSTR], W.HMODULE),
@@ -111,17 +120,66 @@ def windows_language() -> str:
         return "en"
 
 
+class Console:
+    """The terminal (console window) this program writes to: hidden while the server runs, shown
+    again from the tray menu. Everything it shows is in the log folder as well (NAME-console.log).
+
+    own: no other program shares the window (started by a double-click or the Startup file, not
+    typed into a command prompt): only then is it hidden without being asked.
+    """
+
+    def __init__(self, hwnd, user32, own: bool):
+        self.hwnd, self.u, self.own = hwnd, user32, own
+        self.visible = bool(user32.IsWindowVisible(hwnd))
+
+    @classmethod
+    def find(cls) -> Optional["Console"]:
+        """None without a console window (not Windows, started without one). Never raises."""
+        if sys.platform != "win32":
+            return None
+        try:
+            u, _s, k = _api()
+            hwnd = k.GetConsoleWindow()
+            if not hwnd:
+                return None
+            pids = (W.DWORD * 16)()
+            return cls(hwnd, u, k.GetConsoleProcessList(pids, 16) == 1)
+        except Exception as e:  # noqa: BLE001 - the server runs with its window shown
+            log.debug("console window not found: %s", e)
+            return None
+
+    def hide(self) -> None:
+        # Twice: Windows ignores the first ShowWindow of a program that was started with a window
+        # state (the Startup file's "start /min", a shortcut set to minimised).
+        self.u.ShowWindow(self.hwnd, SW_HIDE)
+        self.u.ShowWindow(self.hwnd, SW_HIDE)
+        self.visible = False
+
+    def show(self) -> None:
+        self.u.ShowWindow(self.hwnd, SW_SHOW)
+        if self.u.IsIconic(self.hwnd):  # started minimised by the Startup file
+            self.u.ShowWindow(self.hwnd, SW_RESTORE)
+        self.u.SetForegroundWindow(self.hwnd)
+        self.visible = True
+
+    def toggle(self) -> None:
+        self.hide() if self.visible else self.show()
+
+
 class TrayIcon:
-    """One icon with the menu Open / Restart / End. start() returns once the icon is shown."""
+    """One icon with the menu Open / Show the terminal / Restart / End. start() returns once the
+    icon is shown. CONSOLE: the program's console window (Console), or None for no such menu item."""
 
     CLASS_NAME = "SickShitServerTray"
 
     def __init__(self, app_name: str, tooltip: str, on_open: Callable[[], None],
-                 on_restart: Callable[[], None], on_quit: Callable[[], None], lang: Optional[str] = None):
+                 on_restart: Callable[[], None], on_quit: Callable[[], None], lang: Optional[str] = None,
+                 console: Optional[Console] = None):
         if sys.platform != "win32":
             raise RuntimeError("the tray icon needs Windows")
         self.app_name, self.tooltip = app_name, tooltip[:127]
         self.on_open, self.on_restart, self.on_quit = on_open, on_restart, on_quit
+        self.console = console
         self.t = TEXT[lang or windows_language()]
         self.hwnd = None
         self.msg_taskbar_created = None  # set after CreateWindowExW, which already calls _proc
@@ -235,6 +293,9 @@ class TrayIcon:
         menu = self.u.CreatePopupMenu()
         try:
             self.u.AppendMenuW(menu, MF_STRING, CMD_OPEN, self.t["open"])
+            if self.console is not None:
+                self.u.AppendMenuW(menu, MF_STRING, CMD_CONSOLE,
+                                   self.t["hide_console" if self.console.visible else "show_console"])
             self.u.AppendMenuW(menu, MF_SEPARATOR, 0, None)
             self.u.AppendMenuW(menu, MF_STRING, CMD_RESTART, self.t["restart"])
             self.u.AppendMenuW(menu, MF_STRING, CMD_QUIT, self.t["quit"])
@@ -259,6 +320,8 @@ class TrayIcon:
     def _do(self, cmd: int) -> None:
         if cmd == CMD_OPEN:
             self.on_open()
+        elif cmd == CMD_CONSOLE and self.console is not None:
+            self.console.toggle()
         elif cmd == CMD_RESTART and self._ask("ask_restart"):
             log.warning("restart chosen in the tray menu")
             self.on_restart()

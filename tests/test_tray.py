@@ -67,6 +67,100 @@ def test_icon_appears_and_goes_away():
     assert not tray._thread.is_alive()
 
 
+class FakeConsole:
+    def __init__(self, own=True, visible=True):
+        self.own, self.visible, self.calls = own, visible, []
+
+    def hide(self):
+        self.calls.append("hide")
+        self.visible = False
+
+    def show(self):
+        self.calls.append("show")
+        self.visible = True
+
+    def toggle(self):
+        self.hide() if self.visible else self.show()
+
+
+@windows
+def test_tray_menu_shows_and_hides_the_terminal():
+    from laserportal.tray import CMD_CONSOLE, TrayIcon
+
+    console = FakeConsole(visible=False)
+    tray = TrayIcon("SickShitServer", "t", lambda: None, lambda: None, lambda: None, lang="en", console=console)
+    tray._do(CMD_CONSOLE)  # "Show the terminal": no question asked
+    assert console.calls == ["show"] and console.visible
+    tray._do(CMD_CONSOLE)  # now "Hide the terminal"
+    assert console.calls == ["show", "hide"]
+    TrayIcon("SickShitServer", "t", lambda: None, lambda: None, lambda: None, lang="en")._do(CMD_CONSOLE)  # none
+
+
+@windows
+def test_console_window_is_found_or_none():
+    from laserportal.tray import Console
+
+    c = Console.find()  # with or without a console window: never raises
+    assert c is None or (c.hwnd and c.own in (True, False))
+
+
+@windows
+@pytest.mark.parametrize("own,hidden", [(True, True), (False, False)])
+def test_own_console_is_hidden_once_the_server_listens(monkeypatch, own, hidden):
+    """Hidden only when the window is this program's alone, and only with a tray icon to get it back."""
+    import laserportal.tray as tray_mod
+
+    made = {}
+
+    class FakeTray:
+        def __init__(self, *a, console=None, **k):
+            made.update(quit=a[4], console=console)
+
+        def start(self):
+            return self
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(tray_mod, "TrayIcon", FakeTray)
+    console = FakeConsole(own=own)
+    port = free_port()
+    url = "http://127.0.0.1:%d" % port
+    t = threading.Thread(target=lambda: launcher.serve(tiny_app, "127.0.0.1", port, url, log_level="warning",
+                                                       console=console))
+    t.start()
+    wait_http(url)
+    assert made["console"] is console  # the menu item is there either way
+    assert (console.calls == ["hide"]) is hidden
+    made["quit"]()
+    t.join(15)
+    assert not t.is_alive()
+    assert console.calls == (["hide"] if hidden else [])  # ended from the tray: not shown again
+
+
+@windows
+def test_console_is_not_hidden_when_the_port_is_taken_or_without_tray(monkeypatch):
+    import laserportal.tray as tray_mod
+
+    console = FakeConsole()
+
+    class FakeTray:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            return self
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(tray_mod, "TrayIcon", FakeTray)
+    monkeypatch.setattr(launcher, "listen_sockets", lambda *a, **k: (_ for _ in ()).throw(OSError(10048, "in use")))
+    with pytest.raises(SystemExit):
+        launcher.serve(tiny_app, "127.0.0.1", 80, "http://127.0.0.1", console=console)
+    assert console.calls == []  # the message must be seen
+
+
 @windows
 @pytest.mark.parametrize("choice,restart", [("quit", False), ("restart", True)])
 def test_tray_stops_the_server(monkeypatch, choice, restart):
@@ -76,7 +170,7 @@ def test_tray_stops_the_server(monkeypatch, choice, restart):
     made = {}
 
     class FakeTray:
-        def __init__(self, app_name, tooltip, on_open, on_restart, on_quit, lang=None):
+        def __init__(self, app_name, tooltip, on_open, on_restart, on_quit, lang=None, console=None):
             made.update(name=app_name, tooltip=tooltip, restart=on_restart, quit=on_quit)
 
         def start(self):

@@ -13,9 +13,16 @@ sickshitserver.exe DOPPELKLICKEN - es öffnet sich ein Menü:
   6  Smoke-Test             Meilenstein 1, Schritt B (SIC Laser PC zu, Tür zu, Probeteil)
   2  Portal starten         Browser öffnet http://127.0.0.1
   7  Autostart              danach startet das Portal bei jeder Anmeldung von selbst
+                            "Defensiv starten?" mit j: der Laser wird beim Anmelden NICHT
+                            verbunden, SIC Laser PC kann ihn wie gewohnt benutzen; verbunden
+                            wird erst an der Station mit "Verbinden" (SIC Laser PC vorher zu)
+                            Später umstellen: im Portal unter Einstellungen > Autostart
   9  Demo                   ausprobieren ohne Laser (Benutzer op / operator-demo)
 
 Im Alltag ist nichts davon nötig: nach 7 läuft alles im Browser.
+Das schwarze Fenster (Terminal) wird ausgeblendet, sobald das Portal läuft. Wieder
+anzeigen: Rechtsklick auf das Symbol neben der Uhr > "Terminal anzeigen". Dort auch
+"Neu starten" und "Beenden". Was im Fenster steht, zeigt auch die Seite Protokolle.
 
 Andere PCs im Netz öffnen http://sickshitserver.local (Windows 7: http://<PC-Name>).
 Warteschlange und Verlauf gehen von überall, markieren nur am Laser-PC selbst.

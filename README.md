@@ -62,7 +62,9 @@ steps; the smoke test asks for its inputs. No command line needed.
 | `sickshitserver.exe check` | finds `MarkEzd.dll`, checks it is 32-bit, ports, users; lists what is still unclear |
 | `sickshitserver.exe check-header F` / `smoke-test …` | milestone 1 (DLL folder taken from the settings) |
 | `sickshitserver.exe run` | agent + portal; restarts the agent if it ends; opens the browser |
+| `sickshitserver.exe run --defensive` | the same, but the laser board is not opened until someone connects at the station |
 | `sickshitserver.exe install` / `uninstall` | start at logon (Startup folder, no admin rights) and nightly backup |
+| `sickshitserver.exe install --defensive` | start at logon with `run --defensive` (menu 7 asks) |
 | `sickshitserver.exe demo` | simulated laser with sample orders |
 
 **Everything still unclear about the machine is a setting in `sickshitserver.json`**, each with a
@@ -96,6 +98,39 @@ versions are kept. Run from source, the card only shows what there is.
 Releases: `python packaging/make_public.py <checkout of sicksicksick>` writes the public tree (no
 EzCad2 DLL, no vendor manuals); commit, push, publish a release `v<version>` there and its CI
 attaches the zip. The first version with the updater (0.8.0) is installed by hand.
+
+## Hidden terminal and defensive autostart (0.8.15)
+
+**The terminal is hidden while the portal runs.** Once the tray icon is there and the port is the
+program's, its console window is hidden; the tray icon's menu (right-click, next to the clock) has
+**Terminal anzeigen / Show the terminal** and, while it shows, **Terminal ausblenden**. Nothing is
+lost while it is hidden: everything it shows is on the Logs page (`portal-console.log`,
+`agent-console.log`).
+
+- Only a window that is the program's alone is hidden by itself (double-click, Startup file); typed
+  into a command prompt, that window stays, and the menu item still hides and shows it.
+- A start that fails (port taken, settings) is never hidden; an error that ends the server shows
+  the window again.
+- `station.hide_console` = `false` keeps the window open.
+- Windows 11 with Windows Terminal as the console: the window is minimised to the taskbar instead
+  of hidden (Windows Terminal turns "hide" into "minimise").
+- A shown window still ends the program when it is closed: hide it with the menu.
+
+**Defensive autostart: the laser stays with SIC Laser PC.** `install --defensive` (menu 7, answer
+*j*) writes the Startup file with `run --defensive`. Started that way, the agent does not open the
+laser board, whatever `laser.auto_connect` says, and not when the agent is started again after it
+ended: SIC Laser PC can be opened and used as before the portal was installed. The portal runs
+(orders, templates, queue, history); the station says the laser is not connected and shows **Verbinden**.
+To laser with the portal: close SIC Laser PC, press **Verbinden** (operators can, at the station).
+A restart from the tray or the Settings screen and a program update keep the defensive start; a
+Startup file written again by a newer version stays defensive. `install` without `--defensive`
+(menu 7, answer *n*) goes back to connecting at the start.
+
+**Autostart on the Settings screen.** Settings → **Autostart** shows what happens at logon of the
+Windows account the portal runs under and changes it: off, start and connect the laser, or start
+defensively. Admins only, changed only at the laser PC, logged in the change log, in effect from
+the next logon. It writes or removes the Startup file; the nightly backup task and the firewall
+rules are still set up by `install` (menu 7).
 
 ## Stability and usability review (0.8.14)
 

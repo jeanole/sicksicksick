@@ -295,5 +295,92 @@ def test_autostart_file_quotes_every_word_and_calls_the_recovery(monkeypatch):
     lines = launcher.autostart_script(r"C:\R&D\Laser(alt)\100%.json").split("\r\n")
     assert lines[:3] == ["@echo off", r'cd /d "C:\R&D\Laser(alt)"',
                          r'if exist "update\recover.cmd" call "update\recover.cmd"']
-    assert lines[3] == (r'start "SickShitServer" "C:\R&D\Laser(alt)\sickshitserver.exe" "run" "--config" '
+    assert lines[3] == (r'start "SickShitServer" /min "C:\R&D\Laser(alt)\sickshitserver.exe" "run" "--config" '
                         r'"C:\R&D\Laser(alt)\100%%.json"')
+    defensive = launcher.autostart_script(r"C:\R&D\Laser(alt)\100%.json", defensive=True).split("\r\n")
+    assert defensive[:3] == lines[:3] and defensive[3] == lines[3] + ' "--defensive"'
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Startup folder is Windows only")
+@pytest.mark.parametrize("defensive", [False, True])
+def test_autostart_file_of_an_older_version_stays_defensive_or_not(tmp_path, monkeypatch, defensive):
+    exe, cfg = r"C:\Laser\sickshitserver.exe", r"C:\Laser\sickshitserver.json"
+    startup = tmp_path / "SickShitServer.cmd"
+    monkeypatch.setattr(launcher, "FROZEN", True)
+    monkeypatch.setattr(launcher.sys, "executable", exe)
+    monkeypatch.setattr(launcher, "program_dir", lambda: r"C:\Laser")
+    monkeypatch.setattr(launcher, "_startup_file", lambda name=launcher.APP_NAME: str(startup))
+    old = launcher.autostart_script(cfg, defensive).replace(" /min", "")  # as 0.8.14 wrote the start line
+    startup.write_bytes(old.encode("oem"))
+    assert launcher.refresh_autostart(cfg) is True
+    assert startup.read_bytes() == launcher.autostart_script(cfg, defensive).encode("oem")
+    assert launcher.refresh_autostart(cfg) is False  # nothing to do the second time
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Startup folder is Windows only")
+def test_autostart_file_is_written_and_removed_by_mode(tmp_path, monkeypatch):
+    from laserportal.app_config import AppConfig
+
+    exe = r"C:\Laser\sickshitserver.exe"
+    startup = tmp_path / "Startup" / "SickShitServer.cmd"
+    settings = str(tmp_path / "sickshitserver.json")
+    AppConfig.write_default(settings)
+    monkeypatch.setattr(launcher, "FROZEN", True)
+    monkeypatch.setattr(launcher.sys, "executable", exe)
+    monkeypatch.setattr(launcher, "program_dir", lambda: r"C:\Laser")
+    monkeypatch.setattr(launcher, "_startup_file", lambda name=launcher.APP_NAME: str(startup))
+    assert launcher.autostart_mode(settings) == "off"
+    assert launcher.set_autostart(settings, "defensive") == "defensive"
+    assert startup.read_bytes() == launcher.autostart_script(settings, True).encode("oem")
+    assert launcher.set_autostart(settings, "normal") == "normal"
+    assert launcher.set_autostart(settings, "off") == "off" and not startup.exists()
+    with pytest.raises(ValueError):
+        launcher.set_autostart(settings, "sometimes")
+    startup.write_bytes(b'@echo off\r\nstart "Other" "C:\\x.exe"\r\n')
+    assert launcher.autostart_mode(settings) == "other"
+
+
+def test_defensive_start_never_opens_the_board(tmp_path, monkeypatch):
+    """'run --defensive': the agent starts without connecting, whatever laser.auto_connect says, and
+    says so in its status until someone connects."""
+    from laserportal.agent import __main__ as agent_main
+    from laserportal.agent.config import AgentConfig
+
+    cfg = AgentConfig()
+    cfg.driver, cfg.isolate_driver, cfg.host, cfg.port = "mock", False, "127.0.0.1", 0
+    cfg.log_dir, cfg.template_dir = str(tmp_path / "logs"), str(tmp_path / "templates")
+    cfg.auto_connect, cfg.defensive = True, True
+    seen = {}
+
+    class Server:
+        def __init__(self, config):
+            pass
+
+        def run(self, sockets=None):
+            c = seen["controller"]
+            seen["before"] = c.status()
+            c.connect()
+            seen["after"] = c.status()
+
+    real_build = agent_main.build
+    monkeypatch.setattr(agent_main, "build", lambda c: seen.setdefault("controller", real_build(c)))
+    monkeypatch.setattr(agent_main.uvicorn, "Server", Server)
+    monkeypatch.setattr(agent_main.crashreport, "capture_console", lambda *a, **k: None)
+    monkeypatch.setattr(agent_main.crashreport, "install", lambda *a, **k: None)
+    agent_main.run(cfg)
+    assert seen["before"]["state"] == "Offline" and seen["before"]["defensive"] is True
+    assert seen["after"]["state"] == "Idle" and seen["after"]["defensive"] is False
+
+
+def test_run_passes_defensive_on_to_the_agent_and_the_restart(monkeypatch):
+    calls = []
+    monkeypatch.setattr(launcher, "cmd_run", lambda path, defensive=False: calls.append(("run", defensive)) or True)
+    monkeypatch.setattr(launcher, "_restart_self", lambda *a: calls.append(a))
+    monkeypatch.setattr(launcher, "cmd_install", lambda path, defensive=False: calls.append(("install", defensive)) or 0)
+    launcher._main(["run", "--config", "x.json", "--defensive"])
+    assert calls[0] == ("run", True) and calls[1][-1] == "--defensive"
+    launcher._main(["run", "--config", "x.json"])
+    assert calls[2] == ("run", False) and "--defensive" not in calls[3]
+    with pytest.raises(SystemExit):
+        launcher._main(["install", "--config", "x.json", "--defensive"])
+    assert calls[4] == ("install", True)

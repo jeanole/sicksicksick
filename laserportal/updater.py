@@ -836,7 +836,8 @@ class Updater:
                 raise UpdateError(why)
             plan = {"kind": kind, "from": __version__, "to": version, "root": self.root, "source": source,
                     "pid": os.getpid(), "url": self.url, "by": user, "created_at": time.time(),
-                    "start": [os.path.join(self.root, EXE), "run", "--config", self.config_path],
+                    "start": [os.path.join(self.root, EXE), "run", "--config", self.config_path]
+                    + (["--defensive"] if os.environ.get("LASERPORTAL_DEFENSIVE") else []),  # stays defensive
                     "keep_versions": self.keep_versions, "db_backup": backup,
                     # versions before 0.8.0 have no /api/version: any answer from them counts
                     "expect_version": bool(parse_version(version) >= (0, 8, 0))}

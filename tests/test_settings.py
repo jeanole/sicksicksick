@@ -141,6 +141,44 @@ def test_settings_api_view_anywhere_change_only_at_the_laser_pc(env, settings_fi
     assert op.get("/api/settings").status_code == 403  # admins only
 
 
+def test_autostart_on_the_settings_screen(env, settings_file, tmp_path, monkeypatch):  # noqa: F811
+    """Off / normal / defensive, changed only at the laser PC; logged; not offered outside the exe."""
+    import sys
+
+    from laserportal import launcher
+
+    station = TestClient(create_app(env["portal"], env["auth"], ["testclient"], settings_path=settings_file))
+    office = TestClient(create_app(env["portal"], env["auth"], [], settings_path=settings_file))
+    for c in (station, office):
+        login(c, "admin", "admin-pass")
+    monkeypatch.setattr(launcher, "FROZEN", False)
+    assert station.get("/api/autostart").json()["available"] is False  # from source: not offered
+    assert station.put("/api/autostart", json={"mode": "normal"}).status_code == 409
+    if sys.platform != "win32":
+        return
+    startup = tmp_path / "Startup" / "SickShitServer.cmd"
+    monkeypatch.setattr(launcher, "FROZEN", True)
+    monkeypatch.setattr(launcher.sys, "executable", r"C:\Laser\sickshitserver.exe")
+    monkeypatch.setattr(launcher, "program_dir", lambda: r"C:\Laser")
+    monkeypatch.setattr(launcher, "_startup_file", lambda name=launcher.APP_NAME: str(startup))
+    a = office.get("/api/autostart").json()
+    assert a["available"] and a["mode"] == "off" and not a["can_change"]
+    assert office.put("/api/autostart", json={"mode": "defensive"}).status_code == 403
+    assert not startup.exists()
+    r = station.put("/api/autostart", json={"mode": "defensive"})
+    assert r.status_code == 200 and r.json() == {"mode": "defensive"}
+    assert b'"run" "--config"' in startup.read_bytes() and b'"--defensive"' in startup.read_bytes()
+    assert station.get("/api/autostart").json()["mode"] == "defensive"
+    assert station.put("/api/autostart", json={"mode": "normal"}).json() == {"mode": "normal"}
+    assert b"--defensive" not in startup.read_bytes()
+    assert station.put("/api/autostart", json={"mode": "bogus"}).status_code == 422
+    assert station.put("/api/autostart", json={"mode": "off"}).json() == {"mode": "off"}
+    assert not startup.exists()
+    with env["db"].connect() as conn:
+        rows = conn.execute("SELECT * FROM change_log").fetchall()
+    assert sum(1 for r in rows if "autostart" in tuple(str(x) for x in r)) == 3
+
+
 def test_restart_from_the_screen(env, settings_file):  # noqa: F811
     app = create_app(env["portal"], env["auth"], ["testclient"], settings_path=settings_file)
     c = TestClient(app)

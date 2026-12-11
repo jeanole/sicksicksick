@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -1216,6 +1217,49 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
             raise HTTPException(409, "the laser is marking: restart after the mark")
         threading.Timer(0.5, app.state.request_restart).start()  # answer first, then stop
         return {"restarting": True}
+
+    # -------------------------------------------------------------- autostart
+
+    def autostart_unavailable() -> Optional[str]:
+        from .. import launcher
+
+        if not settings_path:
+            return "no settings file"
+        if sys.platform != "win32" or not launcher.FROZEN:
+            return "only in the installed program on Windows (sickshitserver.exe)"
+        return None
+
+    @app.get("/api/autostart")
+    def autostart_get(request: Request, _u: Dict = Depends(role("admin"))):
+        """Whether the program starts at logon of this Windows account, and how."""
+        from .. import launcher
+
+        why = autostart_unavailable()
+        if why:
+            return {"available": False, "unavailable": why}
+        return {"available": True, "mode": launcher.autostart_mode(settings_path), "can_change": is_station(request),
+                "running_defensive": bool(os.environ.get(launcher.DEFENSIVE_ENV)),
+                "user": os.environ.get("USERNAME", "")}
+
+    @app.put("/api/autostart")
+    def autostart_set(body: Dict[str, Any], user: Dict = Depends(station_admin)):
+        """off / normal / defensive: the Startup file only (nightly backup and firewall: 'install')."""
+        from .. import launcher
+
+        why = autostart_unavailable()
+        if why:
+            raise HTTPException(409, why)
+        before = launcher.autostart_mode(settings_path)
+        try:
+            after = launcher.set_autostart(settings_path, str(body.get("mode") or ""))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        except OSError as e:
+            raise HTTPException(500, "autostart file not written: %s" % e)
+        if before != after:
+            with portal.db.connect() as conn:
+                log_change(conn, user["username"], "setting", "autostart", "value", before, after)
+        return {"mode": after}
 
     # -------------------------------------------------------------- program update
 

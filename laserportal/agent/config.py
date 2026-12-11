@@ -53,6 +53,9 @@ class AgentConfig:
     # Image names of SIC Laser PC. TODO: confirm the real .exe name on site.
     board_owner_processes: List[str] = field(default_factory=lambda: ["SIC Laser PC.exe", "EzCad2.exe", "EzCad.exe"])
     auto_connect: bool = True
+    # 'run --defensive': started without opening the board, so that SIC Laser PC can use the laser;
+    # the status says so until someone connects at the station.
+    defensive: bool = False
     call_timeout: float = 30.0               # a DLL call longer than this counts as a hang
     mark_timeout: float = 600.0              # longest single mark
     # Run the DLL in a child process that is killed when it hangs (risk table, section 11).
