@@ -286,6 +286,11 @@ class Controller:
         # Kept from job to job (the operator's choice); the object is cleared when a job is loaded.
         self._preview_mode = "frame"
         self._preview_entity: Optional[str] = None
+        # The red light's pass being drawn now and the last whole one ({"pass", "align", "mode",
+        # "entity"}; None before the first since the red light went on): the camera takes its
+        # pictures once a pass at the alignment it set has begun, rather than after a fixed time.
+        self._preview_drawing: Optional[Dict] = None
+        self._preview_shown: Optional[Dict] = None
 
         self.worker = Worker()
         self._lock = threading.RLock()
@@ -1113,7 +1118,9 @@ class Controller:
             "layout_supported": getattr(self.driver, "layout_supported", False),
             "red_light_modes": list(getattr(self.driver, "red_light_modes", ("frame",))),
             "entity_supported": bool(getattr(self.driver, "entity_supported", False)),
-            "preview": {"mode": self._preview_mode, "entity": self._preview_entity},
+            "preview": {"mode": self._preview_mode, "entity": self._preview_entity,
+                        "drawing": dict(self._preview_drawing) if self._preview_drawing and self.state == S.PREVIEW else None,
+                        "shown": dict(self._preview_shown) if self._preview_shown and self.state == S.PREVIEW else None},
             "board": None if self.board is None else dict(self.board),
             "require_laser_ready": self.require_laser_ready,
             "test_mode": self.test_mode,
@@ -2021,6 +2028,7 @@ class Controller:
             else:
                 switched = False
                 self._preview_stop.clear()
+                self._preview_drawing = self._preview_shown = None
                 self._set_state(S.PREVIEW)  # before the loop starts, so a fault is not overwritten
         if switched:
             self._emit({"type": "state", **self.status()})
@@ -2031,10 +2039,18 @@ class Controller:
         def loop():
             moved = False
             try:
+                passes = 0
                 while not self._preview_stop.is_set():
                     # Re-read every pass: the alignment may be nudged while the red light runs.
+                    # What this pass shows, taken before it starts (set_align may change it meanwhile:
+                    # then this pass is reported with the old alignment, never the other way round).
+                    shows = {"align": dict(job.align) if job is not None else None,
+                             "mode": self._preview_mode, "entity": self._preview_entity, "pass": passes + 1}
+                    self._preview_drawing = shows
+                    whole = True
                     for sl in (job.slots if job is not None and job.transformed else [None]):
                         if self._preview_stop.is_set():
+                            whole = False
                             break
                         if sl is not None:  # outline each plate's place in turn
                             if job.multi:
@@ -2052,6 +2068,9 @@ class Controller:
                             self.inputs = self.driver.read_inputs()
                         except DriverError:
                             pass
+                    if whole and not self._preview_stop.is_set():   # a pass cut short by the stop is no whole one
+                        passes += 1
+                        self._preview_shown = shows
             finally:
                 if moved:
                     try:

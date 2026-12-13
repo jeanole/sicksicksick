@@ -529,10 +529,24 @@ that read it; so is the assignment itself, every button press and every press no
 readings before and after each mark with the verdict, and (in the portal's log) what the station
 screen did with a START press, under the same press number.
 
-## Camera in the laser compartment (0.7.2)
+## Camera in the laser compartment (0.7.2; fixed to the housing since 0.8.16)
 
 A USB camera in the compartment gives a **live view**, once calibrated **puts the layout on the
-part** (x, y and angle), and as a separate function **checks the focus**. Design, limits, where to fix
+part** (x, y and angle), and as a separate function **checks the focus**.
+
+**Where it sits (`camera.mount`, 0.8.16).** `housing` (default, recommended): fixed to the housing,
+looking at the field from the side. Its picture never moves, which gives three things a camera on
+the head cannot: the **empty field** is taken once and holds for every part and template (plates are
+then found as what differs from it, so a jig or the table is never taken for one); a **knocked
+camera is noticed** (before every measurement the picture is compared with the one taken at
+calibration; moved by more than 2 pixels → refused, *calibrate again*); and the picture does not
+change while the column moves. A part lying higher looks larger to it: plates are found by their
+proportions (up to 1.5 × their size), and auto-align learns how much larger from how far the
+red-light frame moved for the step it was given, so it still lands within the tolerance. One picture
+of the two focus dots gives the distance but not the direction; the focus window adds it from the
+column's movement (*Richtige Richtung: weiter so* / *Falsche Richtung*). `head`: on the laser head, as
+designed first (below); the empty field is per template and at focus height, no check for a moved
+camera, the focus direction from one picture. Design, limits, where to fix
 the camera and what is still open: [`docs/superpowers/specs/2026-12-05-camera-design.md`](docs/superpowers/specs/2026-12-05-camera-design.md).
 **The camera is optional and does not exist yet**: with `camera.source: "off"` (the default) the
 portal is as before and shows none of this. Built and tested against the simulated laser and a drawn
@@ -566,17 +580,69 @@ camera picture (`sickshitserver.exe demo` shows it), not on the machine.
   nothing**. Taught once by an admin with a gauge block (*Fokus einlernen*: dots at focus, then the
   gauge on). Not while the red light is on: its frame is as red as the dots.
 - **Alignment and focus are separate.** Aligning does not change or need the height; the focus check
-  does not touch the alignment. The camera sits on the laser head, so its picture is only as
-  calibrated when the head is at focus height: **focus first, then align**. When the focus was
-  taught, the *Ausrichten* window adds a yellow note to a measurement taken out of focus (*Achtung,
-  nicht im Fokus: Kopf 2,4 mm ▲ hoch*), and a part that is not found then names the focus as a likely
-  reason. It is a note: the layout is aligned all the same, and without focus teaching nothing is said.
-- Limits for now: one part per run; the part needs contrast to the table; a part turned by 180° is
+  does not touch the alignment. A camera on the laser head (`mount: "head"`) is only as calibrated
+  when the head is at focus height: **focus first, then align**; a fixed camera does not care. When
+  the focus was taught, the *Ausrichten* window adds a yellow note to a measurement taken out of focus
+  (*Achtung, nicht im Fokus: Kopf 2,4 mm ▲ hoch*), and with the camera on the head a part that is not
+  found then names the focus as a likely reason. It is a note: the layout is aligned all the same, and
+  without focus teaching nothing is said.
+- Limits for now: one part per run; the part needs contrast to the table (or, with an empty field, to
+  it); a part turned by 180° is
   not noticed unless its outline shows it; the height is not moved by software (that needs relays
   across the column's switch).
 
+**Pictures of the red light, quickly (0.8.18).** The camera no longer waits a fixed time
+(`camera.settle_ms`) after the red light was switched on or moved. The agent tells, in its status
+(`preview.drawing`, `preview.shown`), which alignment the pass it draws now and its last whole pass
+have; the camera takes its pictures as soon as a pass at the alignment it set has begun. It then
+takes pictures one by one until two in a row add nothing to the outline gathered so far
+(`vision.RedGathering`; at most `frames` that show red light). A calibration that took 11 s in the
+demo takes about 5 s; with a 30 fps camera and a red-light pass of 50 ms about 2 s instead of 7.5 s.
+Measuring and auto-align take their pictures the same way. A slow red light (a large layout) is no
+longer taken in the middle of its move: the camera waits for it, however long the pass. `settle_ms`
+is used only with an agent older than 0.8.18, which does not tell.
+
+**Measure and auto-align, quickly (0.8.19).** Two pictures of the red light suffice when each shows
+the whole outline (the second adds nothing and shows nearly all of it by itself); a galvo caught
+part-way still gets pictures until the outline is whole. The picture without the red light no longer
+skips pictures nor waits when the red light was off already: the camera's last picture (at most
+0.25 s old) and the next two. In the demo (12 pictures a second) a measurement takes 0.5 s (1.9 s in
+0.8.17), auto-align with two steps 1.25 s (4.2 s); with a 30 fps camera 0.3 s and 0.7 s.
+
+**Logging and diagnostic pictures (0.8.17).** Everything the camera does is in `portal.log` (Logs page),
+logger `laserportal.camera`, so a refusal on the machine can be understood and the limits tuned
+afterwards:
+
+- Every action (calibrate, measure, auto-align, teach, empty field, focus teaching, position check)
+  gets a number: `camera #12 auto-align: ...`. Search for `#12` to see one action whole. It starts
+  with what it was asked (`start: by=op`), and ends with one line: `ok` / `refused` / `not-converged`
+  / `moved` / `error`, the message, the numbers behind a refusal as JSON, and where the time went
+  (`14 pictures 0.30 s, waiting for the red light 0.12 s, laser 0.03 s, analysis and rest 0.12 s`).
+- In between: each calibration place (where the frame was seen, how many pixels lit and how strongly,
+  or why not; how long until the red light drew there and how many pictures it took) and the fit with
+  the error per place; the position check (shift, how many patches
+  agree); what was looked for (plate size and scale range, empty field own / shared / none / stale,
+  target, focus); **every candidate of the plate search, taken or rejected and why** (size, shape),
+  with its size, scale, how far its sides are off, how filled it is; for a taught part the area
+  against the taught one, how far the outlines are apart, the turn and shift; for each step the frame
+  (where, size, lit pixels, strength), the part, how far off against the tolerance, the correction
+  in laser mm and the picture scale (from the plate or learned), the alignment before → after, and
+  how the scale was learned from the step.
+- The focus check (asked twice a second) writes a line only when what it tells the operator changes;
+  each reading is at DEBUG. The camera itself: first picture and its size after opening, pictures
+  per second when it closes.
+- **Pictures** (`camera.keep_pictures`): of an action that was refused, went wrong, did not reach the
+  tolerance or found the camera moved, the pictures it looked at (`off`, `on` = all red-light
+  pictures at once, `empty`, for the position check `now` and `calibrated`) and a `.json` with its
+  numbers and log lines, in the data folder under `logs\camera`, named
+  `<date>-<time>-<number>-<action>-<outcome>-*`; the newest 400 files are kept. `all` keeps them for
+  every action (for tuning), `off` none. Admins open them from any PC: Station → Kamera →
+  *Diagnosebilder* (`GET /api/camera/pictures`).
+
 | Rule | Where |
 | --- | --- |
+| Every camera action numbered, timed, its outcome and refusal numbers in one line; pictures kept for failures | `CameraStation._action`, `_keep`, `vision.VisionError.detail` |
+| Red-light pictures taken once the agent draws the frame at its new place, until the outline is whole; no fixed wait | `CameraStation._red_drawn`, `_on_frames`, `vision.RedGathering`, agent `status.preview.drawing/shown` |
 | One capture thread for all viewers; closes when nobody looks; a camera pulled out is retried | `backend/camera.py` |
 | Red light found by comparing with the picture without it; a bright part counts against its headroom | `backend/vision.py` (`red_rise`) |
 | Pixel → mm from the red light at nine places; a fit worse than 1 mm is refused | `CameraStation.calibrate`, `vision.fit_calibration` |
@@ -590,6 +656,10 @@ camera picture (`sickshitserver.exe demo` shows it), not on the machine.
 | Aligning out of focus: a note from the dots in the picture it takes anyway, never a condition | `CameraStation._focus_note`, `_prepare` |
 | Demo buttons for what is done by hand exist only with the drawn camera | `CameraStation.mock`, `camera_scene.Scene.demo` |
 | Calibration, targets and pictures in the database (in the backup), changes in the change log (without outlines and pictures) | `camera_data`, `CameraStation._put` |
+| Fixed camera: picture compared with the one from calibrating before every measurement, empty field and teaching; moved > 2 px: refused | `vision.picture_shift`, `CameraStation._check_position` |
+| Fixed camera: one empty field for every template without its own; plates found against it, by proportion up to 1.5 × their size | `CameraStation._empty_record`, `vision.find_plates(empty=, scale=)` |
+| A part lying higher: the correction in real mm, scaled by how far the frame moved for the last step | `CameraStation._learn_scale`, `_see_outline` |
+| Focus direction from the column's movement (the line through the last 1.5 s of readings) | `CameraStation._focus_trend` |
 
 ## sic-sniffer: what SIC Laser PC does with the board (0.6.3)
 

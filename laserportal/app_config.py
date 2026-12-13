@@ -130,6 +130,18 @@ DEFAULTS: Dict = {
         "device": 0,
         "_device": "Which USB camera: 0 = the first one Windows knows, 1 = the second, ... "
                    "(Station → Kamera → Kameras suchen lists them).",
+        "keep_pictures": "failures",
+        "_keep_pictures": "Pictures of camera actions, with their numbers, as files in the data folder's logs\\camera "
+                          "(the newest 400): failures = of a calibration, measurement or alignment that was refused, "
+                          "went wrong or did not reach the tolerance, and of a moved camera; all = of every action "
+                          "(for tuning); off = none. Admins can open them from any PC (Station → Kamera → "
+                          "Diagnosebilder). The log (portal.log) has the numbers of every action either way.",
+        "mount": "housing",
+        "_mount": "Where the camera is fixed. housing = to the housing, still (recommended): one picture of the empty "
+                  "field serves every part, plates are found against it, and a camera that was knocked is noticed "
+                  "before it aligns wrongly; the focus check finds the direction from the column's movement. head = "
+                  "on the laser head, moving with the column: the empty field is per template and taken at focus "
+                  "height, no check for a moved camera. A change needs a new calibration.",
         "width": 1280,
         "height": 720,
         "fps": 15,
@@ -144,8 +156,10 @@ DEFAULTS: Dict = {
                      "Windows a power of two in seconds: -6 = 1/64 s, -4 = 1/16 s): steadier measurements, because "
                      "the red light then does not darken the rest of the picture.",
         "settle_ms": 600,
-        "_settle_ms": "How long the camera waits after the red light was switched or moved before it takes its "
-                      "pictures: at least the time of one pass of the red-light frame.",
+        "_settle_ms": "Only for a laser agent older than 0.8.18, which does not tell when the red light draws at its "
+                      "new place: how long the camera then waits after the red light was switched or moved before it "
+                      "takes its pictures (at least the time of one pass of the red-light frame). A newer agent tells, "
+                      "and the camera takes its pictures as soon as the red light is there.",
         "tolerance_mm": 0.15,
         "tolerance_deg": 0.2,
         "_tolerance": "The layout counts as on the part when the red-light frame is no further than this from its "

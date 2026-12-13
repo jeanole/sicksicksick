@@ -2161,6 +2161,7 @@ Object.assign(T.de, {
   camTurnUnsure: "Das Teil sieht gedreht gleich aus: genommen wurde die Drehung, die der eingelernten Lage am nächsten ist.",
   camTeachBox: "Teil einlernen (Rohre, Behälter, runde Teile …)",
   camTeachWhy: "Für Teile, die keine Platte mit bekannter Größe sind: einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Danach findet die Kamera jedes Teil dieser Vorlage an seinem Umriss. Vorher den Fokus einstellen: sitzt die Kamera am Laserkopf, ändert sich ihr Bild mit der Höhe.",
+  camTeachWhyFixed: "Für Teile, die keine Platte mit bekannter Größe sind: einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Danach findet die Kamera jedes Teil dieser Vorlage an seinem Umriss. Die Kamera ist fest: das leere Feld gilt für alle Vorlagen ohne eigenes (gleiche Vorrichtung), Platten werden ebenfalls daran gefunden.",
   camTeach1: "Teil herausnehmen (die Vorrichtung bleibt drin), Tür zu.", camEmpty: "Leeres Feld aufnehmen",
   camTeach2: "Teil einlegen und den Rotlicht-Rahmen von Hand genau ausrichten.", camShape: "Teil einlernen",
   camEmptyDone: "Leeres Feld aufgenommen. Jetzt das Teil einlegen und den Rahmen ausrichten.",
@@ -2181,6 +2182,17 @@ Object.assign(T.de, {
   focSubOk: "Abweichung {mm} mm (erlaubt ±{tol} mm).", focSubUp: "Die Oberfläche liegt {mm} mm zu nah an der Linse.",
   focSubDown: "Die Oberfläche liegt {mm} mm zu weit von der Linse.",
   focSubAbout: "Die Richtung ist nicht zu erkennen: ein Stück fahren und sehen, ob die Zahl kleiner wird.",
+  focSubNearer: "Richtige Richtung: weiter so fahren.", focSubFurther: "Falsche Richtung: die Zahl wird größer, andersherum fahren.",
+  focSubStill: "Die Säule steht. Ein Stück fahren: hier steht dann, ob es die richtige Richtung ist.",
+  camScale: "Das Teil liegt höher als beim Einmessen und erscheint {p} % größer: ausgeglichen.",
+  camEmptyStale: "Das Bild des leeren Felds passt nicht mehr (Licht oder Vorrichtung geändert?): das Teil wurde nach Kontrast gesucht. Leeres Feld neu aufnehmen.",
+  camMountHousing: "Kamera fest am Gehäuse.", camMountHead: "Kamera am Laserkopf (bewegt sich mit der Säule).",
+  camPosBtn: "Lage der Kamera prüfen", camPosOk: "Kamera unverrückt seit dem Einmessen (geprüft {at}).",
+  camPosMoved: "Kamera verschoben: das Bild liegt {px} Pixel (etwa {mm} mm) neben dem vom Einmessen. Befestigung prüfen, dann neu einmessen.",
+  camPosUnsure: "Lage der Kamera nicht prüfbar: im Bild ist zu wenig zu erkennen (geprüft {at}).",
+  camStEmptyShared: "Leeres Feld: das gemeinsame der festen Kamera, aufgenommen am {at} mit Vorlage {t}.",
+  camPics: "Diagnosebilder", camPicsWhy: "Bilder und Zahlen von Kamera-Aktionen, die abgelehnt wurden oder schiefgingen (Einstellung camera.keep_pictures: {k}). Die Zeilen dazu stehen im Protokoll portal.log unter derselben Nummer (#…).",
+  camPicsNone: "Keine.", camPicsMore: "… und {n} ältere im Ordner {f}",
   focRed: "Das Rotlicht ist an", focSubRed: "Sein Rahmen ist so rot wie die Fokuspunkte: zum Prüfen ausschalten.", focRedOff: "Rotlicht aus",
   focMarking: "Es wird markiert", focNoDots: "Fokuspunkte nicht zu sehen", focSubNoDots: "Sind die Fokuslaser an und im Bild? Ist das Bild zu hell?",
   focNoCal: "Fokus noch nicht eingelernt", focSubDots: "Die Kamera sieht {n} Punkt(e){px}.", focApart: ", {px} Pixel auseinander",
@@ -2225,6 +2237,7 @@ Object.assign(T.en, {
   camTurnUnsure: "The part looks the same turned round: the turn nearest to the taught position was taken.",
   camTeachBox: "Teach a part (pipes, vessels, round parts …)",
   camTeachWhy: "For parts that are no plate of a known size: show once what the part looks like and where the frame belongs. After that the camera finds every part of this template by its outline. Set the focus first: with the camera on the laser head its picture changes with the height.",
+  camTeachWhyFixed: "For parts that are no plate of a known size: show once what the part looks like and where the frame belongs. After that the camera finds every part of this template by its outline. The camera is fixed: the empty field serves every template without one of its own (same jig), and plates are found against it too.",
   camTeach1: "Take the part out (the jig stays in), close the door.", camEmpty: "Take the empty field",
   camTeach2: "Put the part in and align the red-light frame by hand, exactly.", camShape: "Teach the part",
   camEmptyDone: "Empty field taken. Now put the part in and align the frame.",
@@ -2245,6 +2258,17 @@ Object.assign(T.en, {
   focSubOk: "{mm} mm off (allowed ±{tol} mm).", focSubUp: "The surface is {mm} mm too near the lens.",
   focSubDown: "The surface is {mm} mm too far from the lens.",
   focSubAbout: "The direction cannot be told: move a little and see whether the number gets smaller.",
+  focSubNearer: "Right direction: keep going.", focSubFurther: "Wrong direction: the number grows, go the other way.",
+  focSubStill: "The column is standing. Move a little: this then says whether it is the right way.",
+  camScale: "The part lies higher than at calibration and looks {p} % larger: allowed for.",
+  camEmptyStale: "The picture of the empty field no longer fits (light or jig changed?): the part was found by contrast. Take the empty field again.",
+  camMountHousing: "Camera fixed to the housing.", camMountHead: "Camera on the laser head (moves with the column).",
+  camPosBtn: "Check the camera's position", camPosOk: "Camera not moved since calibrating (checked {at}).",
+  camPosMoved: "Camera moved: the picture lies {px} pixels (about {mm} mm) off the one from calibrating. Check its bracket, then calibrate again.",
+  camPosUnsure: "The camera's position cannot be checked: too little to recognise in the picture (checked {at}).",
+  camStEmptyShared: "Empty field: the fixed camera's shared one, taken on {at} with template {t}.",
+  camPics: "Diagnostic pictures", camPicsWhy: "Pictures and numbers of camera actions that were refused or went wrong (setting camera.keep_pictures: {k}). Their lines are in portal.log under the same number (#…).",
+  camPicsNone: "None.", camPicsMore: "… and {n} older ones in the folder {f}",
   focRed: "The red light is on", focSubRed: "Its frame is as red as the focus dots: switch it off to check.", focRedOff: "Red light off",
   focMarking: "Marking", focNoDots: "Focus dots not seen", focSubNoDots: "Are the focus pointers on and in the picture? Is the picture too bright?",
   focNoCal: "Focus not taught yet", focSubDots: "The camera sees {n} dot(s){px}.", focApart: ", {px} pixels apart",
@@ -2359,8 +2383,10 @@ function camResultText(m) {
   const v = { mm: fmt2(m.off.mm), deg: fmt2(m.off.deg), n: m.steps };
   const head = m.ok ? tf("camOk", v) : m.steps != null && m.converged === false ? tf("camNotConverged", v) : tf("camOff2", v);
   const part = tf("camPart", { x: fmtSigned(m.plate.cx, 1), y: fmtSigned(m.plate.cy, 1), a: fmtSigned(m.plate.angle, 1) });
+  const bigger = m.scale ? Math.round((m.scale - 1) * 100) : 0;
   return [head, part, m.mode === "shape" ? t("camShapeNote") : m.taught ? t("camTaughtNote") : t("camCentredNote"),
-    m.plate.others ? tf("camOthers", { n: m.plate.others }) : "", m.plate.turn_unsure ? t("camTurnUnsure") : ""].filter(Boolean).join(" ");
+    m.plate.others ? tf("camOthers", { n: m.plate.others }) : "", m.plate.turn_unsure ? t("camTurnUnsure") : "",
+    bigger >= 3 ? tf("camScale", { p: bigger }) : "", m.plate.empty === "stale" ? t("camEmptyStale") : ""].filter(Boolean).join(" ");
 }
 // Next to the alignment's result: what the focus dots said in the same picture. A note only; the
 // alignment does not wait for the focus and works without it being taught.
@@ -2383,7 +2409,7 @@ function camAlignHtml() {
     <div id="camResult" class="camresult" role="status"></div>
     <div id="camFocusWarn" class="warn" role="status" hidden></div>
     ${ok ? `<details class="camteach"><summary>${t("camTeachBox")}</summary>
-      <p class="muted small-text">${t("camTeachWhy")}</p>
+      <p class="muted small-text">${t(cam.mount === "head" ? "camTeachWhy" : "camTeachWhyFixed")}</p>
       <p class="small-text" id="camTeachState"></p>
       <ol class="small-text"><li>${t("camTeach1")} <button type="button" id="camEmpty" class="small">${t("camEmpty")}</button></li>
         <li>${t("camTeach2")} <button type="button" id="camShape" class="small">${t("camShape")}</button></li></ol>
@@ -2443,7 +2469,8 @@ function bindCamAlign() {
     const first = !teaching.template ? t("camStNoJob")
       : g && g.kind === "shape" ? tf("camStShape", { at: fmtTime(g.at), by: g.by, n: g.points, a: fmt1(g.area_mm2 / 100) })
       : !p ? t("camStNoPlate") : g ? tf("camStPlate", { w: p[0], h: p[1], at: fmtTime(g.at), by: g.by }) : tf("camStNone", { w: p[0], h: p[1] });
-    el.textContent = first + " " + (!teaching.template ? "" : e ? tf("camStEmpty", { at: fmtTime(e.at) }) : t("camStNoEmpty"));
+    el.textContent = first + " " + (!teaching.template ? "" : !e ? t("camStNoEmpty")
+      : e.shared ? tf("camStEmptyShared", { at: fmtTime(e.at), t: e.from || "?" }) : tf("camStEmpty", { at: fmtTime(e.at) }));
     $("#camShape").disabled = !e;
     $("#camUnteach").disabled = !g && !e;
   };
@@ -2491,7 +2518,10 @@ function focusText(f) {
     default:
   }
   if (f.ok) return [t("focOk"), tf("focSubOk", { mm: fmtSigned(f.mm, 1), tol }), "good"];
-  if (!f.sure) return [tf("focAbout", { mm }), t("focSubAbout"), "warnish"];
+  if (!f.sure) {
+    const how = { nearer: "focSubNearer", further: "focSubFurther", still: "focSubStill" }[f.trend] || "focSubAbout";
+    return [tf("focAbout", { mm }), t(how), f.trend === "further" ? "bad" : "warnish"];
+  }
   return f.mm > 0 ? [tf("focUp", { mm }), tf("focSubUp", { mm }), "warnish"] : [tf("focDown", { mm }), tf("focSubDown", { mm }), "warnish"];
 }
 function focusInfoText(k, tol) {
@@ -2576,6 +2606,13 @@ function openFocus() {
   tick();
 }
 
+// A fixed camera: was it moved since it was calibrated? (the last check; every measurement makes one)
+function camPosText(p) {
+  if (!p) return "";
+  const at = fmtTime(p.at);
+  return p.moved ? tf("camPosMoved", { px: fmt1(p.px), mm: fmt1(p.mm) }) : p.sure ? tf("camPosOk", { at }) : tf("camPosUnsure", { at });
+}
+
 // Station screen: the camera's card. The live picture is made once; the texts around it are redrawn.
 function camStationCard(station) {
   const box = $("#camBox");
@@ -2594,12 +2631,24 @@ function camStationCard(station) {
       $("#camInfo").innerHTML = `<p class="${k && cam.calibration_fits !== false ? "" : "warn"}">${!k ? t("camCalNone") : cam.calibration_fits === false ? t("camCalOld")
           : esc(tf("camCalInfo", { at: fmtTime(k.at), by: k.by, t: k.template, n: k.points_used, rms: fmt2(k.rms_mm), max: fmt2(k.max_mm), px: fmt2(k.mm_per_px) }))}</p>
         ${cam.tolerance ? `<p class="muted small-text">${tf("camTol", { mm: fmt2(cam.tolerance.mm), deg: fmt2(cam.tolerance.deg) })}</p>` : ""}
+        <p class="muted small-text">${t(cam.mount === "head" ? "camMountHead" : "camMountHousing")}</p>
+        ${cam.mount !== "head" && k ? `<p id="camPos" class="${cam.position && cam.position.moved ? "warn" : ""}">${esc(camPosText(cam.position))}</p>
+          ${stationOp() ? `<div class="row" style="margin-bottom:12px"><button id="camPosBtn" class="small">${t("camPosBtn")}</button></div>` : ""}` : ""}
         <p>${esc(focusInfoText(cam.focus, cam.tolerance ? cam.tolerance.focus_mm : 0.5))}</p>
         <div class="row" style="margin-bottom:12px"><button id="camFocus">${t("focBtn")}${isAdmin() && station ? " / " + t("focTeach") : ""}</button></div>
         ${isAdmin() ? `<div class="row"><button id="camCal" class="primary" ${station ? "" : "disabled"}>${t("camCal")}</button>
           ${k ? `<button id="camForget" class="small" ${station ? "" : "disabled"}>${t("camForget")}</button>` : ""}
-          ${station ? "" : `<span class="muted small-text">${t("onlyStationHere")}</span>`}</div>` : ""}`;
+          ${station ? "" : `<span class="muted small-text">${t("onlyStationHere")}</span>`}</div>
+          <details class="camteach" id="camPics"><summary>${t("camPics")}</summary><div id="camPicList" class="small-text">…</div></details>` : ""}`;
       camDraw(view);
+      if ($("#camPics")) $("#camPics").addEventListener("toggle", run(async () => {
+        if (!$("#camPics").open) return;
+        const r = await api("GET", "/api/camera/pictures"), shown = r.files.slice(0, 40);
+        const link = (f) => `<a href="/api/camera/pictures/${encodeURIComponent(f.name)}" target="_blank" rel="noopener">${esc(f.name)}</a>`;
+        $("#camPicList").innerHTML = `<p class="muted">${esc(tf("camPicsWhy", { k: r.keep }))}</p>`
+          + (shown.length ? `<ul>${shown.map((f) => `<li>${link(f)}</li>`).join("")}</ul>` : `<p>${t("camPicsNone")}</p>`)
+          + (r.files.length > shown.length ? `<p class="muted">${esc(tf("camPicsMore", { n: r.files.length - shown.length, f: r.folder || "" }))}</p>` : "");
+      }));
     }
     if ($("#camProbe")) $("#camProbe").onclick = run(async () => {
       const r = await api("GET", "/api/camera/devices");
@@ -2616,6 +2665,11 @@ function camStationCard(station) {
     if ($("#camForget")) $("#camForget").onclick = run(async () => {
       if (!(await ask({ title: t("camForget"), body: t("camForgetAsk"), okLabel: t("camForget"), danger: true }))) return;
       cam = { ...(await api("DELETE", "/api/camera/calibration")), is_station: cam.is_station };
+      draw();
+    });
+    if ($("#camPosBtn")) $("#camPosBtn").onclick = run(async () => {
+      const p = await api("POST", "/api/camera/check-position");
+      cam = { ...cam, position: p };
       draw();
     });
     if ($("#camFocus")) $("#camFocus").onclick = () => {

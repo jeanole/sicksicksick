@@ -1,7 +1,10 @@
 # Camera in the laser compartment: live view, alignment, focus check
 
 Status: live view, alignment (plates and parts of any shape) and the focus check are built against the
-simulated laser and a drawn camera picture (0.7.2, 2026-12-05). **No camera exists yet: nothing of it
+simulated laser and a drawn camera picture (0.7.2, 2026-12-05). The mount was changed to **fixed on the
+housing** on 2026-12-13 (0.8.16, see *Where to fix the camera*), with what that makes possible: one
+empty field for every part, plates found against it, a knocked camera noticed, parts lying higher
+allowed for, and the focus direction from the column's movement. **No camera exists yet: nothing of it
 has run on the machine.** The check after marking and moving the height by software are designed
 here, not built.
 
@@ -23,8 +26,9 @@ operator moves the column.
 Answered on 2026-12-05:
 
 - The machine's focus aid is **two red lights that meet at focus**. The focus check reads those.
-- The camera can go on the laser head or on the housing. **Decided: on the laser head** (see *Where
-  to fix the camera*), with the order at the machine that follows from it: focus first, then align.
+- The camera can go on the laser head or on the housing. Decided on 2026-12-05: on the laser head.
+  **Changed on 2026-12-13: on the housing** (`camera.mount: "housing"`, the default; `"head"` stays
+  possible). See *Where to fix the camera*.
 - The column moves by a **motor with a manual switch**; software cannot drive it without wiring.
 - The parts have **different shapes**: pipes, flat marking plates, round pipe parts, condensate pots.
   So a part is found by its outline, taught by example, not only as a rectangle of a known size.
@@ -183,11 +187,70 @@ until the error is inside the tolerance, with a time limit and a stop on any dot
 inputs `focus_up` / `focus_down` already have names in *Buttons and switches*; the outputs would get
 theirs. Until then the operator is the motor.
 
-## Where to fix the camera: on the laser head
+## Where to fix the camera: on the housing (changed on 2026-12-13)
 
-Both are possible. **Decided on 2026-12-05: on the head**, for one reason: a part can only be marked
-in focus, and in focus the head is always at the same distance from the surface. A camera that moves with the head
-therefore sees every part, thick or thin, from the same distance:
+`camera.mount`: `housing` (default) or `head`. Both work with the same code; what differs is listed
+below.
+
+**First decided on 2026-12-05: on the head**, because in focus the head is always at the same distance
+from the surface, so the pixel → mm calibration would hold for every part height and the focus dots
+would show their direction. **Changed on 2026-12-13: on the housing**, because the reasons for the
+head turned out weaker than its costs:
+
+- *The calibration for every height* is not needed for the alignment. Frame and part are compared on
+  the part's own surface; a surface lying higher only makes the camera's millimetres larger than the
+  laser's (a uniform scale about the point under the camera: exactly, for a pinhole camera). The
+  alignment now measures that scale from how far the frame moved for the step it was given and
+  corrects by it, so a part 40 mm up converges in two to three steps as a flat one does. For plates,
+  the plate's own known size gives the scale before the first step.
+- *The focus direction from one picture* is replaced by the direction of the column's movement: the
+  operator moves the column anyway, and whether the distance from focus shrinks or grows says which
+  way is right (`_focus_trend`, the straight line through the last 1.5 s of readings).
+- *A still picture* is worth more than both. It gives **background subtraction**: the picture of the
+  empty field (with the jig) holds for every part, every template and every head height, so it is
+  taken once (`bg:*`, shared; a template can still have its own). Plates are then found as what
+  differs from it, not by contrast: a jig, a bright patch of the table or the table's slots are never
+  taken for the plate, and a plate on a jig of its own colour is still found. And it makes a **moved
+  camera detectable**: the picture taken at calibration is kept; before every measurement, empty
+  field and teaching the new picture is compared with it (patches all over the picture are looked for,
+  the shift most of them agree on counts, so a part lying elsewhere or the red light do not; a plain
+  picture gives no verdict). Moved by more than 2 pixels: refused, *calibrate again*. On the head the
+  picture changes with the column, so neither works there.
+- On the housing the cable does not move, the camera is further from spatter and the lens, and the
+  live picture does not swim while the column moves.
+
+What the housing costs, and how it is handled:
+
+- A plate lying higher looks larger: it is found by its proportions within 1/1.5 to 1.5 × its size
+  (`PLATE_SCALE_MAX`), not by its size within 12 %. That would let a jig of the same proportions count
+  as a plate, which is why the plate is looked for against the empty field first (contrast only when
+  there is no empty field, or it no longer fits).
+- A tall part hides part of the table and is seen partly from the side. Its silhouette is taught at
+  its own height and the jig keeps it at about the same place, so most of that cancels (as before).
+- The head can stand in the camera's way when it is low (thin parts): mount the camera so it sees the
+  whole field past the head at its lowest working height.
+- The focus check: one picture gives the amount only (the two dots move apart alike, seen from a
+  camera that does not move with them). The direction comes from the movement, so the operator has to
+  move a little first: *Richtige Richtung: weiter so fahren* / *Falsche Richtung*.
+
+### Fixing it to the housing: what to look for
+
+- Rigid, on the housing itself, not on a door or a cover that is taken off. A knock is noticed and
+  refused, but costs a calibration (15 s) and a new focus teaching (a minute).
+- Looking at the field **from the side, at 30 to 45°**, high enough that the head at its lowest
+  working height does not hide the field, and both focus dots stay in the picture over the column's
+  usual range.
+- Not from the plane the two focus pointers lie in (seen from there both dots move the same way).
+- Calibrate on the plane most parts lie on (the jig's surface); parts higher or lower are allowed for.
+- The lens out of the line of spatter and of the direct reflection from a flat part; a cheap
+  protective glass in front of it can be swapped.
+- Things in the picture that do not move (table holes, jig edges, housing) are what the check for a
+  moved camera recognises: the picture should show some of them besides the part.
+
+## The camera on the laser head (`camera.mount: "head"`)
+
+The first design, still possible. A camera that moves with the head sees every part, thick or thin,
+from the same distance in focus:
 
 - the pixel → mm calibration holds for every part height (on the housing it is right only for parts
   as high as the one it was calibrated with, and the loop has to make up the rest);
@@ -209,15 +272,10 @@ has a price:
 - Parts of one template have one height, so the head stands at one height for them and the empty field
   taught for that template fits. A template used for parts of different heights needs the empty field
   taken again after the head was moved.
+- No empty field shared between templates, and no check for a moved camera.
 
 Also against it: the cable moves with the column (leave a loop), and the camera sits nearer to the
 lens (spatter, reflections).
-
-On the housing the picture never moves, which is simpler for finding parts: the empty field always
-fits. But the part's surface is nearer to the camera the taller the part is, so a pipe or a vessel is
-seen larger and shifted against the calibration (a 60 mm part under a camera 400 mm up: 15 %), the
-focus check gives the amount without the direction, and the head itself can stand in the camera's
-way when it is low. It is the easier mount, and enough for flat plates of one thickness.
 
 ### Fixing it to the head: what to look for
 
@@ -240,12 +298,55 @@ way when it is low. It is the easier mount, and enough for flat plates of one th
   changes the picture's scale and breaks the calibration; the portal switches it off where the camera
   allows), 1280 × 720 or more, a lens that sees the whole field from where it is fixed. At 720p a
   110 mm field gives about 0.15 mm per pixel, which is the limit of the alignment.
-- Mount it rigidly. Any knock means calibrating again (15 s) and teaching the focus again (a minute).
+- Mount it rigidly. Any knock means calibrating again (15 s) and teaching the focus again (a minute);
+  on the housing a knock is noticed and the alignment refuses until then.
 - Steady light in the compartment helps finding the part; `camera.exposure` fixes the exposure. With
   a fixed, rather short exposure the red dots are not washed out.
 - A fibre laser's light (1064 nm) and the bright spot of the mark reach the camera: it needs its
   infrared filter (webcams have one) and should not look into the direct reflection of a flat part.
   Whether a webcam survives daily marking next to it is to be seen on site.
+
+## Logging, for finding out on the machine (0.8.17)
+
+The first weeks on the machine will be spent tuning limits that were set on drawn pictures (how red
+the red light must be, how far a plate may be off its size, when outlines are another part, when the
+camera counts as moved). So every action logs the numbers behind each decision, numbered (`camera #12
+auto-align: ...`) and with its timings, and an action that fails keeps the pictures it looked at with
+a `.json` of its numbers (`camera.keep_pictures`, data folder `logs\camera`, the newest 400 files).
+With those, a refusal can be replayed through `vision` on any PC, and a limit changed with the
+pictures it would have changed the answer for. The README lists what is logged.
+
+## Taking the red-light pictures (0.8.18)
+
+Calibrating shows the frame at nine places; each place used to cost a fixed wait (`settle_ms`, 0.6 s)
+plus eight pictures, about 11 s in all, most of it waiting. Two things replace the wait and the fixed
+count:
+
+- **The agent tells what the red light draws.** Its red-light loop takes the alignment, mode and
+  object at the start of every pass; its status gives the pass being drawn (`preview.drawing`) and
+  the last whole one (`preview.shown`), numbered. A move during a pass shows from the next pass on, so
+  the camera asks (every 20 ms) until a pass at the alignment it set has begun, and only then takes
+  pictures. That is shorter than the fixed wait for a quick red light, and right for a slow one,
+  which the fixed wait was not: a pass longer than `settle_ms` was photographed at its old place.
+- **Pictures until the outline is whole.** The galvo may draw only part of the frame while the camera
+  exposes one picture. The pictures are added up one by one (the brightest red per pixel); when two
+  in a row add less than 2 % to the outline, it is whole. A picture between two passes (no red) is
+  not counted; at most `frames` with red light are taken. Two quiet pictures rather than one: a
+  picture that happens to catch only a part already seen must not end it.
+
+Since 0.8.19 one picture that adds nothing to the outline and shows at least 90 % of it by itself
+ends the gathering too: the camera's exposure caught the whole pass, twice alike. A galvo slower than
+the exposure gives pictures of a part each, which fail that test, and the two-quiet rule applies.
+(Pictures that each catch the same part, because pass and picture keep step, would fool both rules
+alike; a third picture would not help.)
+
+The two pictures a USB camera may still hold from before are skipped after a move or after switching
+the red light off. When it was off already, nothing changed that those pictures could show wrong:
+the picture without the red light is the median of the one the camera holds (at most 0.25 s old)
+and the next two. With an agent older
+than 0.8.18 (no `drawing` in its status) the camera waits `settle_ms` as before. Each calibration place
+logs how long the red light took and how many pictures were taken; the action's last line counts the
+pictures.
 
 ## Still to find out on the machine
 
@@ -253,10 +354,16 @@ way when it is low. It is the easier mount, and enough for flat plates of one th
 2. Which PC: Windows 7 or newer? (Decides how much trust OpenCV gets before the first try.)
 3. Do shiny pipes throw the red light or the dots somewhere else?
 4. Is there a free output pair and room for two relays (part 5)?
+5. How long does one red-light pass of a frame take, and does a picture catch the whole frame or a
+   part of it? (The calibration log says how many pictures each place took.)
 
 ## Tests
 
-`tests/test_camera.py`: the maths on drawn pictures with known truth (calibration, plate at four
+`tests/test_camera.py`: the maths on drawn pictures with known truth (since 0.8.16 also with a camera
+fixed to the housing: a moved camera seen to a fifth of a pixel and a moved part or the red light not
+taken for one, plates found against the empty field at 0, 25 and 60 mm up and a jig of the plate's
+proportions not taken for one, a plate 40 mm up aligned through the HTTP API, a knocked camera
+refused until calibrated again, the focus direction from the column's movement) (calibration, plate at four
 poses, red light on dark table and bright plate, room light change, target reproduction; a vessel and
 a plate with a handle found by outline at three poses, a pipe and a ring read as symmetric; the focus
 dots finer than a pixel, height and direction over ±8 mm), the capture service (open fails then works,

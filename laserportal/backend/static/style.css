@@ -322,6 +322,7 @@ dialog .row.camrow { justify-content:flex-start; margin-top:12px; }
 .focread { font-size:34px; line-height:1.15; font-weight:700; font-variant-numeric:tabular-nums; min-height:1.2em; }
 .focread.good { color:#1b6e3c; }
 .focread.warnish { color:#8a5a00; }
+.focread.bad { color:var(--stop); }
 @media (max-width: 980px) { .camcols { grid-template-columns:minmax(0, 1fr); } }
 
 /* ---------------------------------------------------------------- station */

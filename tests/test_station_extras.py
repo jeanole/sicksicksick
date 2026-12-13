@@ -53,7 +53,7 @@ def test_status_tells_what_the_driver_can(ctl):
     assert st["job"]["objects"] == ["SERIAL", "DM", "LOGO"] and st["job"]["used_pens"] == [1, 2, 3]
     assert st["job"]["pen_objects"] == {"1": ["SERIAL"], "2": ["DM"], "3": ["LOGO"]}
     assert st["board"] == {"laser_ready": True, "board_type": 1, "card_sn": 92252, "demo": False, "field_mm": 110.0}
-    assert st["preview"] == {"mode": "frame", "entity": None}
+    assert st["preview"] == {"mode": "frame", "entity": None, "drawing": None, "shown": None}
 
 
 def test_red_light_modes_and_one_object(ctl):
@@ -65,7 +65,7 @@ def test_red_light_modes_and_one_object(ctl):
     assert ctl.state == S.PREVIEW
     time.sleep(0.1)
     assert ctl.driver.red_lights[-1] == ("contour", None)
-    assert ctl.status()["preview"] == {"mode": "contour", "entity": None}
+    assert {k: ctl.status()["preview"][k] for k in ("mode", "entity")} == {"mode": "contour", "entity": None}
     for mode, entity in (("blink", None), (None, "NOPE")):
         with pytest.raises(AgentError) as e:
             ctl.preview_start(mode, entity)
@@ -251,7 +251,7 @@ def test_one_object_is_logged_but_does_not_mark_the_plate(portal):
     jid = setup_job(c)
     assert c.post("/api/jobs/%d/load" % jid).status_code == 200
     r = c.post("/api/preview/start", json={"mode": "contour", "entity": "LOGO"})
-    assert r.status_code == 200 and r.json()["preview"] == {"mode": "contour", "entity": "LOGO"}
+    assert r.status_code == 200 and {k: r.json()["preview"][k] for k in ("mode", "entity")} == {"mode": "contour", "entity": "LOGO"}
     assert c.post("/api/preview/stop").status_code == 200  # as the page does before marking
     assert c.post("/api/jobs/%d/mark" % jid, json={"entity": "LOGO"}).status_code == 200
     j = wait_job(c, jid, lambda j: j["attempts"] and j["attempts"][0]["result"])

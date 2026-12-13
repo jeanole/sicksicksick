@@ -37,6 +37,7 @@ HELP_ALIAS = {"laser.field_width_mm": "_field_mm", "laser.field_height_mm": "_fi
 CHOICES = {"laser.driver": ["ezcad", "mock"], "laser.calling_convention": ["cdecl", "stdcall"],
            "laser.string_encoding": ["unicode", "ansi"], "laser.owner_window": ["desktop", "none"],
            "source.type": ["local", "sql"], "camera.source": ["off", "usb", "mock"],
+           "camera.mount": ["housing", "head"], "camera.keep_pictures": ["failures", "all", "off"],
            "report.smtp_security": ["starttls", "ssl", "none"], "report.email_service": ["smtp", "resend", "brevo"]}
 # Shown as •••• and typed into a password field; "••••" sent back means "unchanged".
 SECRET = {"report.smtp_password", "report.email_api_key", "report.ntfy_token", "report.telegram_bot_token",

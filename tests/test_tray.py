@@ -362,7 +362,7 @@ def test_portal_background_loop_ends_with_the_server(tmp_path, monkeypatch, endi
                          mdns_name="")
     cfg = SimpleNamespace(portal=lambda: pc, path=str(tmp_path / "s.json"), data_dir=str(tmp_path))
     monkeypatch.setattr(backend_main, "build", lambda c: (None, None, FakePortal()))
-    monkeypatch.setattr(backend_main, "build_camera", lambda c, p: None)
+    monkeypatch.setattr(backend_main, "build_camera", lambda c, p, **kw: None)
     monkeypatch.setattr(backend_app, "create_app", lambda *a, **k: tiny_app)
     monkeypatch.setattr(launcher, "serve", lambda *a, **k: (_ for _ in ()).throw(ending("port taken")))
     for _ in range(2):  # chosen twice from the menu

@@ -24,10 +24,12 @@ import numpy as np
 
 
 class VisionError(Exception):
-    """The picture does not show what was looked for. `code` is a short stable name for the screen."""
+    """The picture does not show what was looked for. `code` is a short stable name for the screen;
+    `detail` the numbers behind the decision, for the log (what was measured against which limit)."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, detail: Optional[Dict] = None):
         self.code = code
+        self.detail = detail or {}
         super().__init__(message)
 
 
@@ -100,13 +102,43 @@ def red_rise(on_frames: Sequence[np.ndarray], off_frame: np.ndarray) -> np.ndarr
     return np.clip(best * 255.0 / room, 0, 255).astype(np.uint8)
 
 
+class RedGathering:
+    """The red light's outline gathered one picture at a time, to know when enough were taken.
+
+    The galvo may draw only part of the outline while the camera exposes one picture; the outline is
+    whole once further pictures add nothing to it. add() returns how many pixels the picture lit by
+    itself and the share of the outline so far that it added (1.0 for the first that lit any).
+    Only the strongest rise per pixel is kept, as red_rise() does with all pictures at once.
+    """
+
+    def __init__(self, off_frame: np.ndarray):
+        self.off = cv2.GaussianBlur(off_frame[:, :, 2], (3, 3), 0).astype(np.float32)
+        self.scale = 255.0 / np.maximum(255.0 - self.off, RED_HEADROOM_MIN)
+        self.best: Optional[np.ndarray] = None
+        self.lit = 0
+
+    def add(self, frame: np.ndarray) -> Tuple[int, float]:
+        if frame.shape[:2] != self.off.shape:
+            raise VisionError("size", "the frames differ in size")
+        d = cv2.GaussianBlur(frame[:, :, 2], (3, 3), 0).astype(np.float32) - self.off
+        own = int(np.count_nonzero(d * self.scale >= RED_MIN_LEVEL))
+        self.best = d if self.best is None else np.maximum(self.best, d)
+        lit = int(np.count_nonzero(self.best * self.scale >= RED_MIN_LEVEL))
+        added = (lit - self.lit) / float(lit) if lit else 0.0
+        self.lit = lit
+        return own, added
+
+
 def red_mask(rise: np.ndarray) -> np.ndarray:
     peak = int(rise.max())
     if peak < RED_MIN_LEVEL:
-        raise VisionError("no_red", "the camera does not see the red light")
+        raise VisionError("no_red", "the camera does not see the red light",
+                          {"peak": peak, "needed": RED_MIN_LEVEL})
     mask = (rise >= max(RED_MIN_LEVEL, RED_REL_LEVEL * peak)).astype(np.uint8)
-    if mask.mean() > LIGHT_CHANGED_SHARE:
-        raise VisionError("light_changed", "the whole picture got brighter: the room light changed, or the door moved")
+    share = float(mask.mean())
+    if share > LIGHT_CHANGED_SHARE:
+        raise VisionError("light_changed", "the whole picture got brighter: the room light changed, or the door moved",
+                          {"peak": peak, "share": round(share, 3), "limit": LIGHT_CHANGED_SHARE})
     # Drop single hot pixels; keep thin lines.
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     keep = np.zeros_like(mask)
@@ -114,7 +146,8 @@ def red_mask(rise: np.ndarray) -> np.ndarray:
         if stats[i, cv2.CC_STAT_AREA] >= 4:
             keep[labels == i] = 1
     if not keep.any():
-        raise VisionError("no_red", "the camera does not see the red light")
+        raise VisionError("no_red", "the camera does not see the red light",
+                          {"peak": peak, "lit_px": int(mask.sum()), "note": "only specks above the level"})
     return keep
 
 
@@ -148,13 +181,15 @@ def find_outline(on_frames: Sequence[np.ndarray], off_frame: np.ndarray, h: Opti
     Without a calibration (H None) in pixels, y down: {"cx", "cy", "long", "short", "angle",
     "corners", "pixels"}. With one, in field mm (y up).
     """
-    mask = red_mask(red_rise(on_frames, off_frame))
+    rise = red_rise(on_frames, off_frame)
+    mask = red_mask(rise)
     ys, xs = np.nonzero(mask)
     pts = np.column_stack([xs, ys]).astype(np.float64)
     if h is not None:
         pts = to_mm(h, pts)
     out = _rect(pts)
     out["pixels"] = int(len(xs))
+    out["peak"] = int(rise.max())   # how strongly the red light showed (0..255), for the log
     return out
 
 
@@ -178,34 +213,66 @@ def flatten(frame: np.ndarray, h: np.ndarray, field: Tuple[float, float], margin
     return flat, np.linalg.inv(s)
 
 
-def find_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], field: Tuple[float, float]) -> List[Dict]:
+def find_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], field: Tuple[float, float],
+                empty: Optional[np.ndarray] = None, scale: Tuple[float, float] = (1.0, 1.0),
+                seen: Optional[List[Dict]] = None) -> List[Dict]:
     """Rectangles of the plate's size lying in the field, best fit first.
 
     plate: (width along the layout's x, height along its y) in mm. Each: {"cx", "cy" (mm), "angle":
     direction of the plate's own x axis in degrees (a rectangle cannot tell 0 from 180, a square not
-    0 from 90: within (-90, 90] resp. (-45, 45]), "w", "h" as measured, "corners" (mm), "error":
-    0 = exactly the plate's size}.
+    0 from 90: within (-90, 90] resp. (-45, 45]), "w", "h" as measured, "corners" (mm), "scale": how
+    much larger than the plate it looks, "error": 0 = exactly the plate's shape at that scale}.
+
+    EMPTY: a picture of the field without the part. Then the plate is what differs from it (a jig,
+    the table's slots or a bright patch of the table are never taken for the plate); without it, a
+    plate lighter or darker than what it lies on.
+
+    SCALE: (smallest, largest) the plate may look against its size. A camera fixed to the housing
+    sees a plate that lies higher than the plane it was calibrated on larger (nearer to it): then
+    its sides must keep the plate's proportions, not its size. (1, 1): the plate's size, as a camera
+    on the laser head sees every part at focus.
+
+    SEEN: a list to append every shape looked at that was at least half the plate's area, taken or
+    not, with its numbers and why it was not taken: for the log, when tuning the limits.
     """
     pw, ph = float(plate[0]), float(plate[1])
     if pw <= 0 or ph <= 0:
         raise VisionError("no_plate_size", "the template has no plate size")
+    lo, hi = float(min(scale)), float(max(scale))
     flat, back = flatten(frame, h, field)
-    gray = cv2.GaussianBlur(cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), (5, 5), 0)
     want_long, want_short = max(pw, ph) * PLATE_PX_PER_MM, min(pw, ph) * PLATE_PX_PER_MM
+    if empty is not None:
+        if empty.shape != frame.shape:
+            raise VisionError("size", "the picture of the empty field has another size: take it again")
+        masks = [difference_mask(flat, flatten(empty, h, field)[0])]
+    else:
+        gray = cv2.GaussianBlur(cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        _t, bright = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        masks = [bright, 255 - bright]  # a plate lighter or darker than what it lies on
     found = []
-    _t, bright = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    for mask in (bright, 255 - bright):  # a plate lighter or darker than what it lies on
+    for mask_no, mask in enumerate(masks):
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
         for c in contours:
             area = cv2.contourArea(c)
-            if area < 0.5 * want_long * want_short:
+            if area < 0.5 * want_long * want_short * lo * lo:
                 continue
             r = _rect(c.reshape(-1, 2))
             if r["short"] <= 0:
                 continue
-            e_long, e_short = abs(r["long"] / want_long - 1), abs(r["short"] / want_short - 1)
-            if max(e_long, e_short) > PLATE_SIZE_TOL or area / (r["long"] * r["short"]) < PLATE_FILL_MIN:
+            s_long, s_short = r["long"] / want_long, r["short"] / want_short
+            s = min(max(math.sqrt(s_long * s_short), lo), hi)   # the scale it lies at, within the limits
+            e_long, e_short = abs(s_long / s - 1), abs(s_short / s - 1)
+            fill = area / (r["long"] * r["short"])
+            why = ("size" if max(e_long, e_short) > PLATE_SIZE_TOL else "shape" if fill < PLATE_FILL_MIN else None)
+            if seen is not None:
+                at = to_mm(back, [[r["cx"], r["cy"]]])[0]
+                seen.append({"mask": "empty" if empty is not None else ("lighter", "darker")[mask_no],
+                             "cx": round(float(at[0]), 2), "cy": round(float(at[1]), 2),
+                             "long_mm": round(r["long"] / PLATE_PX_PER_MM, 2), "short_mm": round(r["short"] / PLATE_PX_PER_MM, 2),
+                             "scale": round(math.sqrt(s_long * s_short), 3), "error": round(max(e_long, e_short), 3),
+                             "fill": round(fill, 3), "rejected": why})
+            if why:
                 continue
             corners = to_mm(back, r["corners"])
             centre = to_mm(back, [[r["cx"], r["cy"]]])[0]
@@ -220,7 +287,7 @@ def find_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], fi
                           "w": (r["long"] if pw >= ph else r["short"]) / PLATE_PX_PER_MM,
                           "h": (r["short"] if pw >= ph else r["long"]) / PLATE_PX_PER_MM,
                           "square": square, "corners": [[float(x), float(y)] for x, y in corners],
-                          "error": float(max(e_long, e_short))})
+                          "scale": float(math.sqrt(s_long * s_short)), "error": float(max(e_long, e_short))})
     # The same plate found in both masks (or twice as outer and inner contour): keep the better.
     found.sort(key=lambda p: p["error"])
     out: List[Dict] = []
@@ -304,6 +371,23 @@ PART_MAX_POINTS = 300     # outline points kept (about one per mm for a 100 mm p
 ROUND_BELOW = 1.2         # long axis / short axis below this: the outline has no direction of its own
 
 
+def difference_mask(flat: np.ndarray, flat_empty: np.ndarray) -> np.ndarray:
+    """255 where the picture differs from the one of the empty field (both laid flat), else 0."""
+    g = cv2.GaussianBlur(cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32)
+    g0 = cv2.GaussianBlur(cv2.cvtColor(flat_empty, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32)
+    # The same scene a little brighter or darker (exposure, door): level it before comparing.
+    g0 *= float(np.clip(np.median(g) / max(float(np.median(g0)), 1.0), 0.6, 1.6))
+    mask = (np.abs(g - g0) >= PART_DIFF_LEVEL).astype(np.uint8)
+    share = float(mask.mean())
+    if share > 0.6:
+        raise VisionError("light_changed", "nearly the whole picture differs from the empty field: the light changed, "
+                                           "or the camera was moved (a camera on the laser head: is the head at "
+                                           "focus height? Check the focus first). Else take the empty field again",
+                          {"changed_share": round(share, 3), "limit": 0.6,
+                           "brightness": round(float(np.median(g)), 1), "brightness_empty": round(float(np.median(g0)), 1)})
+    return mask * 255
+
+
 def part_outline(frame: np.ndarray, empty: np.ndarray, h: np.ndarray, field: Tuple[float, float]) -> Dict:
     """The part in FRAME, as what differs from the picture EMPTY of the field without it.
 
@@ -314,25 +398,17 @@ def part_outline(frame: np.ndarray, empty: np.ndarray, h: np.ndarray, field: Tup
     if frame.shape != empty.shape:
         raise VisionError("size", "the picture of the empty field has another size: take it again")
     flat, back = flatten(frame, h, field)
-    flat0, _ = flatten(empty, h, field)
-    g = cv2.GaussianBlur(cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32)
-    g0 = cv2.GaussianBlur(cv2.cvtColor(flat0, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32)
-    # The same scene a little brighter or darker (exposure, door): level it before comparing.
-    g0 *= float(np.clip(np.median(g) / max(float(np.median(g0)), 1.0), 0.6, 1.6))
-    mask = (np.abs(g - g0) >= PART_DIFF_LEVEL).astype(np.uint8)
-    if mask.mean() > 0.6:
-        raise VisionError("light_changed", "nearly the whole picture differs from the empty field: the light changed, "
-                                           "or the camera was moved (a camera on the laser head: is the head at "
-                                           "focus height? Check the focus first). Else take the empty field again")
+    mask = difference_mask(flat, flatten(empty, h, field)[0]) // 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if not contours:
-        raise VisionError("no_part", "no part is seen in the field")
+        raise VisionError("no_part", "no part is seen in the field", {"changed_share": round(float(mask.mean()), 4)})
     c = max(contours, key=cv2.contourArea)
     area = cv2.contourArea(c) / PLATE_PX_PER_MM ** 2
     if area < PART_MIN_MM2:
-        raise VisionError("no_part", "no part is seen in the field")
+        raise VisionError("no_part", "no part is seen in the field",
+                          {"largest_mm2": round(float(area), 1), "needed_mm2": PART_MIN_MM2})
     pts = c.reshape(-1, 2).astype(np.float64)
     hh, ww = mask.shape
     at_edge = (pts[:, 0] <= 1) | (pts[:, 1] <= 1) | (pts[:, 0] >= ww - 2) | (pts[:, 1] >= hh - 2)
@@ -345,10 +421,12 @@ def part_outline(frame: np.ndarray, empty: np.ndarray, h: np.ndarray, field: Tup
     axis = norm180(-math.degrees(0.5 * math.atan2(2 * mu11, mu20 - mu02)))
     keep = pts[~at_edge]  # where the picture cuts the part off there is no outline to lay over
     if len(keep) < 20:
-        raise VisionError("no_part", "the part fills the picture: its outline is not seen")
+        raise VisionError("no_part", "the part fills the picture: its outline is not seen",
+                          {"outline_points": int(len(pts)), "at_edge": int(at_edge.sum())})
     step = max(1, int(math.ceil(len(keep) / PART_MAX_POINTS)))
     return {"points": to_mm(back, keep[::step]), "cx": float(centre[0]), "cy": float(centre[1]), "axis": float(axis),
-            "long": float(math.sqrt(l1 / l2)), "area_mm2": float(area), "clipped": bool(at_edge.any())}
+            "long": float(math.sqrt(l1 / l2)), "area_mm2": float(area), "clipped": bool(at_edge.any()),
+            "pieces": len(contours)}   # more than one: something else lies in the field too (only the largest is taken)
 
 
 def _rigid(p: np.ndarray, q: np.ndarray) -> Tuple[float, np.ndarray]:
@@ -410,6 +488,64 @@ def lay_over(ref: Dict, cur: Dict) -> Dict:
     e, _a, d, t = min(same, key=lambda f: f[1])
     return {"angle": float(d), "tx": float(t[0]), "ty": float(t[1]), "rms_mm": float(e),
             "turn_unsure": len({round(f[2] / 5.0) for f in same}) > 1}
+
+
+# ------------------------------------------------------------------------------ has the camera moved?
+
+SHIFT_GRID = (6, 4)       # patches across and down the picture, each looked for in the new one
+SHIFT_PATCH = 1 / 12.0    # a patch is this share of the picture's width
+SHIFT_SEARCH = 1 / 24.0   # ... and is looked for this far around its place (a larger knock: no answer)
+SHIFT_MATCH_MIN = 0.6     # a patch counts when it is found this clearly (normalised correlation)
+SHIFT_AGREE_PX = 1.5      # patches that agree on the shift within this many pixels are one vote
+SHIFT_TEXTURE_MIN = 2.5   # a patch plainer than this (grey levels, standard deviation) has nothing to recognise
+
+
+def picture_shift(reference: np.ndarray, frame: np.ndarray) -> Dict:
+    """How far the whole picture has moved against REFERENCE (an earlier one from the same camera):
+    {"dx", "dy", "px" (pixels), "sure": most of the picture agrees on it, "patches": how many did,
+    "of": how many could be found at all}.
+
+    For a camera fixed to the housing, the table, the jig and the housing stay where they are, so a
+    shift of the whole picture means the camera itself was moved (knocked, or its bracket gave way).
+    Small patches all over the picture are looked for in the new one: a part that lies elsewhere or
+    the red light moves only a few of them, the camera moves all. Patches without anything to
+    recognise (a plain surface) do not vote. Not sure (too few patches agree): no verdict."""
+    if reference.shape != frame.shape:
+        raise VisionError("size", "the pictures have different sizes")
+    gray = lambda f: cv2.GaussianBlur(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) if f.ndim == 3 else f, (3, 3), 0)  # noqa: E731
+    a, b = gray(reference), gray(frame)
+    hh, ww = a.shape
+    p, r = max(16, int(ww * SHIFT_PATCH)), max(8, int(ww * SHIFT_SEARCH))
+    shifts = []
+    for i in range(SHIFT_GRID[0]):
+        for j in range(SHIFT_GRID[1]):
+            x = int(r + (ww - p - 2 * r) * i / (SHIFT_GRID[0] - 1))
+            y = int(r + (hh - p - 2 * r) * j / (SHIFT_GRID[1] - 1))
+            patch = a[y:y + p, x:x + p]
+            if float(patch.std()) < SHIFT_TEXTURE_MIN:   # nothing to recognise
+                continue
+            res = cv2.matchTemplate(b[y - r:y + p + r, x - r:x + p + r], patch, cv2.TM_CCOEFF_NORMED)
+            _mn, best, _ml, (bx, by) = cv2.minMaxLoc(res)
+            if best < SHIFT_MATCH_MIN:
+                continue
+
+            def finer(c0: float, c1: float, c2: float) -> float:   # the peak between pixels
+                d = c0 - 2 * c1 + c2
+                return 0.0 if abs(d) < 1e-9 else 0.5 * (c0 - c2) / d
+
+            fx = finer(res[by, bx - 1], res[by, bx], res[by, bx + 1]) if 0 < bx < res.shape[1] - 1 else 0.0
+            fy = finer(res[by - 1, bx], res[by, bx], res[by + 1, bx]) if 0 < by < res.shape[0] - 1 else 0.0
+            shifts.append((bx + fx - r, by + fy - r))
+    if not shifts:
+        return {"dx": 0.0, "dy": 0.0, "px": 0.0, "sure": False, "patches": 0, "of": 0}
+    s = np.array(shifts)
+    # The shift most patches agree on (a few on a moved part or on the red light do not).
+    votes = [int(np.sum(np.linalg.norm(s - q, axis=1) <= SHIFT_AGREE_PX)) for q in s]
+    best = s[int(np.argmax(votes))]
+    agree = s[np.linalg.norm(s - best, axis=1) <= SHIFT_AGREE_PX]
+    dx, dy = (float(v) for v in agree.mean(axis=0))
+    return {"dx": dx, "dy": dy, "px": float(math.hypot(dx, dy)), "patches": int(len(agree)), "of": int(len(s)),
+            "sure": bool(len(agree) >= max(4, 0.4 * len(s)))}
 
 
 # ------------------------------------------------------------------------------ focus: two red dots

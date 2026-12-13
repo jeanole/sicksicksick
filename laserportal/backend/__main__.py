@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import time
+from typing import Optional
 
 from .agent_client import AgentClient
 from .auth import ROLES, Auth
@@ -34,8 +35,10 @@ def build(cfg: PortalConfig, agent: AgentClient = None):
     return db, auth, portal
 
 
-def build_camera(cfg: PortalConfig, portal: Portal, scene=None):
-    """The camera station from the "camera" settings; with source "off" it exists and says so."""
+def build_camera(cfg: PortalConfig, portal: Portal, scene=None, picture_dir: Optional[str] = None):
+    """The camera station from the "camera" settings; with source "off" it exists and says so.
+    PICTURE_DIR: where the pictures of failed camera actions are kept (default: logs/camera next to
+    the templates folder, i.e. in the data folder)."""
     from .camera import Camera
     from .camera_station import CameraStation
 
@@ -45,7 +48,10 @@ def build_camera(cfg: PortalConfig, portal: Portal, scene=None):
                  mirror=c.get("mirror", False), exposure=c.get("exposure"), scene=scene)
     return CameraStation(portal, cam, settle_s=float(c.get("settle_ms", 600)) / 1000.0,
                          tol_mm=float(c.get("tolerance_mm", 0.15)), tol_deg=float(c.get("tolerance_deg", 0.2)),
-                         focus_tol_mm=float(c.get("focus_tolerance_mm", 0.5)))
+                         focus_tol_mm=float(c.get("focus_tolerance_mm", 0.5)), mount=c.get("mount", "housing"),
+                         picture_dir=picture_dir or os.path.join(os.path.dirname(os.path.abspath(cfg.template_dir)), "logs",
+                                                                 "camera"),
+                         keep_pictures=c.get("keep_pictures", "failures"))
 
 
 def cmd_serve(cfg: PortalConfig) -> None:

@@ -4,6 +4,7 @@ drawn compartment that knows where the part really lies."""
 
 import json
 import math
+import re
 import threading
 import time
 
@@ -22,7 +23,7 @@ from laserportal.backend.agent_client import AgentClient  # noqa: E402
 from laserportal.backend.app import create_app  # noqa: E402
 from laserportal.backend.auth import Auth  # noqa: E402
 from laserportal.backend.camera import Camera, CameraError, mjpeg_part  # noqa: E402
-from laserportal.backend.camera_scene import (Scene, camera_matrix, frame_corners, shape_flange,  # noqa: E402
+from laserportal.backend.camera_scene import (Scene, camera_matrix, frame_corners, shown_align, shape_flange,  # noqa: E402
                                               shape_pipe, shape_ring, shape_vessel)
 from laserportal.backend.camera_station import CameraStation  # noqa: E402
 from laserportal.backend.db import Database  # noqa: E402
@@ -393,8 +394,9 @@ EZD = json.dumps({"objects": [{"name": "TAG", "text": "FT-000", "box": [-20, 1, 
                               {"name": "RATING", "text": "DN50", "box": [-20, -7, 20, -2], "pen": 1}]}).encode()
 
 
-@pytest.fixture
-def env(tmp_path):
+def make_env(tmp_path, mount):
+    tmp_path = tmp_path / mount
+    tmp_path.mkdir()
     tdir = tmp_path / "templates"
     tdir.mkdir()
     driver = MockDriver(mark_seconds=0.2, red_light_seconds=0.02)
@@ -423,24 +425,44 @@ def env(tmp_path):
         if not job:
             return {"job": None}
         return {"job": job["job_id"], "red": st["state"] == "Preview", "marking": st["state"] == "Marking",
-                "frames": [frame_corners(BOX, job["align"], (sl["dx"], sl["dy"])) for sl in job["slots"]],
+                "frames": [frame_corners(BOX, shown_align(st), (sl["dx"], sl["dy"])) for sl in job["slots"]],
                 "plate": PLATE}
 
-    scene = Scene(state, field=FIELD, seed=5)
+    scene = Scene(state, field=FIELD, seed=5, mount=mount)
     cam = Camera(source="mock", fps=60, scene=scene)
     # Angle tolerance 0.3 degrees, not the station's 0.2: in this simulated 960 x 720 picture of a
     # 120 x 80 mm field, 0.2 degrees moves the ends of the 40 mm frame by about one pixel. The
     # measured angle then jitters by up to about 0.25 degrees from one step to the next (more
     # pictures do not help), so auto-align at 0.2 sometimes used up its steps and failed on CI.
-    station = CameraStation(portal, cam, settle_s=0.08, frames=3, tol_deg=0.3)
+    station = CameraStation(portal, cam, settle_s=0.08, frames=3, tol_deg=0.3, mount=mount,
+                            picture_dir=str(tmp_path / "camera-pictures"))
     app = create_app(portal, auth, ["testclient"], camera=station)
     client = TestClient(app)
     office = TestClient(create_app(portal, auth, [], camera=station))
-    yield {"ctl": ctl, "portal": portal, "scene": scene, "cam": cam, "station": station, "client": client,
+    env = {"ctl": ctl, "portal": portal, "scene": scene, "cam": cam, "station": station, "client": client,
            "office": office, "template": t, "db": db}
-    cam.close()
-    portal.stop_background()
-    ctl.shutdown()
+
+    def close():
+        cam.close()
+        portal.stop_background()
+        ctl.shutdown()
+    return env, close
+
+
+@pytest.fixture
+def env(tmp_path):
+    """A camera on the laser head (as designed first): its picture moves with the column."""
+    e, close = make_env(tmp_path, "head")
+    yield e
+    close()
+
+
+@pytest.fixture
+def fixed_env(tmp_path):
+    """A camera fixed to the housing (the default since 0.8.16)."""
+    e, close = make_env(tmp_path, "housing")
+    yield e
+    close()
 
 
 def login(client, user="admin", pw="admin-pass"):
@@ -620,7 +642,8 @@ def test_a_part_taught_by_example_is_found_by_its_outline(env):
     sc.place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
     load_first(env, c)
     assert c.post("/api/camera/calibrate").status_code == 200
-    assert c.get("/api/camera/teaching").json() == {"template": "tag", "target": None, "empty": None, "plate": list(PLATE)}
+    assert c.get("/api/camera/teaching").json() == {"template": "tag", "target": None, "empty": None, "plate": list(PLATE),
+                                                    "mount": "head"}
 
     # A condensate pot instead of a plate: the plate finder does not know it.
     sc.place_part(shape_vessel(), cx=2, cy=1, angle=0)
@@ -801,3 +824,390 @@ def test_aligning_out_of_focus_says_so_but_still_aligns(env):
     sc.height_mm = 0.0
     r = c.post("/api/camera/measure")
     assert r.status_code == 409 and "focus" not in r.json()["error"]
+
+
+# ------------------------------------------------------------------------------ a camera fixed to the housing
+
+def housing_scene(state):
+    sc = Scene(lambda: state, field=FIELD, seed=1, mount="housing")
+    sc.place_plate(PLATE[0], PLATE[1], cx=8, cy=-5, angle=7)
+    return sc
+
+
+def test_a_moved_camera_is_noticed_and_a_moved_part_or_the_red_light_is_not():
+    state = {"job": 1, "plate": PLATE, "red": False, "frames": []}
+    sc = housing_scene(state)
+    ref = sc.render()
+    # Another part elsewhere, higher, with the red light on it: the camera has not moved.
+    sc.place_plate(PLATE[0], PLATE[1], cx=-12, cy=7, angle=-6)
+    sc.part_z = 30.0
+    state.update(red=True, frames=[frame_corners(BOX, {"dx": -12, "dy": 7})])
+    s = V.picture_shift(ref, sc.render())
+    assert s["sure"] and s["px"] < 0.3 and s["patches"] >= 4
+    # Knocked by a few pixels: seen, and by how much.
+    for bump in ((3.0, -2.0), (-1.0, 0.0), (12.0, 8.0)):
+        sc.bump_px = bump
+        s = V.picture_shift(ref, sc.render())
+        assert s["sure"] and abs(s["dx"] - bump[0]) < 0.2 and abs(s["dy"] - bump[1]) < 0.2, (bump, s)
+    # A plain picture (nothing to recognise): no verdict rather than a wrong one.
+    plain = np.full_like(ref, 60)
+    assert V.picture_shift(plain, plain)["sure"] is False
+
+
+def test_plates_are_found_against_the_empty_field_at_any_height():
+    state = {"job": 1, "plate": PLATE, "red": False, "frames": []}
+    sc = housing_scene(state)
+    sc.part_in = False
+    h = np.array(calibrate(sc, state)["h"])
+    # A jig on the table: a light block of the plate's proportions, a little smaller. Part of the empty field.
+    corners = sc._px([[-58, -20], [-13, -20], [-13, -38], [-58, -38]]).astype(np.int32)
+    cv2.fillPoly(sc._table, [corners], (175, 178, 174), cv2.LINE_AA)
+    empty = sc.render()
+    sc.part_in = True
+    for z in (0.0, 25.0, 60.0):
+        sc.part_z = z
+        frame = sc.render()
+        found = V.find_plates(frame, h, PLATE, FIELD, empty=empty, scale=(1 / 1.5, 1.5))
+        assert len(found) == 1, (z, found)
+        p = found[0]
+        assert p["scale"] == pytest.approx(380.0 / (380.0 - z), rel=0.03) and abs(p["angle"] - 7) < 0.7, (z, p)
+    # By contrast alone the jig is taken for a plate too (it has the plate's proportions).
+    sc.part_z = 25.0
+    by_contrast = V.find_plates(sc.render(), h, PLATE, FIELD, scale=(1 / 1.5, 1.5))
+    assert len(by_contrast) == 2
+    # ... and a camera on the head (sizes as calibrated) does not take a raised plate for the plate.
+    sc.part_z = 60.0
+    assert V.find_plates(sc.render(), h, PLATE, FIELD, empty=empty) == []
+
+
+def test_fixed_camera_aligns_a_part_lying_higher_and_shares_its_empty_field(fixed_env):
+    env = fixed_env
+    c = login(env["client"])
+    sc = env["scene"]
+    sc.place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    load_first(env, c)
+    sc.part_in = False                       # calibrated on the table
+    assert c.post("/api/camera/calibrate").status_code == 200
+    st = c.get("/api/camera").json()
+    assert st["mount"] == "housing" and st["position"] is None
+
+    # The empty field, taken once: shared by every template without one of its own.
+    r = c.post("/api/camera/empty")
+    assert r.status_code == 200 and r.json()["empty"]["shared"] is False and r.json()["mount"] == "housing"
+
+    # A plate 40 mm up (on a block): it looks 12 % larger, and shifted.
+    sc.part_in = True
+    sc.part_z = 40.0
+    sc.place_plate(PLATE[0], PLATE[1], cx=7, cy=-5, angle=6)
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200, r.text
+    m = r.json()
+    assert m["converged"] and m["steps"] <= 3 and m["plate"]["empty"] == "own"
+    assert m["scale"] == pytest.approx(380.0 / 340.0, rel=0.03) and m["position"]["moved"] is False
+    a = env["ctl"].status()["job"]["align"]
+    assert math.hypot(a["dx"] - 7, a["dy"] + 5) < 0.6 and abs(a["angle"] - 6) < 0.7
+
+    # The template's own empty field forgotten: the shared one still serves.
+    t = c.delete("/api/camera/target", params={"template": "tag"}).json()
+    assert t["empty"]["shared"] is True and t["empty"]["from"] == "tag"
+    assert c.post("/api/camera/measure").json()["plate"]["empty"] == "shared"
+
+
+def test_a_knocked_camera_is_refused_until_calibrated_again(fixed_env, env):
+    c = login(fixed_env["client"])
+    sc = fixed_env["scene"]
+    sc.place_plate(PLATE[0], PLATE[1], cx=5, cy=3, angle=2)
+    load_first(fixed_env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    r = c.post("/api/camera/check-position")
+    assert r.status_code == 200 and r.json()["moved"] is False and r.json()["px"] < 0.5
+
+    sc.bump_px = (4.0, 3.0)
+    before = dict(fixed_env["ctl"].status()["job"]["align"])
+    for path in ("/api/camera/measure", "/api/camera/auto-align", "/api/camera/empty"):
+        r = c.post(path)
+        assert r.status_code == 409 and "has moved by" in r.json()["error"] and "calibrate again" in r.json()["error"], path
+        assert abs(float(r.json()["error"].split("has moved by ")[1].split()[0]) - 5.0) <= 0.15, path
+    assert fixed_env["ctl"].status()["job"]["align"] == before          # nothing was moved
+    r = c.post("/api/camera/check-position")
+    assert r.status_code == 200 and r.json()["moved"] is True and "has moved" in r.json()["message"]
+    assert c.get("/api/camera").json()["position"]["moved"] is True
+
+    # Calibrated again where it is now: measuring works again.
+    assert c.post("/api/camera/calibrate").status_code == 200
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200 and r.json()["converged"]
+
+    # A camera on the head moves with the column: there is nothing to compare with.
+    h = login(env["client"])
+    env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    load_first(env, h)
+    assert h.post("/api/camera/calibrate").status_code == 200
+    env["scene"].bump_px = (4.0, 3.0)
+    assert h.post("/api/camera/check-position").status_code == 409
+    assert h.post("/api/camera/measure").status_code == 200
+
+
+def test_fixed_camera_focus_gives_the_direction_from_the_columns_movement(fixed_env):
+    c = login(fixed_env["client"])
+    sc = fixed_env["scene"]
+    sc.place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    assert c.post("/api/camera/focus/teach", json={"step": "focus"}).status_code == 200
+    sc.gauge_mm = 5.0
+    assert c.post("/api/camera/focus/teach", json={"step": "gauge", "gauge_mm": 5}).status_code == 200
+    sc.gauge_mm = 0.0
+
+    def reading(height):
+        sc.height_mm = height
+        f = c.get("/api/camera/focus").json()
+        time.sleep(0.35)
+        return f
+
+    # The two dots move apart alike: one picture gives how far, not which way.
+    f = reading(3.0)
+    assert f["mm"] is not None and abs(abs(f["mm"]) - 3.0) < 0.15 and f["sure"] is False and f["move"] is None
+    assert f["trend"] is None and f["mount"] == "housing"
+    # The column moves towards focus: right way.
+    reading(2.4)
+    f = reading(1.8)
+    assert f["trend"] == "nearer", f
+    # ... past it and on: wrong way now.
+    reading(0.0)
+    reading(-1.0)
+    reading(-1.8)
+    f = reading(-2.6)
+    assert f["trend"] == "further", f
+    # Standing still.
+    for _ in range(5):
+        f = reading(-2.6)
+    assert f["trend"] == "still"
+    # In focus: one dot.
+    f = reading(0.0)
+    assert f["ok"]
+
+
+# ------------------------------------------------------------------------------ logging
+
+def camera_lines(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == "laserportal.camera"]
+
+
+def test_every_camera_action_is_logged_with_its_numbers_and_timings(fixed_env, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="laserportal.camera")
+    c = login(fixed_env["client"])
+    sc = fixed_env["scene"]
+    sc.place_plate(PLATE[0], PLATE[1], cx=6, cy=-4, angle=5)
+    load_first(fixed_env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    lines = camera_lines(caplog)
+    cal = [x for x in lines if " calibrate: " in x]
+    no = cal[0].split()[1]                                 # "#1"
+    assert no.startswith("#") and all(x.split()[1] == no for x in cal)
+    assert sum("place " in x and "frame seen at" in x for x in cal) == 9
+    assert any("fit: 9 places, rms" in x for x in cal)
+    assert cal[-1].split(": ", 1)[1].startswith("ok in ") and "pictures" in cal[-1] and "laser" in cal[-1]
+
+    caplog.clear()
+    assert c.post("/api/camera/auto-align").json()["converged"]
+    lines = [x for x in camera_lines(caplog) if " auto-align: " in x]
+    text = "\n".join(lines)
+    assert "camera position: picture shifted" in text and "not moved" in text
+    assert "plate search: size 50.0 x 20.0 mm" in text and "TAKEN" in text
+    assert "frame at (" in text and "correction dx" in text and "step 1: alignment" in text
+    assert "within tolerance" in text and lines[-1].split(": ", 1)[1].startswith("ok in ")
+    # A success keeps no pictures (camera.keep_pictures "failures").
+    assert fixed_env["station"].pictures() == []
+
+
+def test_a_refusal_keeps_its_pictures_and_numbers_for_later(fixed_env, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="laserportal.camera")
+    c = login(fixed_env["client"])
+    sc = fixed_env["scene"]
+    sc.place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    load_first(fixed_env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    sc.bump_px = (4.0, 3.0)
+    caplog.clear()
+    assert c.post("/api/camera/measure").status_code == 409
+    last = [x for x in camera_lines(caplog) if " measure: " in x][-1]   # the capture thread logs under the same name
+    import re
+    assert " measure: refused in " in last and "pictures kept: " in last
+    assert abs(float(re.search(r"has moved by ([0-9.]+) pixels", last).group(1)) - 5.0) <= 0.15
+    assert abs(float(re.search(r'"shift_px": ([0-9.]+)', last).group(1)) - 5.0) <= 0.15
+
+    files = c.get("/api/camera/pictures").json()["files"]
+    names = [f["name"] for f in files]
+    assert any(n.endswith("-measure-refused-off.jpg") for n in names) and any(n.endswith("-measure-refused.json") for n in names)
+    info = c.get("/api/camera/pictures/" + next(n for n in names if n.endswith(".json"))).json()
+    assert info["outcome"] == "refused" and abs(info["detail"]["shift_px"] - 5.0) <= 0.15 and info["mount"] == "housing"
+    assert any("camera position" in n for n in info["notes"])
+    jpg = c.get("/api/camera/pictures/" + next(n for n in names if n.endswith(".jpg")))
+    assert jpg.status_code == 200 and jpg.content[:2] == b"\xff\xd8"
+    # Only admins; only the folder's own files.
+    op = login(TestClient(fixed_env["client"].app), "op", "operator-pass")
+    assert op.get("/api/camera/pictures").status_code == 403
+    assert c.get("/api/camera/pictures/..%2Fportal.sqlite").status_code == 404
+    assert c.get("/api/camera/pictures/portal.sqlite").status_code == 404
+
+    # The position check that finds the camera moved keeps the two pictures it compared.
+    assert c.post("/api/camera/check-position").json()["moved"] is True
+    names = [f["name"] for f in c.get("/api/camera/pictures").json()["files"]]
+    assert any("position-check-moved-now" in n for n in names) and any("position-check-moved-calibrated" in n for n in names)
+
+
+def test_kept_pictures_are_limited(fixed_env, monkeypatch):
+    import laserportal.backend.camera_station as CS
+    monkeypatch.setattr(CS, "PICTURES_KEPT", 5)
+    st = fixed_env["station"]
+    st.keep_pictures = "all"
+    c = login(fixed_env["client"])
+    fixed_env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    load_first(fixed_env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    for _ in range(3):
+        assert c.post("/api/camera/measure").status_code == 200
+    assert len(st.pictures()) == 5
+
+
+def test_the_focus_check_logs_only_when_what_it_says_changes(fixed_env, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="laserportal.camera")
+    c = login(fixed_env["client"])
+    sc = fixed_env["scene"]
+    sc.height_mm = 2.0
+    for _ in range(4):
+        c.get("/api/camera/focus")
+    sc.focus_lights = False
+    c.get("/api/camera/focus")
+    c.get("/api/camera/focus")
+    lines = [x for x in camera_lines(caplog) if x.startswith("camera focus: ")]
+    assert len(lines) == 2 and "not_calibrated" in lines[0] and "no_dots" in lines[1]
+
+
+# -- taking the pictures of the red light quickly (0.8.18) ------------------------------------------
+
+
+def test_the_red_light_is_gathered_until_its_outline_is_whole():
+    """A galvo may draw only part of the frame while the camera exposes one picture: the pictures
+    are added up until another adds nothing."""
+    state = {"job": 1, "plate": PLATE}
+    sc = scene_with(state)
+    off = sc.render()
+    corners = frame_corners(BOX, {})
+    g = V.RedGathering(off)
+    parts = []
+    for side in range(4):   # each picture shows one side of the frame
+        state.update(red=True, frames=[[corners[side], corners[(side + 1) % 4], corners[(side + 1) % 4], corners[side]]])
+        parts.append(sc.render())
+    state.update(red=False, frames=[])
+    dark = sc.render()
+    own, added = g.add(parts[0])
+    assert own > 100 and added == 1.0
+    for f in parts[1:]:
+        own, added = g.add(f)
+        assert added > 0.1     # a side not seen before
+    own, added = g.add(parts[2])
+    assert own > 100 and added < 0.02   # seen already: the outline is whole
+    own, added = g.add(dark)
+    assert own < 20 and added == 0.0    # between two passes: no red light at all
+    whole = V.find_outline(parts, off)
+    state.update(red=True, frames=[corners])
+    assert abs(whole["cx"] - V.find_outline([sc.render()], off)["cx"]) < 1.0
+
+
+def test_calibration_waits_for_the_red_light_at_each_place_not_a_fixed_time(fixed_env, caplog):
+    """A slow red light (a pass of 0.25 s): the outline moves only with the pass after the move. The
+    station waits for that pass to begin, not for SETTLE_S (0.08 s here, far too short): every
+    place is still right, with few pictures each."""
+    import logging
+    caplog.set_level(logging.INFO, logger="laserportal.camera")
+    fixed_env["ctl"].driver.red_light_seconds = 0.25
+    c = login(fixed_env["client"])
+    fixed_env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    load_first(fixed_env, c)
+    r = c.post("/api/camera/calibrate")
+    assert r.status_code == 200, r.text
+    cal = r.json()["calibration"]
+    assert cal["points_used"] == 9 and cal["rms_mm"] < 0.4
+    places = [x for x in camera_lines(caplog) if " place " in x and "frame seen" in x]
+    assert len(places) == 9 and all("red light at its place after" in x for x in places)
+    assert sum(float(x.split("red light at its place after ")[1].split(" s")[0]) for x in places) > 0.25 * 9 * 0.4
+    per_place = [int(re.search(r"(\d+) pictures \(", x).group(1)) for x in places]
+    assert all(n <= fixed_env["station"].frames for n in per_place)
+    end = [x for x in camera_lines(caplog) if x.startswith("camera #") and " calibrate: ok in " in x][-1]
+    assert int(end.split("(")[1].split(" pictures")[0]) <= 3 + 9 * fixed_env["station"].frames
+
+
+def test_calibration_with_an_agent_that_does_not_tell_its_passes_waits_the_fixed_time(fixed_env, caplog, monkeypatch):
+    import logging
+    caplog.set_level(logging.INFO, logger="laserportal.camera")
+    agent = fixed_env["portal"].agent
+    real = agent.status
+
+    def old_status():
+        st = real()
+        pv = st.get("preview") or {}
+        pv.pop("drawing", None)
+        pv.pop("shown", None)
+        return st
+
+    monkeypatch.setattr(agent, "status", old_status)
+    c = login(fixed_env["client"])
+    fixed_env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    load_first(fixed_env, c)
+    r = c.post("/api/camera/calibrate")
+    assert r.status_code == 200, r.text
+    assert r.json()["calibration"]["points_used"] == 9 and r.json()["calibration"]["rms_mm"] < 0.4
+    places = [x for x in camera_lines(caplog) if " place " in x and "frame seen" in x]
+    assert len(places) == 9 and all("fixed wait 0.08 s" in x for x in places)
+
+
+def test_the_red_light_takes_two_pictures_when_each_shows_it_whole_and_more_when_not(fixed_env, caplog):
+    """Each picture catches the whole frame: two alike suffice. A galvo caught part-way (each picture
+    one side): pictures are added up until the outline is whole, and the calibration is as good."""
+    import logging
+    caplog.set_level(logging.INFO, logger="laserportal.camera")
+    st = fixed_env["station"]
+    st.frames = 8
+    c = login(fixed_env["client"])
+    fixed_env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    load_first(fixed_env, c)
+
+    def per_place():
+        places = [x for x in camera_lines(caplog) if " place " in x and "frame seen" in x]
+        caplog.clear()
+        assert len(places) == 9
+        return [int(re.search(r"(\d+) pictures \(", x).group(1)) for x in places]
+
+    r = c.post("/api/camera/calibrate")
+    assert r.status_code == 200 and r.json()["calibration"]["rms_mm"] < 0.4, r.text
+    assert per_place() == [2] * 9
+    whole_h = np.array(st.calibration()["h"])
+
+    fixed_env["scene"].red_partial = True
+    r = c.post("/api/camera/calibrate")
+    assert r.status_code == 200 and r.json()["calibration"]["rms_mm"] < 0.4, r.text
+    assert all(5 <= n <= 8 for n in per_place())   # four sides, then two that add nothing
+    pts = [[480, 360], [700, 500], [300, 250]]
+    assert np.abs(V.to_mm(np.array(st.calibration()["h"]), pts) - V.to_mm(whole_h, pts)).max() < 0.3
+
+
+def test_the_picture_without_red_light_uses_the_one_the_camera_holds_when_nothing_changed():
+    state = {"job": 1, "plate": PLATE}
+    cam = Camera(source="mock", fps=20, scene=scene_with(state))
+    try:
+        cam.fresh(1)
+        seq0 = cam._seq
+        frames = cam.fresh(3, skip=0, held_s=1.0)
+        assert len(frames) == 3 and cam._seq - seq0 == 2   # the held one and two new
+        seq0 = cam._seq
+        cam.fresh(3, skip=2, held_s=1.0)                   # skipping: never the held one
+        assert cam._seq - seq0 == 5
+        time.sleep(0.01)
+        seq0 = cam._seq
+        cam.fresh(3, skip=0, held_s=0.001)                 # too old
+        assert cam._seq - seq0 >= 3
+    finally:
+        cam.close()

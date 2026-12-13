@@ -51,15 +51,23 @@ Vorlage, im Fenster *Ausrichten* unter **Teil einlernen**: 1. Teil herausnehmen 
 drin), **Leeres Feld aufnehmen**. 2. Teil einlegen, den Rahmen mit den Pfeilen genau hinlegen, **Teil
 einlernen**. Danach findet **Automatisch ausrichten** jedes Teil dieser Vorlage an seinem Umriss. Liegt
 etwas anderes im Feld, sagt die Kamera das und verschiebt nichts. Ein Rohr sieht um 180° gedreht gleich
-aus: das Teil ungefähr so einlegen wie beim Einlernen. Reihenfolge an der Maschine: **erst Fokus, dann
-ausrichten** (die Kamera sitzt am Laserkopf, ihr Bild ändert sich, solange die Säule fährt). Steht
-nach dem Ausrichten ein gelber Hinweis **Achtung, nicht im Fokus**: Fokus einstellen, dann noch einmal
-**Automatisch ausrichten**.
+aus: das Teil ungefähr so einlegen wie beim Einlernen. Steht nach dem Ausrichten ein gelber Hinweis
+**Achtung, nicht im Fokus**: Fokus einstellen, dann noch einmal **Automatisch ausrichten**.
+
+*Kamera fest am Gehäuse* (der Normalfall): das leere Feld wird einmal aufgenommen und gilt für alle
+Vorlagen ohne eigenes, solange die Vorrichtung dieselbe ist; auch Platten findet die Kamera daran.
+Liegt ein Teil höher (auf einem Klotz, ein hoher Behälter), erscheint es größer; das Ausrichten gleicht
+das aus. Wurde die Kamera angestoßen, verweigert das Ausrichten mit **„das Bild hat sich verschoben …“**:
+Befestigung prüfen, dann ein Admin **Einmessen** (Station → Kamera). *Lage der Kamera prüfen* auf der
+Karte *Kamera* prüft das jederzeit.
+*Kamera am Laserkopf*: **erst Fokus, dann ausrichten** (ihr Bild ändert sich, solange die Säule fährt),
+das leere Feld je Vorlage in Fokushöhe aufnehmen.
 
 **Fokus prüfen** (eigener Knopf auf der Karte *Kamera*, hat mit dem Ausrichten nichts zu tun): die
 Kamera liest die beiden roten Fokuspunkte und zeigt groß an, wohin die Säule muss: **Kopf 2,4 mm ▲
 hoch**, **▼ runter** oder **✔ Im Fokus**. Die Säule mit ihrem Schalter fahren und auf die Zahl
-schauen; das Portal bewegt nichts. Das Rotlicht muss dabei aus sein (der Knopf **Rotlicht aus**
+schauen; das Portal bewegt nichts. Bei fester Kamera steht oft nur **etwa 2,4 mm neben dem Fokus**:
+ein Stück fahren, dann steht darunter **Richtige Richtung: weiter so fahren** oder **Falsche Richtung**. Das Rotlicht muss dabei aus sein (der Knopf **Rotlicht aus**
 erscheint im Fenster). Steht dort „Fokus noch nicht eingelernt“: das macht ein Admin einmal mit einem
 Endmaß (*Fokus einlernen* im selben Fenster).
 
@@ -341,14 +349,23 @@ camera changes the position only, not the height. One part per run for now.
 field**. 2. Put the part in, place the frame exactly with the arrows, **Teach the part**. After that
 **Align automatically** finds every part of this template by its outline. If something else lies in
 the field the camera says so and moves nothing. A pipe looks the same turned by 180°: put the part in
-roughly as it was taught. The order at the machine: **focus first, then align** (with the camera on
-the laser head its picture changes while the column moves). If a yellow note **Careful, not in
-focus** appears after aligning: set the focus, then **Align automatically** once more.
+roughly as it was taught. If a yellow note **Careful, not in focus** appears after aligning: set the
+focus, then **Align automatically** once more.
+
+*Camera fixed to the housing* (the usual case): the empty field is taken once and serves every
+template without one of its own, as long as the jig is the same; plates are found against it too. A
+part lying higher (on a block, a tall vessel) looks larger; aligning allows for it. If the camera was
+knocked, aligning refuses with **“the picture has moved …”**: check its bracket, then an admin
+**Calibrates** again (Station → Camera). *Check the camera's position* on the *Camera* card checks it
+at any time.
+*Camera on the laser head*: **focus first, then align** (its picture changes while the column moves),
+and take the empty field per template at focus height.
 
 **Check focus** (its own button on the *Camera* card; it has nothing to do with aligning): the camera
 reads the two red focus dots and shows in large letters where the column has to go: **Head 2.4 mm ▲
 up**, **▼ down** or **✔ In focus**. Move the column with its switch and watch the number; the portal
-moves nothing. The red light must be off for it (the window offers **Red light off**). If it says
+moves nothing. With a fixed camera it often says only **about 2.4 mm from focus**: move a little, and
+the line below then says **Right direction: keep going** or **Wrong direction**. The red light must be off for it (the window offers **Red light off**). If it says
 “Focus not taught yet”: an admin does that once with a gauge block (*Teach the focus* in the same
 window).
 

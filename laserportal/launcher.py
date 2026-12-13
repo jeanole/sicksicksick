@@ -458,7 +458,7 @@ def run_portal(cfg, open_browser: bool = False, console=None) -> bool:
     try:
         app = create_app(portal, auth, pc.station_hosts, secure_cookie=bool(pc.ssl_certfile), settings_path=cfg.path,
                          log_dir=os.path.join(cfg.data_dir, "logs"), extra_logs=[_startup_log_path()],
-                         camera=build_camera(pc, portal))
+                         camera=build_camera(pc, portal, picture_dir=os.path.join(cfg.data_dir, "logs", "camera")))
         url = web_url("127.0.0.1", pc.port, "https" if pc.ssl_certfile else "http")
         return serve(app, pc.host, pc.port, url, ssl_certfile=pc.ssl_certfile, ssl_keyfile=pc.ssl_keyfile,
                      open_browser=open_browser, mdns_name=pc.mdns_name, console=console)

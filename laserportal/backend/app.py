@@ -974,6 +974,11 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def camera_forget(user: Dict = Depends(station_admin)):
         return cam_station().forget_calibration(user)
 
+    @app.post("/api/camera/check-position")
+    def camera_check_position(_u: Dict = Depends(station_operator)):
+        """A camera fixed to the housing: has its picture moved since it was calibrated?"""
+        return cam_station().check_position()
+
     @app.post("/api/camera/measure")
     def camera_measure(_u: Dict = Depends(station_operator)):
         """Where the part lies and how far the red-light frame is from its place on it. Moves nothing."""
@@ -1007,6 +1012,20 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def camera_empty(user: Dict = Depends(station_operator)):
         """Takes the picture of the field without the part, for the loaded job's template."""
         return cam_station().take_empty(user)
+
+    # The pictures of camera actions that failed (or of all, camera.keep_pictures), with their
+    # numbers: for looking into a refusal later, from any PC.
+
+    @app.get("/api/camera/pictures")
+    def camera_pictures(_u: Dict = Depends(role("admin"))):
+        st = cam_station()
+        return {"keep": st.keep_pictures, "folder": st.picture_dir, "files": st.pictures()}
+
+    @app.get("/api/camera/pictures/{name}")
+    def camera_picture(name: str, _u: Dict = Depends(role("admin"))):
+        path = cam_station().picture_file(name)
+        return FileResponse(path, media_type="application/json" if name.endswith(".json") else "image/jpeg",
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/camera/empty.jpg")
     def camera_empty_picture(template: str, _u: Dict = Depends(current_user)):

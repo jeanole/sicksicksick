@@ -11,11 +11,12 @@ as before and the camera reports why it is not available.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import sys
 import threading
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 log = logging.getLogger("laserportal.camera")
 
@@ -125,6 +126,7 @@ class Camera:
         self._wanted_until = 0.0
         self._seq = 0
         self._frame = None
+        self._frame_t = 0.0   # when the picture held was taken (time.monotonic)
         self._jpeg: Optional[Tuple[int, bytes]] = None
         self._error: Optional[str] = None
         self._size: Optional[Tuple[int, int]] = None
@@ -208,7 +210,8 @@ class Camera:
 
     def _loop(self, gen: int) -> None:
         src = None
-        last = time.monotonic()
+        last = opened = time.monotonic()
+        count = 0
         try:
             while self._wanted(gen):
                 self._beat = time.monotonic()
@@ -217,8 +220,13 @@ class Camera:
                         src = self._new_source()
                         src.open()
                         self._beat = time.monotonic()
+                        opened, count = time.monotonic(), 0
                         log.info("camera opened (%s)", self.source)
                     frame = self._orient(src.read())
+                    count += 1
+                    if count == 1:
+                        log.info("camera: first picture after %.2f s, %d x %d", time.monotonic() - opened,
+                                 frame.shape[1], frame.shape[0])
                 except Exception as e:  # noqa: BLE001 - a camera pulled out must not end the thread for good
                     if src is not None:
                         try:
@@ -242,7 +250,7 @@ class Camera:
                         return  # came back after being given up: its picture is not the camera's now
                     self._beat = now
                     self._seq += 1
-                    self._frame = frame
+                    self._frame, self._frame_t = frame, now
                     self._size = (frame.shape[1], frame.shape[0])
                     self._error = None
                     dt = now - last
@@ -256,7 +264,8 @@ class Camera:
                     src.close()
                 except Exception:  # noqa: BLE001
                     pass
-                log.info("camera closed")
+                up = time.monotonic() - opened
+                log.info("camera closed after %.0f s, %d pictures (%.1f per second)", up, count, count / up if up > 0 else 0.0)
             with self._cond:
                 if gen != self._gen:
                     return  # the pictures are the newer thread's
@@ -280,19 +289,32 @@ class Camera:
                 self._want()  # the thread may have just ended for lack of viewers: start it again
             return self._seq, self._frame
 
-    def fresh(self, n: int = 1, skip: int = 2, timeout: float = 8.0) -> List:
+    def fresh(self, n: int = 1, skip: int = 2, timeout: float = 8.0, held_s: float = 0.0) -> List:
         """N pictures taken from now on, after SKIP more that may still come from before (a USB camera
-        hands out one or two pictures it took earlier)."""
+        hands out one or two pictures it took earlier). HELD_S: see from_now."""
+        return list(itertools.islice(self.from_now(skip, timeout, held_s), n))
+
+    def from_now(self, skip: int = 2, timeout: float = 8.0, held_s: float = 0.0) -> Iterator:
+        """Pictures taken from now on, one at a time as they come, after SKIP that may still come from
+        before: for a caller that decides after each picture whether it has enough. TIMEOUT counts
+        from the call; a picture that does not come in time raises CameraError.
+
+        HELD_S > 0 (with SKIP 0): the picture the camera holds already comes first, if it is no older
+        than that: for a caller that knows nothing it looks for has changed meanwhile."""
         self._want(timeout + IDLE_CLOSE_S)
         with self._cond:
             seq = self._seq
+            held = self._frame if (held_s > 0 and skip == 0 and self._frame is not None
+                                   and time.monotonic() - self._frame_t <= held_s) else None
+        if held is not None:
+            yield held
         end = time.monotonic() + timeout
-        out = []
-        for i in range(skip + n):
+        i = 0
+        while True:
             seq, f = self.frame(seq, max(0.1, end - time.monotonic()))
             if i >= skip:
-                out.append(f)
-        return out
+                yield f
+            i += 1
 
     def jpeg(self, newer_than: int = 0, timeout: float = 5.0) -> Tuple[int, bytes]:
         import cv2

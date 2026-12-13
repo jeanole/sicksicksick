@@ -4,6 +4,11 @@ the (simulated) laser points it; marks stay on the plate.
 
 The scene knows the truth (where the plate is, the real pixel-to-mm relation); the portal has to
 find it out from the pictures alone, as on the machine.
+
+MOUNT "head": the camera moves with the laser head, so at focus it sees every part from the same
+distance, whatever its height. "housing": the camera is fixed to the housing; a part whose top lies
+PART_Z mm above the table is nearer to it and looks larger and shifted (seen from CAMERA_AT), and the
+two focus dots move apart alike, so their direction cannot be told from one picture.
 """
 
 from __future__ import annotations
@@ -37,11 +42,15 @@ class Scene:
     _NEVER = object()   # no picture drawn yet
 
     def __init__(self, state: Callable[[], Dict], size: Tuple[int, int] = (960, 720),
-                 field: Tuple[float, float] = (100.0, 100.0), seed: Optional[int] = None):
+                 field: Tuple[float, float] = (100.0, 100.0), seed: Optional[int] = None, mount: str = "head"):
         self.state = state
         self.size = size
         self.field = field
-        self.m = camera_matrix(size, field)       # mm -> px (the truth)
+        self.mount = mount
+        self.m = camera_matrix(size, field)       # mm -> px (the truth, on the table)
+        self.camera_at = (-30.0, -240.0, 380.0)   # a fixed camera: x, y over the table and its height (mm)
+        self.part_z = 0.0                         # top of the part above the table (fixed camera only)
+        self.bump_px = (0.0, 0.0)                 # the camera was knocked: the whole picture moved
         self.rng = random.Random(seed)
         self.plate: Optional[Dict] = None         # {"cx", "cy", "angle", "w", "h"}: where the part really lies
         self.shape: Optional[List] = None         # the part's outline in its own mm (None: a w x h rectangle)
@@ -50,10 +59,13 @@ class Scene:
         # Focus aid: two red pointers that meet in the middle of the field when the surface is at
         # focus. height_mm = surface above focus; each dot moves by its own pixels per mm of height
         # (unequal, as a camera on the laser head, looking at an angle, sees them).
+        self.red_partial = False                  # True: each picture catches one side of the frame in turn (a galvo
+                                                  # slower than the exposure), not the whole outline
         self.focus_lights = True
         self.height_mm = 0.0                      # set by the column (the head too low = surface too high)
         self.gauge_mm = 0.0                       # a gauge block laid on the part
-        self.dot_shift = ((7.0, 1.5), (-5.0, 2.5))
+        # On the housing the dots move apart alike, seen from a camera that does not move with them.
+        self.dot_shift = ((6.0, 1.0), (-6.0, -1.0)) if mount == "housing" else ((7.0, 1.5), (-5.0, 2.5))
         self._shape_no = 0
         self._plate_size: Optional[Tuple[float, float]] = None
         self._job = self._NEVER
@@ -73,10 +85,27 @@ class Scene:
             y = i * fh / 5
             a, b = to_px(np.linalg.inv(self.m), [[-fw * 0.7, y], [fw * 0.7, y]])
             cv2.line(img, tuple(int(v) for v in a), tuple(int(v) for v in b), (30, 30, 30), 2, cv2.LINE_AA)
+        # What a real table shows besides: holes, scratches, worn spots (darker or a little lighter
+        # than the table, never as light as a plate). Lets a moved camera be noticed.
+        for _ in range(260):
+            x, y = int(rng.integers(0, w)), int(rng.integers(0, h))
+            v = int(rng.integers(18, 85))
+            if rng.random() < 0.6:
+                cv2.circle(img, (x, y), int(rng.integers(2, 6)), (v, v, v), -1, cv2.LINE_AA)
+            else:
+                d = rng.integers(-18, 19, 2)
+                cv2.line(img, (x, y), (x + int(d[0]), y + int(d[1])), (v, v, v), 1, cv2.LINE_AA)
         return cv2.GaussianBlur(img, (3, 3), 0)
 
-    def _px(self, pts_mm) -> np.ndarray:
-        return to_px(np.linalg.inv(self.m), pts_mm)
+    def _px(self, pts_mm, z: float = 0.0) -> np.ndarray:
+        """Field mm points at height Z above the table, in the picture."""
+        pts = np.asarray(pts_mm, dtype=np.float64).reshape(-1, 2)
+        if self.mount == "housing" and z:
+            # Seen from the fixed camera, a point Z higher lies on the ray to where it would be on the table.
+            cx, cy, cz = self.camera_at
+            k = cz / (cz - z)
+            pts = np.column_stack([cx + (pts[:, 0] - cx) * k, cy + (pts[:, 1] - cy) * k])
+        return to_px(np.linalg.inv(self.m), pts)
 
     def place_plate(self, w: float, h: float, cx: Optional[float] = None, cy: Optional[float] = None,
                     angle: Optional[float] = None) -> Dict:
@@ -110,7 +139,7 @@ class Scene:
 
     def dots_px(self) -> List[Tuple[float, float]]:
         """Where the two focus pointers hit the surface, in the picture (the truth, for tests)."""
-        x0, y0 = self._px([[0.0, 0.0]])[0]
+        x0, y0 = self._px([[0.0, 0.0]], self.part_z)[0]
         up = self.height_mm + self.gauge_mm
         return [(x0 + up * kx, y0 + up * ky) for kx, ky in self.dot_shift]
 
@@ -157,11 +186,12 @@ class Scene:
                 self.plate = {"w": pw, "h": ph, "cx": self.rng.uniform(-0.12, 0.12) * fw,
                               "cy": self.rng.uniform(-0.12, 0.12) * fh, "angle": self.rng.uniform(-12, 12)}
             img = self._table.copy()
+            z = self.part_z if self.part_in else 0.0   # the red light lands on the part, or on the table
             if self.plate is not None and self.part_in:
-                poly = self._px(self._plate_corners()).astype(np.int32)
+                poly = self._px(self._plate_corners(), z).astype(np.int32)
                 cv2.fillPoly(img, [poly], (188, 190, 186), cv2.LINE_AA)
                 cv2.polylines(img, [poly], True, (120, 120, 120), 1, cv2.LINE_AA)
-            frames_px = [self._px(f).astype(np.int32) for f in st.get("frames") or []]
+            frames_px = [self._px(f, z).astype(np.int32) for f in st.get("frames") or []]
             if st.get("marking"):
                 self._was_marking = True
             elif self._was_marking:  # the mark has ended: it stays on the plate
@@ -174,16 +204,23 @@ class Scene:
             img = cv2.add(img, noise[:, :, None].repeat(3, axis=2))
             if st.get("red") or st.get("marking"):
                 glow = np.zeros_like(img)
-                for f in frames_px:
-                    cv2.polylines(glow, [f], True, (40, 40, 255), 3, cv2.LINE_AA)
+                lines = frames_px
+                if self.red_partial and not st.get("marking"):
+                    k = self._n % 4
+                    lines = [np.array([f[k], f[(k + 1) % len(f)]]) for f in frames_px]
+                for f in lines:
+                    cv2.polylines(glow, [f], not self.red_partial, (40, 40, 255), 3, cv2.LINE_AA)
                 img = cv2.add(img, cv2.GaussianBlur(glow, (5, 5), 0))
-                for f in frames_px:
-                    cv2.polylines(img, [f], True, (90, 90, 255), 1, cv2.LINE_AA)
+                for f in lines:
+                    cv2.polylines(img, [f], not self.red_partial, (90, 90, 255), 1, cv2.LINE_AA)
             if self.focus_lights:
                 for x, y in self.dots_px():   # drawn finer than one pixel (shift = 4 binary places)
                     c = (int(round(x * 16)), int(round(y * 16)))
                     cv2.circle(img, c, 6 * 16, (50, 50, 255), -1, cv2.LINE_AA, 4)
                     cv2.circle(img, c, 2 * 16, (255, 255, 255), -1, cv2.LINE_AA, 4)
+            if any(self.bump_px):
+                move = np.float32([[1, 0, self.bump_px[0]], [0, 1, self.bump_px[1]]])
+                img = cv2.warpAffine(img, move, (img.shape[1], img.shape[0]), borderMode=cv2.BORDER_REPLICATE)
             return img
 
 
@@ -215,6 +252,15 @@ def shape_vessel() -> List[List[float]]:
 DEMO_SHAPES = (("plate", None), ("pipe", shape_pipe), ("ring", shape_ring), ("flange", shape_flange), ("vessel", shape_vessel))
 DEMO_STEP_MM = 0.5
 DEMO_GAUGE_MM = 5.0
+
+
+def shown_align(status: Dict) -> Dict:
+    """Where the red light draws the frame, from the agent's status: the alignment of the pass it
+    draws now (a new alignment shows only from the next pass on), the job's alignment otherwise
+    (marking, or no pass begun yet)."""
+    job = status.get("job") or {}
+    pv = (status.get("preview") or {}) if status.get("state") == "Preview" else {}
+    return (pv.get("drawing") or pv.get("shown") or {}).get("align") or job.get("align") or {}
 
 
 def frame_corners(box: List[float], align: Dict, slot: Tuple[float, float] = (0.0, 0.0)) -> List[List[float]]:

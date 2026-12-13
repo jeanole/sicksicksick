@@ -301,6 +301,37 @@ def test_alignment_moves_and_rotates_red_light_and_mark(ctl):
     assert ctl.driver.offset == (0, 0)
 
 
+def test_red_light_tells_which_alignment_it_draws(ctl):
+    """The camera takes its pictures once a pass at the alignment it set has begun: the agent tells
+    the pass being drawn and the last whole one, each with its alignment, mode and object."""
+    ctl.connect()
+    load(ctl)
+    assert ctl.status()["preview"]["drawing"] is None and ctl.status()["preview"]["shown"] is None
+    ctl.preview_start("frame", "")
+    end = time.time() + 3
+    while ctl.status()["preview"]["shown"] is None and time.time() < end:
+        time.sleep(0.005)
+    pv = ctl.status()["preview"]
+    assert pv["shown"]["pass"] >= 1 and pv["shown"]["mode"] == "frame" and pv["shown"]["entity"] is None
+    assert pv["shown"]["align"] == ctl.status()["job"]["align"]
+    before = pv["drawing"]["pass"]
+    want = ctl.set_align({"dx": 1.5, "dy": -2.0})["job"]["align"]
+    end = time.time() + 3
+    while (ctl.status()["preview"]["drawing"] or {}).get("align") != want and time.time() < end:
+        time.sleep(0.005)
+    drawing = ctl.status()["preview"]["drawing"]
+    assert drawing["align"] == want and drawing["pass"] > before   # a later pass, never the one running at the move
+    end = time.time() + 3
+    while (ctl.status()["preview"]["shown"] or {}).get("align") != want and time.time() < end:
+        time.sleep(0.005)
+    assert ctl.status()["preview"]["shown"]["pass"] == drawing["pass"]
+    ctl.preview_stop()
+    assert ctl.status()["preview"]["drawing"] is None and ctl.status()["preview"]["shown"] is None   # off: nothing drawn
+    ctl.preview_start()
+    assert ctl.status()["preview"]["shown"] is None or ctl.status()["preview"]["shown"]["pass"] == 1   # counted anew
+    ctl.preview_stop()
+
+
 def test_alignment_adds_to_each_plate_of_a_run(ctl):
     ctl.connect()
     ctl.load_job("B1", "plate.ezd", fields=FIELDS, slots=SLOTS, align={"dx": 1, "dy": 2, "angle": 0.5})

@@ -51,7 +51,7 @@ def main(root: str = "demo-data", open_browser: bool = False) -> None:
     quiet_http_client_logs()
 
     # Like production: the (mock) DLL runs in a child process the agent can kill.
-    driver = ProcessDriver("mock", {"mark_seconds": 3, "red_light_seconds": 0.3, "door_output_bit": 1, "door_bit": 0})
+    driver = ProcessDriver("mock", {"mark_seconds": 3, "red_light_seconds": 0.1, "door_output_bit": 1, "door_bit": 0})
     ctl = Controller(driver, tdir, door_input_bit=0, door_close_output_bit=1, door_close_pulse_ms=400, call_timeout=40,
                      pen_adjust=True)
     agent_server = uvicorn.Server(uvicorn.Config(create_agent_app(ctl, KEY), host="127.0.0.1", port=AGENT_PORT,
@@ -98,7 +98,7 @@ def _demo_camera(portal, ctl, tdir):
 
     if opencv_problem():
         return None
-    from .backend.camera_scene import Scene, frame_corners
+    from .backend.camera_scene import Scene, frame_corners, shown_align
     from .backend.camera_station import CameraStation
 
     boxes = {}  # template file -> the box around its objects, from the mock .ezd (JSON)
@@ -133,12 +133,13 @@ def _demo_camera(portal, ctl, tdir):
             return {"job": None}
         box = frame_of(job["template"])
         return {"job": job["job_id"], "red": st["state"] == "Preview", "marking": st["state"] == "Marking",
-                "frames": [frame_corners(box, job["align"], (sl["dx"], sl["dy"])) for sl in job["slots"]],
+                "frames": [frame_corners(box, shown_align(st), (sl["dx"], sl["dy"])) for sl in job["slots"]],
                 "plate": plate_of(job["job_id"]) if len(job["slots"]) == 1 else None}
 
-    scene = Scene(state, field=(portal.field_width_mm, portal.field_height_mm))
+    scene = Scene(state, field=(portal.field_width_mm, portal.field_height_mm), mount="housing")
     scene.height_mm = 1.5   # the column stands a little low: the focus check has something to say
-    return CameraStation(portal, Camera(source="mock", fps=12, scene=scene), settle_s=0.5)
+    return CameraStation(portal, Camera(source="mock", fps=12, scene=scene), settle_s=0.5, mount="housing",
+                         picture_dir=os.path.join(os.path.dirname(os.path.abspath(tdir)), "logs", "camera"))
 
 
 def _run(ROOT, tdir, ctl, driver, open_browser):
