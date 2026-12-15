@@ -13,6 +13,8 @@ SIC Laser PC wird für das tägliche Markieren nicht mehr geöffnet.
    den Auftrags-Barcode scannen: Der gescannte Auftrag öffnet sich mit seiner ersten Position.
    Passt der Text auf mehrere Aufträge, bleibt die Liste stehen: die richtige Zeile antippen.
 3. **Werte prüfen.** Links stehen die Werte, die markiert werden, rechts die Vorschau.
+   Die Vorschau zeigt das Schild so, wie die Vorlage es anlegt (Logos, fester Text), mit den Werten
+   dieses Auftrags – schon vor dem Laden, ohne Laser.
    Rot markierte Werte sind ungültig: dann nicht markieren, sondern den Fehler melden.
    **Vorschau zoomen:** mit **+ / −**, Mausrad, zwei Fingern oder Doppeltippen; **Antippen** oder **⤢**
    zeigt sie groß im ganzen Fenster (dort genauso zoomen und ziehen, **Schließen** oder Esc).
@@ -100,6 +102,7 @@ das Objekt. **Stifte ausschalten …** lässt für diesen Lauf alle Objekte eine
 2. Am Lauf **Laden** antippen. Die Schilder werden nebeneinander angeordnet; passen nicht alle
    ins Feld, entstehen mehrere Läufe (die Seite sagt, wie viele).
 3. Schilder so in die Vorrichtung legen, wie die Vorschau sie zeigt (Platz 1 oben links).
+   Die Vorschau zeigt jede Platte, wie die Vorlage sie anlegt, mit ihren eigenen Werten – schon vor dem Laden.
 4. **Rotlicht an** fährt jeden Platz nacheinander ab. Dann **Markieren**.
 5. Danach zeigt die Seite **Nächster Lauf →**, wenn es einen gibt. **STOPP** beendet den Lauf:
    noch nicht markierte Schilder bleiben offen und werden beim nächsten **Laden** wieder angeboten.
@@ -219,7 +222,22 @@ Ist der Laser verbunden, liest das Portal die Textobjekte sofort, sonst beim nä
 der der Wert kommt – ein Textobjekt **ohne Quellspalte** ist **fester Text**: es wird gelasert, wie es in
 der .ezd steht, und im Auftrag wird dafür nichts abgefragt), **3 Teiletypen**, dann **Speichern**. Eine neue Version wird dabei **aktiv**, sobald
 nichts mehr fehlt; was noch fehlt, steht oben. Die vorige aktive Version wird dann ersetzt.
-**Erweitert** (aufklappen) enthält, was selten nötig ist: Max. Länge, Pflicht und Art je Feld,
+**Neue Version:** sie übernimmt die Zuordnung nach dem **Objektnamen**. Wurde ein Objekt in SIC Laser PC
+umbenannt, ist es in der neuen Version erst fester Text; Schritt 2 zeigt oben, was die Version davor unter
+dem alten Namen zugeordnet hatte – die Quellspalte beim neuen Namen eintragen.
+**Unter der Quellspalte** eines variablen Felds (Schritt 2):
+- **Standardwert** – wird gelasert, wenn die Position keinen Wert hat; so ein Feld fehlt nie. Mit dem
+  Datum des Markierens: `{yyyy}` `{mm}` `{dd}` `{yy}` `{week}`, z. B. `{mm}/{yyyy}` → 12/2026 (beim Tippen
+  zur Auswahl angeboten).
+- **Einheit(en)** – wird mit Leerzeichen angehängt (300 → „300 barg“). Mehrere mit Komma (`barg, bar, psi`):
+  die erste ist der Standard; je Position wählbar in der Spalte **<Objekt>_einheit** (Aufträge und
+  Werte-Dialog bieten die Einheiten zur Auswahl). Steht eine Einheit schon im Wert, wird nichts angehängt.
+- **Breite fest (mm)** – ist der Text breiter, staucht der Laser ihn auf diese Breite (schmalere
+  Buchstaben, gleiche Höhe), statt dass er übersteht. Vorgabe ist die Breite des Objekts in der .ezd.
+
+**Pflicht** (in Schritt 2, nur bei Feldern mit Quellspalte): aus = **optional**, das Feld darf im Auftrag leer
+bleiben (dann wird dort nichts gelasert).
+**Erweitert** (aufklappen) enthält, was selten nötig ist: Max. Länge und Art je Feld,
 Platten je Lauf, Stifte, DXF und Export. Die Zahl daneben zählt die Hinweise darin.
 
 - **Textobjekte ohne Namen** bekommen dabei Namen (**T1**, **T2**, … – schon benutzte Namen werden
@@ -263,6 +281,13 @@ Für kleine Korrekturen. Neues Zeichnen (Kurven, Codes, Schraffur) bleibt in SIC
 
 1. Die Tabelle zeigt jedes Objekt der Version. Ändern kann man:
    - **Name**, auch für Objekte ohne Namen (erst dann sind die anderen Felder offen),
+   - **Inhalt** jedes Texts: **fest** (wird gelasert wie eingetragen, an der Station nicht änderbar),
+     **variabel · Pflicht** oder **variabel · optional** (der Wert kommt beim Markieren aus dem Auftrag,
+     aus der Quellspalte darunter; optional darf leer bleiben). Variable Zeilen sind blau hinterlegt;
+     ihr Text ist nur ein Beispiel; darunter **Standardwert**, **Einheit(en)** und **Breite fest** (wie in
+     Schritt 2). Grafiken (Logo, Kurven) sind immer fest. Wird **nur** der Inhalt
+     geändert, heißt der Knopf **Speichern**: es gilt sofort für diese Version, ohne Laser und ohne
+     neue Version,
    - **Text** – z. B. „Griffschild“ → „Typenschild“; ein Platzhalter wie `{seriennr}` wird zur Zuordnung,
    - **Mitte X / Y** in mm (verschieben),
    - **Breite / Höhe** in mm (skalieren um die Mitte; **Seitenverhältnis beibehalten** ist an),
@@ -315,7 +340,8 @@ is a convenience – in an emergency always press the **emergency stop**.
 2. **Queue:** type the order, part type or a value and tap the row – or scan the order barcode:
    the scanned order opens with its first item. If the text fits several orders, the list stays:
    tap the right row.
-3. **Check the values** (left) and the preview (right). Values shown in red are invalid:
+3. **Check the values** (left) and the preview (right): the plate as the template lays it out (logos,
+   fixed text) with this job's values, already before loading, without the laser. Values shown in red are invalid:
    do not mark, report it. **Zoom the preview** with **+ / −**, the wheel, two fingers or a double
    tap; **tap** it or **⤢** to show it large in the whole window (zoom and drag there too; **Close** or Esc).
 4. Load the part, **close the door**, **Red light on** – check the position – **Red light off**.
@@ -394,6 +420,7 @@ and so does history.
 2. Tap **Load** on the run. The plates are laid out side by side; if they do not all fit, there are
    several runs (the page says how many).
 3. Place the plates in the jig as the preview shows (place 1 top left).
+   The preview shows every plate as the template lays it out, with its own values – already before loading.
 4. **Red light on** traces each place in turn. Then **Mark**.
 5. Then the page shows **Next run →** if there is one. **STOP** ends the run: unmarked plates stay open and are
    offered again on the next **Load**.
@@ -512,7 +539,21 @@ the laser connected the portal reads the text objects at once, otherwise on the 
 value comes from – a text object **without a source column** is **fixed text**: it is marked as it is in
 the .ezd, and an order asks nothing for it), **3 Part types**, then **Save**. A new version becomes **active** as soon as nothing
 is missing; what is still missing is listed at the top. The version active before is then replaced.
-**Advanced** (open it) holds what is rarely needed: max. length, required and kind per field, plates
+**New version:** it takes over the mapping by **object name**. An object renamed in SIC Laser PC starts as
+fixed text in the new version; step 2 shows at the top what the version before had mapped under the old
+name – enter the source column at the new name.
+**Under the source column** of a variable field (step 2):
+- **Default value** – marked when the position has no value; such a field is never missing. With the
+  date of marking: `{yyyy}` `{mm}` `{dd}` `{yy}` `{week}`, e.g. `{mm}/{yyyy}` → 12/2026 (offered while typing).
+- **Unit(s)** – appended after a space (300 → "300 barg"). Several with commas (`barg, bar, psi`): the
+  first is the default; each position can choose in the column **<object>_einheit** (Orders and the
+  values dialog offer the units). If the value already ends with a unit, nothing is appended.
+- **Fixed width (mm)** – a wider text is squeezed to this width by the laser (narrower letters, same
+  height) instead of running over. The default is the object's width in the .ezd.
+
+**Required** (in step 2, only for fields with a source column): off = **optional**, the field may stay
+empty on the order (then nothing is marked there).
+**Advanced** (open it) holds what is rarely needed: max. length and kind per field, plates
 per run, pens, DXF and export. The number next to it counts the hints inside.
 
 - **Text objects without a name** are given names (**T1**, **T2**, … – names in use are skipped)
@@ -555,6 +596,13 @@ For small corrections. New drawing (curves, codes, hatch) stays in SIC Laser PC.
 
 1. The table lists every object of the version. You can change:
    - its **name**, also for unnamed objects (only then are its other fields open),
+   - the **content** of each text: **fixed** (marked as entered, cannot be changed at the station),
+     **variable · required** or **variable · optional** (the value comes from the order when marking,
+     from the source column below it; optional may stay empty). Variable rows have a blue background;
+     their text is only an example; below it **default value**, **unit(s)** and **fixed width** (as in
+     step 2). Graphics (logo, curves) are always fixed. If **only** the content
+     changes, the button reads **Save**: it applies to this version at once, without the laser and
+     without a new version,
    - its **text** – e.g. "Griffschild" → "Typenschild"; a placeholder like `{serialno}` becomes the mapping,
    - **centre X / Y** in mm (move),
    - **width / height** in mm (scale about the centre; **Keep aspect ratio** is on),

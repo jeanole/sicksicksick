@@ -230,6 +230,10 @@ MIGRATIONS = {
                  # who asked. It is activated as soon as they are read, if nothing else stops it.
                  ("activate_when_read", "TEXT")],
     "job": [("batch_id", "INTEGER REFERENCES batch(id)"), ("slot", "INTEGER")],
+    # Per field: the value when the position has none; its units ("bar, barg, psi": the first is
+    # the default, the position may choose another in the column <object>_einheit), appended with a
+    # space; a fixed width in mm a longer text is squeezed to. NULL = none.
+    "template_field": [("default_value", "TEXT"), ("units", "TEXT"), ("fit_width", "REAL")],
     # Order status: review, hold, ready, progress, done. NULL = ready (orders from before it existed).
     "order_plan": [("status", "TEXT")],
     # Only this named object of the layout was marked (Station: one object); NULL = the whole layout.

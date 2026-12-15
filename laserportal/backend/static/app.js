@@ -8,7 +8,7 @@ const T = {
     runOf: "Lauf", plates: "Platten", plate: "Platte", slot: "Platz", nextRun: "Nächster Lauf", includeMarked: "Bereits markierte erneut markieren",
     runDone: "Alle Platten dieses Laufs sind markiert.", layoutHint: "Plattengröße für mehrere Platten je Lauf",
     plateW: "Breite mm", plateH: "Höhe mm", gap: "Abstand mm", maxCols: "max. Spalten", maxRows: "max. Zeilen",
-    perRun: "Platten je Lauf", composedHint: "Leer lassen = fester Text, so wie er in der .ezd steht (im Auftrag wird nichts abgefragt). Sonst: der Name einer Spalte (z. B. seriennr), oder zusammengesetzt mit = z. B. =Charge {charge}/{year}. Datum: {today} {date} {year} {yy} {month} {day} {week}",
+    perRun: "Platten je Lauf", composedHint: "Leer lassen = fester Text, so wie er in der .ezd steht (im Auftrag wird nichts abgefragt). Sonst: der Name einer Spalte (z. B. seriennr), oder zusammengesetzt mit = z. B. =Charge {charge}/{year}. Datum: {yyyy} {mm} {dd} {yy} {week} {date} {today}",
     colNotInTpl: "Vorlage {tpl} liest „{col}“ nicht: für diese Position nicht gebraucht",
     newOrder: "Neuer Auftrag", positions: "Positionen", firstPos: "erste Pos.", step: "Schritt", addColumn: "Spalte hinzufügen",
     showClosed: "erledigte zeigen", close: "Erledigt", reopen: "Wieder öffnen", del: "Löschen", importCsv: "CSV importieren", exportCsv: "CSV exportieren",
@@ -45,6 +45,13 @@ const T = {
     from: "Von", to: "Bis", any: "alle", filter: "Filtern", csv: "CSV-Export", open: "offen",
     upload: "Hochladen", name: "Name", file: ".ezd-Datei", version: "Version", active: "aktiv", activate: "Aktivieren",
     object: "Textobjekt", sourceCol: "Quellspalte", maxLen: "Max. Länge", required: "Pflicht", kind: "Art",
+    requiredHint: "Aus = optional: darf beim Markieren leer bleiben. Nur für variable Felder (mit Quellspalte).",
+    defVal: "Standardwert", defValHint: "Wird gelasert, wenn die Position keinen Wert hat. Ein Feld mit Standardwert fehlt nie. Datum des Markierens mit {yyyy} {mm} {dd} {yy} {week}, z. B. {mm}/{yyyy} → 12/2026 (Auswahl beim Tippen).",
+    unitsLbl: "Einheit(en)", unitsPh: "z. B. barg, bar, psi",
+    unitsHint: "Wird mit Leerzeichen an den Wert gehängt (300 → 300 barg). Mehrere mit Komma: die erste ist der Standard, je Position wählbar in der Spalte <Objekt>_einheit. Steht die Einheit schon im Wert, wird nichts angehängt.",
+    fitLbl: "Breite fest (mm)", fitHint: "Ist der Text breiter, wird er beim Lasern auf diese Breite gestaucht (schmalere Buchstaben, Höhe bleibt), statt überzustehen. Vorgabe: die Breite des Objekts in der .ezd.",
+    lostMapTitle: "Aus v{v} nicht übernommen – diese Objekte gibt es hier nicht mehr (umbenannt oder gelöscht):",
+    lostMapHint: "Die Zuordnung geht nach dem Objektnamen. Wurde ein Objekt in SIC Laser PC umbenannt, die Quellspalte unten beim neuen Namen eintragen und Speichern.",
     notVariable: "kein Serien-/Datumsobjekt", save: "Speichern", partTypes: "Teiletypen", assign: "Zuordnen",
     changedOnDisk: "Datei außerhalb des Portals geändert", connect: "Verbinden", disconnect: "Freigeben", reset: "Zurücksetzen",
     agent: "Agent", portal: "Portal", users: "Benutzer", role: "Rolle", userOff: "abgeschaltet", userDisable: "Abschalten", userEnable: "Wieder zulassen",
@@ -60,7 +67,7 @@ const T = {
     runOf: "Run", plates: "plates", plate: "Plate", slot: "Place", nextRun: "Next run", includeMarked: "Mark already marked plates again",
     runDone: "Every plate of this run is marked.", layoutHint: "Plate size, for several plates per run",
     plateW: "Width mm", plateH: "Height mm", gap: "Gap mm", maxCols: "max. columns", maxRows: "max. rows",
-    perRun: "plates per run", composedHint: "Leave empty = fixed text, as it is in the .ezd (nothing is asked with an order). Otherwise: a column name (e.g. serialno), or composed with = e.g. =Batch {batch}/{year}. Date: {today} {date} {year} {yy} {month} {day} {week}",
+    perRun: "plates per run", composedHint: "Leave empty = fixed text, as it is in the .ezd (nothing is asked with an order). Otherwise: a column name (e.g. serialno), or composed with = e.g. =Batch {batch}/{year}. Date: {yyyy} {mm} {dd} {yy} {week} {date} {today}",
     colNotInTpl: "Template {tpl} does not read “{col}”: not needed for this position",
     newOrder: "New order", positions: "Positions", firstPos: "first pos.", step: "step", addColumn: "Add column",
     showClosed: "show done", close: "Done", reopen: "Reopen", del: "Delete", importCsv: "Import CSV", exportCsv: "Export CSV",
@@ -97,6 +104,13 @@ const T = {
     from: "From", to: "To", any: "any", filter: "Filter", csv: "Export CSV", open: "open",
     upload: "Upload", name: "Name", file: ".ezd file", version: "Version", active: "active", activate: "Activate",
     object: "Text object", sourceCol: "Source column", maxLen: "Max length", required: "Required", kind: "Kind",
+    requiredHint: "Off = optional: may stay empty when marking. Only for variable fields (with a source column).",
+    defVal: "Default value", defValHint: "Marked when the position has no value. A field with a default is never missing. The date of marking with {yyyy} {mm} {dd} {yy} {week}, e.g. {mm}/{yyyy} → 12/2026 (offered while typing).",
+    unitsLbl: "Unit(s)", unitsPh: "e.g. barg, bar, psi",
+    unitsHint: "Appended to the value after a space (300 → 300 barg). Several with commas: the first is the default, each position can choose in the column <object>_einheit. If the value already ends with a unit, nothing is appended.",
+    fitLbl: "Fixed width (mm)", fitHint: "A wider text is squeezed to this width when marking (narrower letters, same height) instead of running over. Default: the object's width in the .ezd.",
+    lostMapTitle: "Not taken over from v{v} – these objects are not in this version (renamed or deleted):",
+    lostMapHint: "The mapping goes by object name. If an object was renamed in SIC Laser PC, enter the source column below at its new name and Save.",
     notVariable: "not a serial/date object", save: "Save", partTypes: "Part types", assign: "Assign",
     changedOnDisk: "File changed outside the portal", connect: "Connect", disconnect: "Release", reset: "Reset",
     agent: "Agent", portal: "Portal", users: "Users", role: "Role", userOff: "switched off", userDisable: "Switch off", userEnable: "Allow again",
@@ -147,7 +161,7 @@ Object.assign(T.de, {
   btnStartDialog: "Erst das offene Fenster auf dem Bildschirm schließen (oder die Frage beantworten).",
   btnStartAck: "Der Druck gilt als Quittierung der Störung am Tastenkasten. Zum Markieren START noch einmal drücken.",
   btnStartNoPage: "Den geladenen Auftrag auf diesem Bildschirm öffnen.", btnStartNoJob: "Es ist kein Auftrag geladen.",
-  btnStartDoor: "Die Tür ist offen.", btnStartNotReady: "Der Auftrag auf diesem Bildschirm ist nicht bereit zum Markieren.", previewAfterLoad: "Die Vorschau erscheint, sobald der Auftrag geladen ist.",
+  btnStartDoor: "Die Tür ist offen.", btnStartNotReady: "Der Auftrag auf diesem Bildschirm ist nicht bereit zum Markieren.",
   ok: "OK", cancel: "Abbrechen", remarkTitle: "Nachmarkieren", remarkBody: "Der Grund wird im Verlauf gespeichert.",
   selected: "ausgewählt", clearSel: "Auswahl aufheben",
   tplAll: "Alle Vorlagen", tplNew: "Neue Vorlage hochladen",
@@ -231,7 +245,7 @@ Object.assign(T.en, {
   btnStartDialog: "Close the window open on the screen first (or answer the question).",
   btnStartAck: "This press counts as the acknowledgement of the fault on the button box. Press START again to mark.",
   btnStartNoPage: "Open the loaded job on this screen.", btnStartNoJob: "No job is loaded.",
-  btnStartDoor: "The door is open.", btnStartNotReady: "The job on this screen is not ready to mark.", previewAfterLoad: "The preview appears once the job is loaded.",
+  btnStartDoor: "The door is open.", btnStartNotReady: "The job on this screen is not ready to mark.",
   ok: "OK", cancel: "Cancel", remarkTitle: "Re-mark", remarkBody: "The reason is kept in the history.",
   selected: "selected", clearSel: "Clear selection",
   tplAll: "All templates", tplNew: "Upload a new template",
@@ -436,10 +450,20 @@ Object.assign(T.de, {
   dxfCheck: "Prüfen", dxfCreate: "Neue Vorlagenversion erzeugen", dxfNoWarn: "Keine Hinweise.",
   dxfInfo: "{n} Objekte, {w} × {h} mm nach Maßstab, Einheit {unit}, DXF {ver}.", dxfDone: "Erzeugt: {name} v{v}",
   edBtn: "Bearbeiten", edTitle: "Vorlage bearbeiten",
-  edHint: "Kleine Änderungen ohne SIC Laser PC. Gespeichert wird eine neue Version (v{v}); diese Version bleibt, wie sie ist. Die Vorschau geht ohne Laser, Speichern braucht den verbundenen Laser.",
+  edHint: "Kleine Änderungen ohne SIC Laser PC. Gespeichert wird eine neue Version (v{v}); diese Version bleibt, wie sie ist. Die Vorschau geht ohne Laser, Speichern braucht den verbundenen Laser. Nur „Inhalt“ geändert: gilt sofort für diese Version, ohne Laser.",
   edName: "Name", edText: "Text", edX: "Mitte X", edY: "Mitte Y", edW: "Breite", edH: "Höhe", edTurn: "Drehen °", edPen: "Stift", edDel: "Löschen",
   edKeepRatio: "Seitenverhältnis beibehalten", edUnnamed: "ohne Namen – erst einen Namen geben",
-  edMapped: "Quelle {src}: wird beim Markieren gefüllt", edNotText: "kein Text",
+  edMapped: "Nur Beispiel: beim Markieren kommt der Wert aus {src}", edNotText: "kein Text",
+  edMode: "Inhalt", edModeFixed: "fest", edModeReq: "variabel · Pflicht", edModeOpt: "variabel · optional",
+  edModeGraphic: "Grafik · fest", edSrcPh: "Quellspalte",
+  edModeHint: "Inhalt: fest = wird gelasert wie hier eingetragen, an der Station nicht änderbar. Variabel = der Wert kommt beim Markieren aus dem Auftrag (Quellspalte); Pflicht muss gefüllt sein, optional darf leer bleiben (dann wird nichts gelasert). Darunter: Standardwert, Einheit(en) und feste Breite.",
+  edModeNeedsName: "Erst einen Namen geben, dann kann das Objekt variabel werden.",
+  edSrcMissing: "{name}: variabel braucht eine Quellspalte.",
+  "op.field_fixed": "{name}: fester Text", "op.field_var": "{name}: variabel aus {src}, {req}",
+  edReqWord: "Pflicht", edOptWord: "optional",
+  edDefIs: "Standard „{v}“", edUnitsAre: "Einheit {v}", edFitIs: "Breite fest {v} mm",
+  edFieldsNow: "Inhalt und Quellspalte gelten ohne Laser sofort für diese Version (wie Schritt 2 der Vorlage).",
+  edFieldsSaved: "Gespeichert: Inhalt der Felder in {name} v{v}.", edFieldsFailed: "Neue Version gespeichert, aber der Inhalt der Felder nicht: {msg}",
   edAdd: "Text hinzufügen", edAddH: "Höhe mm", edAddBtn: "Hinzufügen", edAdded: "neu",
   edAddHint: "Schrift wie in SIC Laser PC für neue Texte eingestellt. Ein Platzhalter wie {seriennr} wird zur Zuordnung; sonst ist es fester Text.",
   edNoChanges: "Noch keine Änderungen.", edChanges: "{n} Änderung(en)", edSave: "Als neue Version speichern", edReset: "Zurücksetzen",
@@ -506,10 +530,20 @@ Object.assign(T.en, {
   dxfCheck: "Check", dxfCreate: "Create new template version", dxfNoWarn: "No notes.",
   dxfInfo: "{n} objects, {w} × {h} mm after scaling, units {unit}, DXF {ver}.", dxfDone: "Created: {name} v{v}",
   edBtn: "Edit", edTitle: "Edit template",
-  edHint: "Small changes without SIC Laser PC. They are saved as a new version (v{v}); this version stays as it is. The preview works without the laser, saving needs the laser connected.",
+  edHint: "Small changes without SIC Laser PC. They are saved as a new version (v{v}); this version stays as it is. The preview works without the laser, saving needs the laser connected. Only “Content” changed: applies to this version at once, without the laser.",
   edName: "Name", edText: "Text", edX: "Centre X", edY: "Centre Y", edW: "Width", edH: "Height", edTurn: "Turn °", edPen: "Pen", edDel: "Delete",
   edKeepRatio: "Keep aspect ratio", edUnnamed: "unnamed – give it a name first",
-  edMapped: "Source {src}: filled when marking", edNotText: "not text",
+  edMapped: "Example only: when marking, the value comes from {src}", edNotText: "not text",
+  edMode: "Content", edModeFixed: "fixed", edModeReq: "variable · required", edModeOpt: "variable · optional",
+  edModeGraphic: "graphic · fixed", edSrcPh: "source column",
+  edModeHint: "Content: fixed = marked as entered here, cannot be changed at the station. Variable = the value comes from the order when marking (source column); required must be filled, optional may stay empty (then nothing is marked). Below it: default value, unit(s) and fixed width.",
+  edModeNeedsName: "Give it a name first, then the object can become variable.",
+  edSrcMissing: "{name}: variable needs a source column.",
+  "op.field_fixed": "{name}: fixed text", "op.field_var": "{name}: variable from {src}, {req}",
+  edReqWord: "required", edOptWord: "optional",
+  edDefIs: "default “{v}”", edUnitsAre: "unit {v}", edFitIs: "fixed width {v} mm",
+  edFieldsNow: "Content and source column apply to this version at once, without the laser (like step 2 of the template).",
+  edFieldsSaved: "Saved: content of the fields in {name} v{v}.", edFieldsFailed: "New version saved, but not the content of the fields: {msg}",
   edAdd: "Add text", edAddH: "Height mm", edAddBtn: "Add", edAdded: "new",
   edAddHint: "In the font set in SIC Laser PC for new text. A placeholder like {serialno} becomes the mapping; otherwise it is fixed text.",
   edNoChanges: "No changes yet.", edChanges: "{n} change(s)", edSave: "Save as new version", edReset: "Reset",
@@ -1474,7 +1508,12 @@ const planValsHtml = (it) => {
 
 // Edit one position's values: the template's columns first (missing ones marked), then the others.
 // Resolves to the new values or null.
-function askValues(it) {
+const tplChoices = {};
+async function askValues(it) {
+  if (it.template_name && !tplChoices[it.template_name]) {
+    tplChoices[it.template_name] = (await api("GET", "/api/template-columns?name=" + encodeURIComponent(it.template_name)).catch(() => ({}))).choices || {};
+  }
+  const choices = tplChoices[it.template_name] || {};
   const d = $("#dlg");
   const vals = it.values || {}, miss = new Set(it.missing || []);
   const cols = [...(it.needs || [])];
@@ -1483,7 +1522,8 @@ function askValues(it) {
     <p class="muted">${esc(it.template_name ? tf("editValsBody", { tpl: it.template_name }) : "")}</p>
     <div class="dlgfields">${cols.map((c, i) => `<label class="${miss.has(c) ? "miss" : (it.needs || []).includes(c) ? "" : "unused"}">
       <span><b>${esc(c)}</b>${miss.has(c) ? ` · ${esc(t("valMissing"))}` : ""}</span>
-      <input data-i="${i}" value="${esc(vals[c] || "")}"></label>`).join("")}</div>
+      <input data-i="${i}" value="${esc(vals[c] || "")}"${choices[c] ? ` list="vch-${i}" placeholder="${esc(choices[c][0])}"` : ""}>
+      ${choices[c] ? `<datalist id="vch-${i}">${choices[c].map((u) => `<option value="${esc(u)}">`).join("")}</datalist>` : ""}</label>`).join("")}</div>
     <div class="row"><button value="" formnovalidate>${t("cancel")}</button><button value="ok" class="primary">${t("save")}</button></div></form>`;
   return new Promise((resolve) => {
     d.onclose = () => {
@@ -2037,6 +2077,14 @@ const agentKey = (a) => (a ? JSON.stringify([a.state, a.job && a.job.job_id, a.j
   a.board_owner && a.board_owner.name]) : "offline");
 // The preview picture's address changes only with what is loaded: a redraw for another reason
 // keeps the picture instead of fetching it again (no flicker, the zoom stays).
+// The job preview drawn from its template before loading: drawn again only when the values change.
+function valuesTs(values) {
+  const str = JSON.stringify(values || {});
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+  return "v" + h.toString(36);
+}
+
 function previewTs(a) {
   const j = a && a.job;
   if (!j) return String(Date.now());
@@ -2946,7 +2994,7 @@ async function viewBatch(id) {
         <div class="card"><div class="jobhead"><h1>${t("runOf")} ${b.id}</h1><span class="muted">${b.jobs.length} ${t("plates")}</span></div>
           <p class="muted">${t("template")}: ${esc(b.template.name)} v${b.template.version}, ${b.layout.cols} × ${b.layout.rows},
             ${esc(b.layout.plate.w)} × ${esc(b.layout.plate.h)} mm</p>
-          ${loadedHere ? `<img class="preview" src="/api/batches/${b.id}/preview?ts=${previewTs(agent)}" alt="${t("preview")}">` : `<div class="preview-empty">${t("previewAfterLoad")}</div>`}
+          <img class="preview" src="/api/batches/${b.id}/preview?ts=${loadedHere ? previewTs(agent) : valuesTs(b.jobs.map((j) => [j.slot, j.status, slotValues(j)]))}" alt="${t("preview")}">
           <table style="margin-top:14px"><thead><tr><th>${t("slot")}</th><th>${t("order")}</th><th>${t("values")}</th><th>${t("status")}</th></tr></thead><tbody>
           ${b.jobs.map((j) => `<tr><td><b>${j.slot + 1}</b>${loadedHere && !loadedKeys.includes(String(j.id)) ? ' <span class="muted">–</span>' : ""}</td>
             <td><a href="#/job/${j.id}">${esc(j.order_no || "#" + j.id)} ${esc(j.position || "")}</a></td>
@@ -3053,10 +3101,16 @@ async function viewOrders() {
   let tplCols = [];
   const extraCols = [];
   const colCache = {};
+  const choiceOf = {};  // unit column -> its units (offered as a list to pick from)
   const colsOf = async (name) => {
-    if (!colCache[name]) colCache[name] = (await api("GET", "/api/template-columns?name=" + encodeURIComponent(name))).columns || [];
+    if (!colCache[name]) {
+      const out = await api("GET", "/api/template-columns?name=" + encodeURIComponent(name));
+      colCache[name] = out.columns || [];
+      Object.assign(choiceOf, out.choices || {});
+    }
     return colCache[name];
   };
+  const listAttr = (c) => (choiceOf[c] ? ` list="och-${cols.indexOf(c)}" placeholder="${esc(choiceOf[c][0])}"` : "");
   let cols = [];
   const tplOptsRow = (cur) => `<option value="">${t("tplOfOrder")}</option>`
     + tplNames.map((n) => `<option value="${esc(n)}" ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("");
@@ -3080,7 +3134,7 @@ async function viewOrders() {
     return !read || read.includes(c);
   };
   const cell = (r, i, c) => (uses(r, c)
-    ? `<td><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" aria-label="${esc(c)}"></td>`
+    ? `<td><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" aria-label="${esc(c)}"${listAttr(c)}></td>`
     : `<td><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" aria-label="${esc(c)}" disabled
         placeholder="–" title="${esc(tf("colNotInTpl", { col: c, tpl: rowTpl(r) }))}"></td>`);
   const grid = () => {
@@ -3093,7 +3147,8 @@ async function viewOrders() {
         <td><select data-r="${i}" data-c="__tpl" aria-label="${t("template")}">${tplOptsRow(r.tpl)}</select></td>
         ${cols.map((c) => cell(r, i, c)).join("")}
         <td>${rows.length > 1 ? `<button type="button" class="small icon odelrow" data-r="${i}" title="${t("delRow")}" aria-label="${t("delRow")}">×</button>` : ""}</td></tr>`).join("")}
-      <tr><td colspan="${cols.length + 3}"><button type="button" id="oAdd" class="small icon" title="${t("addRow")}" aria-label="${t("addRow")}">+</button></td></tr></table>`;
+      <tr><td colspan="${cols.length + 3}"><button type="button" id="oAdd" class="small icon" title="${t("addRow")}" aria-label="${t("addRow")}">+</button></td></tr></table>
+      ${cols.map((c, i) => (choiceOf[c] ? `<datalist id="och-${i}">${choiceOf[c].map((u) => `<option value="${esc(u)}">`).join("")}</datalist>` : "")).join("")}`;
   };
   $("#oGrid").onclick = (e) => {
     const add = e.target.closest("#oAdd"), del = e.target.closest(".odelrow");
@@ -3456,7 +3511,7 @@ async function viewJob(id) {
       <div class="work"><div>
         <div class="card"><div class="jobhead"><h1>${esc(job.order_no || "#" + job.id)}${job.position ? " / " + esc(job.position) : ""}</h1>${chip(job.status)}</div>
           <p class="muted">${t("template")}: ${esc(job.template.name)} v${job.template.version}${job.manual ? ", " + t("manual") : ""}</p>
-          ${loadedHere ? `<img class="preview" src="/api/jobs/${job.id}/preview?ts=${previewTs(agent)}" alt="${t("preview")}">` : `<div class="preview-empty">${t("previewAfterLoad")}</div>`}
+          <img class="preview" src="/api/jobs/${job.id}/preview?ts=${loadedHere ? previewTs(agent) : valuesTs(shown)}" alt="${t("preview")}">
           <table class="values">${job.fields.filter((f) => f.source_column).map((f) => `<tr><th>${esc(f.object_name)}</th><td><span class="val">${esc(shown[f.object_name])}</span>
             ${(job.validation[f.object_name] || []).map((e) => `<div class="err">${esc(e)}</div>`).join("")}</td></tr>`).join("")}</table>
         </div>
@@ -3705,6 +3760,16 @@ async function viewTemplates() {
 
 /* ------------------------------------------------------------ templates: one version, step by step */
 
+// Ready-made default values with the date of marking: what each gives today is shown next to it.
+const DEF_DATES = ["{mm}/{yyyy}", "{mm}.{yyyy}", "{yyyy}", "{mm}/{yy}", "{dd}.{mm}.{yyyy}", "{yyyy}-{mm}-{dd}", "KW {week}/{yyyy}"];
+function defSuggest() {
+  const d = new Date(), p2 = (n) => String(n).padStart(2, "0");
+  const jan4 = new Date(d.getFullYear(), 0, 4), day = (d - jan4) / 864e5 + ((jan4.getDay() + 6) % 7);
+  const v = { yyyy: String(d.getFullYear()), yy: p2(d.getFullYear() % 100), mm: p2(d.getMonth() + 1), dd: p2(d.getDate()),
+    week: p2(Math.floor(day / 7) + 1) };
+  return `<datalist id="defSugg">${DEF_DATES.map((x) => `<option value="${esc(x)}" label="${esc(x.replace(/\{(\w+)\}/g, (m, k) => v[k] || m))}">`).join("")}</datalist>`;
+}
+
 function fieldProblem(f, probs) {
   if (!f.source_column) return "";  // fixed text: marked as it is in the .ezd
   if (f.variable === 1) return t("isVariable");
@@ -3736,6 +3801,16 @@ async function viewTemplate(id) {
   const parts = data.part_types.filter((p) => p.template_name === tp.name).map((p) => p.part_type);
   const probs = tp.problems || {};
   const allConfirmed = tp.fields.length && tp.fields.filter((f) => f.source_column).every((f) => f.variable === 0 || f.variable === 1);
+  // A field's width as designed (the measured box), offered as its fixed width.
+  const objWidth = (name) => {
+    const e = ((tp.inspection || {}).entities || []).find((x) => x.name === name && x.box);
+    return e ? Math.round((e.box[2] - e.box[0]) * 100) / 100 : null;
+  };
+  // A new version takes over the mapping by object name: what the version before had mapped under a
+  // name this one no longer has is lost, and said so here (renamed in SIC Laser PC, or deleted).
+  const prevV = versions.filter((v) => v.version < tp.version).sort((a, b) => b.version - a.version)[0];
+  const names = new Set(tp.fields.map((f) => f.object_name));
+  const lost = prevV && tp.fields_read ? prevV.fields.filter((f) => f.source_column && !names.has(f.object_name)) : [];
   const gp = generalProblems(tp);
   const lay = [["plate_width_mm", "plateW"], ["plate_height_mm", "plateH"], ["gap_mm", "gap"], ["max_cols", "maxCols"], ["max_rows", "maxRows"]];
   const insp = tp.inspection || {};
@@ -3766,19 +3841,26 @@ async function viewTemplate(id) {
       <section class="card">${stepHead(2, "tplStep2")}
         ${tp.fields_read && !tp.fields.length ? `<div class="warn bad">${esc(t("noFields"))}</div>` : ""}
         ${tp.fields_read ? "" : `<p class="muted">${t("fieldsAfterRead")}</p>`}
-        ${tp.fields.length ? `<table class="fields"><thead><tr><th>${t("object")}</th><th>${t("sourceCol")}</th><th class="adv">${t("maxLen")}</th><th class="adv">${t("required")}</th><th class="adv">${t("kind")}</th></tr></thead><tbody>
+        ${lost.length ? `<div class="warn"><b>${esc(tf("lostMapTitle", { v: prevV.version }))}</b><ul class="todo">${lost.map((f) => `<li>${esc(f.object_name)} → ${esc(f.source_column)}</li>`).join("")}</ul>
+          <p class="muted small-text">${esc(t("lostMapHint"))}</p></div>` : ""}
+        ${tp.fields.length ? `<table class="fields"><thead><tr><th>${t("object")}</th><th>${t("sourceCol")}</th><th class="adv">${t("maxLen")}</th><th>${t("required")}</th><th class="adv">${t("kind")}</th></tr></thead><tbody>
         ${tp.fields.map((f) => { const p = fieldProblem(f, probs); return `<tr data-obj="${esc(f.object_name)}" data-var="${f.variable == null ? "" : f.variable}">
           <td><b>${esc(f.object_name)}</b><div class="muted small-text" title="${t("example")}">${esc(f.example || "")}</div><div class="adv">${objInfoHtml((tp.object_info || {})[f.object_name])}</div></td>
           <td><input name="source_column" list="srcCols" value="${esc(f.source_column || "")}" placeholder="${t("fixedTextHint")}" aria-label="${t("sourceCol")} ${esc(f.object_name)}">
-            ${p ? `<div class="err">${esc(p)}</div>` : f.source_column ? "" : `<div class="muted small-text">${t("fixedText")}</div>`}</td>
+            ${p ? `<div class="err">${esc(p)}</div>` : f.source_column ? "" : `<div class="muted small-text fixedNote">${t("fixedText")}</div>`}
+            <div class="varopts" ${f.source_column ? "" : "hidden"}>
+              <label>${t("defVal")}<input name="default_value" list="defSugg" value="${esc(f.default_value || "")}" placeholder="—" title="${esc(t("defValHint"))}"></label>
+              <label>${t("unitsLbl")}<input name="units" value="${esc(f.units || "")}" placeholder="${esc(t("unitsPh"))}" title="${esc(t("unitsHint"))}"></label>
+              <label title="${esc(t("fitHint"))}"><span><input name="fit_on" type="checkbox" ${f.fit_width ? "checked" : ""}> ${t("fitLbl")}</span>
+                <input name="fit_width" inputmode="decimal" value="${f.fit_width || objWidth(f.object_name) || ""}" ${f.fit_width ? "" : "disabled"}></label></div></td>
           <td class="adv"><input name="max_length" type="number" min="1" style="width:96px" value="${f.max_length == null ? "" : f.max_length}" aria-label="${t("maxLen")}"></td>
-          <td class="adv"><input name="required" type="checkbox" ${f.required ? "checked" : ""} aria-label="${t("required")}"></td>
+          <td><input name="required" type="checkbox" ${f.required ? "checked" : ""} ${f.source_column ? "" : "hidden"} aria-label="${t("required")}" title="${esc(t("requiredHint"))}"></td>
           <td class="adv"><select name="kind" aria-label="${t("kind")}">${["text", "datamatrix", "qr"].map((k) => `<option ${k === f.kind ? "selected" : ""}>${k}</option>`).join("")}</select></td></tr>`; }).join("")}
         </tbody></table>
         ${(tp.object_warnings || []).length ? `<div class="warn"><ul class="todo">${tp.object_warnings.map((w) => `<li>${esc(objWarnText(w))}</li>`).join("")}</ul></div>` : ""}
         <p class="muted small-text">${esc(t("composedHint"))}</p>
         <label class="row confirm"><input type="checkbox" id="confirmVar" ${allConfirmed ? "checked" : ""}>${t("confirmVar")}</label>` : ""}
-        <datalist id="srcCols">${src.columns.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></section>
+        <datalist id="srcCols">${src.columns.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>${defSuggest()}</section>
       <section class="card">${stepHead(3, "tplStep4")}
         <p class="pchips">${parts.length ? parts.map((p) => `<span class="pchip">${esc(p)}<button type="button" class="small icon prm" data-pt="${esc(p)}" aria-label="${t("removeAssign")}: ${esc(p)}" title="${t("removeAssign")}">×</button></span>`).join("") : `<span class="muted">${t("partTypesNone")}</span>`}</p>
         <form id="pf" class="row"><input name="pt" list="allParts" placeholder="${t("part")}" aria-label="${t("part")}" autocomplete="off" required><button class="small">${t("partTypeAssign")}</button></form>
@@ -3814,6 +3896,14 @@ async function viewTemplate(id) {
   let fieldsDirty = false, limDirty = false;
   main.oninput = (e) => {
     if (!e.target.closest(".tpledit") || e.target.closest("#pf")) return;
+    if (e.target.name === "source_column") {
+      const tr = e.target.closest("tr"), on = !!e.target.value.trim();
+      tr.querySelector("[name=required]").hidden = !on;
+      tr.querySelector(".varopts").hidden = !on;
+      const note = tr.querySelector(".fixedNote");
+      if (note) note.hidden = on;
+    }
+    if (e.target.name === "fit_on") e.target.closest("tr").querySelector("[name=fit_width]").disabled = !e.target.checked;
     if (e.target.classList.contains("plim")) limDirty = true; else fieldsDirty = true;
     dirty = true; $("#dirty").textContent = t("unsaved");
   };
@@ -3822,7 +3912,9 @@ async function viewTemplate(id) {
     return [...main.querySelectorAll("tr[data-obj]")].map((tr) => {
       const g = (n) => tr.querySelector(`[name=${n}]`);
       const out = { object_name: tr.dataset.obj, source_column: g("source_column").value.trim() || null,
-        max_length: g("max_length").value ? Number(g("max_length").value) : null, required: g("required").checked, kind: g("kind").value };
+        max_length: g("max_length").value ? Number(g("max_length").value) : null, required: g("required").checked, kind: g("kind").value,
+        default_value: g("default_value").value.trim() || null, units: g("units").value.trim() || null,
+        fit_width: g("fit_on").checked && Number(g("fit_width").value.replace(",", ".")) > 0 ? Number(g("fit_width").value.replace(",", ".")) : null };
       if (tr.dataset.var !== "1") out.variable = confirmed ? false : null;  // 1 = filled by SIC Laser PC: stays
       return out;
     });
@@ -3894,7 +3986,7 @@ async function viewTemplate(id) {
 
 async function viewTplEdit(baseId) {
   const here = current;
-  const data = await api("GET", "/api/templates");
+  const [data, src] = await Promise.all([api("GET", "/api/templates"), api("GET", "/api/source").catch(() => ({ columns: [] }))]);
   if (left(here)) return;
   const tp = data.templates.find((x) => String(x.id) === String(baseId));
   if (!tp) { location.hash = "#/templates"; return; }
@@ -3904,16 +3996,31 @@ async function viewTplEdit(baseId) {
   const r2 = (v) => Math.round(v * 100) / 100;
   const geo = (b) => b ? { x: r2((b[0] + b[2]) / 2), y: r2((b[1] + b[3]) / 2), w: r2(b[2] - b[0]), h: r2(b[3] - b[1]) } : null;
   const objs = ents.map((e) => ({ index: e.index, name: e.name || "", text: !!e.text, pen: e.pen, g: geo(e.box),
-    value: e.name && fields[e.name] ? (fields[e.name].example || "") : "", src: e.name && fields[e.name] ? fields[e.name].source_column : null }));
+    value: e.name && fields[e.name] ? (fields[e.name].example || "") : "", src: e.name && fields[e.name] ? fields[e.name].source_column : null,
+    req: e.name && fields[e.name] ? !!fields[e.name].required : true,
+    def: e.name && fields[e.name] ? fields[e.name].default_value || "" : "",
+    units: e.name && fields[e.name] ? fields[e.name].units || "" : "",
+    fit: e.name && fields[e.name] ? fields[e.name].fit_width || null : null }));
+  // A text's content: fixed (marked as in the .ezd) or variable (from the order), required or optional.
+  const modeOf = (o) => (!o.src ? "fixed" : o.req ? "req" : "opt");
   let added = [];
   const main = $("#main");
   const num = (cls, val, extra = "") => `<input class="${cls}" type="number" step="any" style="width:86px" value="${val == null ? "" : val}" ${extra}>`;
   const row = (o, i) => {
     const off = o.name ? "" : "disabled";
     const g = o.g || {};
-    return `<tr data-i="${i}">
+    return `<tr data-i="${i}" class="${o.text && o.src ? "var" : ""}">
       <td><input class="eName" value="${esc(o.name)}" placeholder="${esc(t("edUnnamed"))}" pattern="[A-Za-z0-9_\\-]+" title="${t("nameRule")}" style="width:130px"></td>
-      <td>${o.text ? `<input class="eText" value="${esc(o.value)}" style="width:170px" ${off}>${o.src ? `<div class="muted small-text">${esc(tf("edMapped", { src: o.src }))}</div>` : ""}` : `<span class="muted">${t("edNotText")}</span>`}</td>
+      <td class="mode">${o.text ? `<select class="eMode" aria-label="${t("edMode")}" ${off} title="${o.name ? "" : esc(t("edModeNeedsName"))}">
+          ${[["fixed", "edModeFixed"], ["req", "edModeReq"], ["opt", "edModeOpt"]].map(([v, k]) => `<option value="${v}" ${modeOf(o) === v ? "selected" : ""}>${t(k)}</option>`).join("")}</select>
+          <input class="eSrc" list="edSrcCols" value="${esc(o.src || "")}" placeholder="${esc(t("edSrcPh"))}" aria-label="${t("edSrcPh")}" ${off}${o.src ? "" : " hidden"}>
+          <div class="edOpts"${o.src ? "" : " hidden"}>
+            <label>${t("defVal")}<input class="eDef" list="defSugg" value="${esc(o.def)}" placeholder="—" title="${esc(t("defValHint"))}" ${off}></label>
+            <label>${t("unitsLbl")}<input class="eUnits" value="${esc(o.units)}" placeholder="${esc(t("unitsPh"))}" title="${esc(t("unitsHint"))}" ${off}></label>
+            <label title="${esc(t("fitHint"))}"><span><input class="eFitOn" type="checkbox" ${o.fit ? "checked" : ""} ${off}> ${t("fitLbl")}</span>
+              <input class="eFit" inputmode="decimal" value="${o.fit || (o.g ? o.g.w : "")}" ${o.fit && o.name ? "" : "disabled"}></label></div>`
+        : `<span class="muted">${t("edModeGraphic")}</span>`}</td>
+      <td>${o.text ? `<input class="eText" value="${esc(o.value)}" style="width:170px" ${off}><div class="muted small-text srcNote"${o.src ? "" : " hidden"}>${esc(tf("edMapped", { src: o.src || "" }))}</div>` : `<span class="muted">${t("edNotText")}</span>`}</td>
       <td>${num("eX", g.x, o.g ? off : "disabled")}</td><td>${num("eY", g.y, o.g ? off : "disabled")}</td>
       <td>${num("eW", g.w, o.g ? off + ' min="0"' : "disabled")}</td><td>${num("eH", g.h, o.g ? off + ' min="0"' : "disabled")}</td>
       <td>${num("eA", "", (o.g ? off : "disabled") + ' placeholder="0"')}</td>
@@ -3924,9 +4031,11 @@ async function viewTplEdit(baseId) {
     <div class="work tpledit"><div>
       <div class="card"><h1>${t("edTitle")}: ${esc(tp.name)} v${tp.version}</h1><p class="muted">${esc(tf("edHint", { v: next }))}</p>
         ${ents.length ? "" : `<div class="warn bad">${esc(t("edNoSizes"))}</div>`}
-        <div class="scrollx"><table class="fields edtable"><thead><tr><th>${t("edName")}</th><th>${t("edText")}</th><th>${t("edX")}</th><th>${t("edY")}</th>
+        <p class="muted small-text">${esc(t("edModeHint"))}</p>
+        <div class="scrollx"><table class="fields edtable"><thead><tr><th>${t("edName")}</th><th>${t("edMode")}</th><th>${t("edText")}</th><th>${t("edX")}</th><th>${t("edY")}</th>
           <th>${t("edW")}</th><th>${t("edH")}</th><th>${t("edTurn")}</th><th>${t("edPen")}</th><th>${t("edDel")}</th></tr></thead>
           <tbody id="edRows">${objs.map(row).join("")}</tbody><tbody id="edNew"></tbody></table></div>
+        <datalist id="edSrcCols">${(src.columns || []).map((c) => `<option value="${esc(c)}">`).join("")}</datalist>${defSuggest()}
         <p class="muted small-text">mm · ${t("edApprox")}</p>
         <label class="row confirm"><input type="checkbox" id="edRatio" checked>${t("edKeepRatio")}</label></div>
       <div class="card"><h2>${t("edAdd")}</h2><p class="muted small-text">${esc(t("edAddHint"))}</p>
@@ -3940,7 +4049,7 @@ async function viewTplEdit(baseId) {
       <div class="card"><h2>${t("edPensTitle")}</h2><p class="muted small-text">${esc(t("edPensHint"))}</p>
         ${agent && agent.pen_adjust === false ? `<div class="warn">${esc(t("edPensOff"))}</div>` : ""}
         <div id="edPens" class="scrollx"></div></div>
-      <div class="card"><div id="edOut" class="muted">${t("edNoChanges")}</div><p class="muted small-text">${esc(t("edCheckNote"))}</p></div>
+      <div class="card"><div id="edFields"></div><div id="edOut" class="muted">${t("edNoChanges")}</div><p class="muted small-text">${esc(t("edCheckNote"))}</p></div>
     </div>
     <aside class="card side"><h2>${t("preview")}</h2><img class="preview tplPreview" id="edImg" alt="${t("preview")}" src="/api/templates/${tp.id}/preview?ts=${Date.now()}"></aside></div>
     <div class="savebar"><span id="edCount" class="muted"></span><span class="spacer"></span>
@@ -3987,6 +4096,41 @@ async function viewTplEdit(baseId) {
       if (Object.keys(values).length) out.push({ op: "pen_set", pen: no, values });
     }
     return out;
+  };
+  // Content of the texts (fixed / variable, required or optional, source column): a portal setting,
+  // not in the .ezd. Keyed by the name after the changes; deleted objects drop out.
+  const fieldEdits = () => {
+    const out = [];
+    main.querySelectorAll("#edRows tr").forEach((tr) => {
+      const o = objs[Number(tr.dataset.i)];
+      const name = val(tr, "eName") || o.name;
+      if (!o.text || !name || tr.querySelector(".eDel").checked) return;
+      const mode = val(tr, "eMode") || modeOf(o);
+      if (mode === "fixed") {
+        if (o.src) out.push({ object_name: name, source_column: null });
+        return;
+      }
+      const s = val(tr, "eSrc"), req = mode === "req";
+      const def = val(tr, "eDef"), units = val(tr, "eUnits");
+      const fitIn = Number(val(tr, "eFit").replace(",", "."));
+      const fit = tr.querySelector(".eFitOn").checked && fitIn > 0 ? fitIn : null;
+      if (s !== (o.src || "") || req !== o.req || def !== o.def || units !== o.units || fit !== o.fit) {
+        out.push({ object_name: name, source_column: s, required: req, default_value: def || null, units: units || null, fit_width: fit });
+      }
+    });
+    return out;
+  };
+  const fieldErrors = () => fieldEdits().filter((f) => f.source_column === "").map((f) => tf("edSrcMissing", { name: f.object_name }));
+  const drawFieldEdits = () => {
+    const list = fieldEdits(), errs = fieldErrors();
+    $("#edFields").innerHTML = list.length ? `<ul class="todo">${list.map((f) => `<li>${esc(f.source_column == null
+      ? tf("op.field_fixed", { name: f.object_name })
+      : tf("op.field_var", { name: f.object_name, src: f.source_column || "?", req: t(f.required ? "edReqWord" : "edOptWord") })
+        + (f.default_value ? ", " + tf("edDefIs", { v: f.default_value }) : "")
+        + (f.units ? ", " + tf("edUnitsAre", { v: f.units }) : "")
+        + (f.fit_width ? ", " + tf("edFitIs", { v: f.fit_width }) : ""))}</li>`).join("")}</ul>
+      ${errs.map((e) => `<div class="err">${esc(e)}</div>`).join("")}${ops().length ? "" : `<p class="muted small-text">${esc(t("edFieldsNow"))}</p>`}` : "";
+    return list;
   };
   // Pens: the file's settings (from reading the fields), the values typed here, and which objects
   // use which pen after the changes above (a pen given to an object here is "new").
@@ -4036,10 +4180,12 @@ async function viewTplEdit(baseId) {
   let imgUrl = null, timer = null, seq = 0;
   const check = async () => {
     const list = ops(), mine = ++seq;
-    $("#edCount").textContent = list.length ? tf("edChanges", { n: list.length }) : "";
-    $("#edSave").disabled = !list.length;
+    const flds = drawFieldEdits(), n = list.length + flds.length;
+    $("#edCount").textContent = n ? tf("edChanges", { n }) : "";
+    $("#edSave").disabled = !n || fieldErrors().length > 0;
+    $("#edSave").textContent = !list.length && flds.length ? t("save") : t("edSave");  // content only: no new version
     if (!list.length) {
-      $("#edOut").textContent = t("edNoChanges");
+      $("#edOut").textContent = flds.length ? "" : t("edNoChanges");
       $("#edImg").src = `/api/templates/${tp.id}/preview?ts=${Date.now()}`;
       return;
     }
@@ -4065,7 +4211,7 @@ async function viewTplEdit(baseId) {
     if (e.target.classList.contains("eName") && !o.name) {  // naming an unnamed object unlocks its row
       const on = !!e.target.value.trim();
       const geoCls = ["eX", "eY", "eW", "eH", "eA"];
-      tr.querySelectorAll("input:not(.eName)").forEach((i) => {
+      tr.querySelectorAll("input:not(.eName), select").forEach((i) => {
         i.disabled = !on || (!o.g && geoCls.some((c) => i.classList.contains(c)));
       });
     }
@@ -4077,6 +4223,24 @@ async function viewTplEdit(baseId) {
         other.value = r2((e.target.classList.contains("eW") ? o.g.h : o.g.w) * f);
       }
     }
+    if (e.target.classList.contains("eMode")) {
+      const v = e.target.value !== "fixed", s = tr.querySelector(".eSrc");
+      s.hidden = !v;
+      tr.querySelector(".edOpts").hidden = !v;
+      if (v && !s.value.trim()) s.value = o.src || val(tr, "eName") || o.name;  // the name as a first guess
+      if (v) s.focus();
+    }
+    if (o.text) {
+      const v = tr.querySelector(".eMode").value !== "fixed";
+      tr.classList.toggle("var", v);
+      const note = tr.querySelector(".srcNote");
+      note.hidden = !v;
+      note.textContent = tf("edMapped", { src: tr.querySelector(".eSrc").value.trim() || "?" });
+    }
+    if (e.target.classList.contains("eFitOn") || e.target.classList.contains("eName")) {
+      const on = tr.querySelector(".eFitOn");
+      if (on) tr.querySelector(".eFit").disabled = on.disabled || !on.checked;
+    }
     tr.classList.toggle("del", tr.querySelector(".eDel").checked);
     if (["ePen", "eDel", "eName"].some((c) => e.target.classList.contains(c))) drawPens();
     later();
@@ -4084,7 +4248,7 @@ async function viewTplEdit(baseId) {
   rows.addEventListener("change", later);
   const drawAdded = () => {
     $("#edNew").innerHTML = added.map((a, i) => `<tr class="added"><td><b>${esc(a.name)}</b> <span class="badge b-Open">${t("edAdded")}</span></td>
-      <td>${esc(a.text)}</td><td>${fmtMm(a.x)}</td><td>${fmtMm(a.y)}</td><td></td><td>${a.height ? fmtMm(a.height) : "—"}</td><td></td><td>${a.pen}</td>
+      <td></td><td>${esc(a.text)}</td><td>${fmtMm(a.x)}</td><td>${fmtMm(a.y)}</td><td></td><td>${a.height ? fmtMm(a.height) : "—"}</td><td></td><td>${a.pen}</td>
       <td><button type="button" class="small icon" data-rm="${i}" aria-label="${t("edDel")}">×</button></td></tr>`).join("");
     drawPens();
   };
@@ -4102,14 +4266,30 @@ async function viewTplEdit(baseId) {
     check();
   };
   $("#edReset").onclick = () => viewTplEdit(baseId);
-  here.unsaved = () => !left(here) && ops().length > 0;  // leaving the page asks first
+  here.unsaved = () => !left(here) && (ops().length > 0 || fieldEdits().length > 0);  // leaving the page asks first
   $("#edSave").onclick = run(async () => {
-    const list = ops();
-    if (!list.length) return;
+    const list = ops(), flds = fieldEdits();
+    if (!list.length && !flds.length) return;
+    if (fieldErrors().length) throw new Error(fieldErrors().join(" "));
+    if (!list.length) {
+      // Only the content of fields: a portal setting, saved on this version without the laser.
+      await api("PUT", `/api/templates/${tp.id}/fields`, flds);
+      toast(tf("edFieldsSaved", { name: tp.name, v: tp.version }), 6000);
+      here.unsaved = null;
+      location.hash = "#/templates/" + tp.id;
+      return;
+    }
     await ensureConnected();
     const out = await api("POST", `/api/templates/${tp.id}/edit`, { ops: list });
-    toast(tf("edDone", { name: out.name, v: out.version }), 8000);
     here.unsaved = null;  // saved as the new version
+    let msg = tf("edDone", { name: out.name, v: out.version });
+    if (flds.length) {
+      // The new version took over the mapping (a renamed object keeps its own); the content set here on top.
+      const known = new Set((out.fields || []).map((f) => f.object_name));
+      try { await api("PUT", `/api/templates/${out.id}/fields`, flds.filter((f) => known.has(f.object_name))); }
+      catch (e) { msg = tf("edFieldsFailed", { msg: e.message }); }
+    }
+    toast(msg, 8000);
     location.hash = "#/templates/" + out.id;
   });
 }

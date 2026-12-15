@@ -297,6 +297,38 @@ def test_template_preview_shows_open_entries_or_examples(env):
     assert env["ctl"].state == state_before  # nothing was loaded into the laser
 
 
+def test_template_preview_shows_fixed_text_next_to_the_entries_values(env):
+    """With open entries only mapped fields take their values: a fixed text still shows its .ezd text
+    (it used to be an empty box, which looked as if the fields had not been read)."""
+    t = setup_template(env)
+    a = login(env["station"], "admin", "admin-pass")
+    r = a.put("/api/templates/%d/fields" % t["id"], json=[
+        {"object_name": "TAG", "source_column": None, "example": "Kamenzer Damm 85"}])
+    assert r.status_code == 200, r.text
+    svg = a.get("/api/templates/%d/preview" % t["id"]).text
+    assert "SN0001" in svg and "Kamenzer Damm 85" in svg and "FT-101" not in svg
+
+
+def test_job_preview_is_the_template_with_the_jobs_values_without_loading(env):
+    """The job page shows the plate as the template lays it out, filled with the job's values, before
+    and after loading; fixed texts as in the .ezd."""
+    t = setup_template(env)
+    a = login(env["station"], "admin", "admin-pass")
+    assert a.put("/api/templates/%d/fields" % t["id"], json=[
+        {"object_name": "TAG", "source_column": None, "example": "Kamenzer Damm 85"}]).status_code == 200
+    with env["portal"].db.connect() as conn:
+        conn.execute("UPDATE template SET inspection = ? WHERE id = ?", (json.dumps({"entities": [
+            {"index": 0, "name": "SERIAL", "text": True, "box": [0, 0, 20, 5]},
+            {"index": 1, "name": "TAG", "text": True, "box": [0, 7, 20, 12]}]}), t["id"]))
+    jid = a.post("/api/jobs/from-source", json={"ref": "V26-1/10"}).json()["id"]
+    r = a.get("/api/jobs/%d/preview" % jid)  # not loaded: no laser needed
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    assert "SN0001" in r.text and "Kamenzer Damm 85" in r.text and "<rect" in r.text and "V26-1 / 10" in r.text
+    assert a.post("/api/jobs/%d/load" % jid).status_code == 200
+    r = a.get("/api/jobs/%d/preview" % jid)
+    assert r.status_code == 200 and "SN0001" in r.text and "Kamenzer Damm 85" in r.text
+
+
 def test_upload_without_laser_keeps_the_file_and_reads_fields_on_connect(env):
     a = login(env["station"], "admin", "admin-pass")
     assert a.post("/api/station/disconnect").status_code == 200

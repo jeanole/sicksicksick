@@ -394,3 +394,25 @@ def test_next_position():
     assert Portal.next_position(["001", "002"]) == "003"
     assert Portal.next_position(["9", "A"]) == "010"
     assert Portal.next_position(["0999"]) == "1000"
+
+
+def test_run_preview_is_the_template_with_every_plates_values_without_loading(env):
+    """The run page draws the template on each plate of the run, each with its own position's values,
+    before loading too; the plates the run leaves empty show the objects' outlines only."""
+    c = login(env["c"])
+    t = make_template(c)
+    with env["portal"].db.connect() as conn:
+        conn.execute("UPDATE template SET inspection = ? WHERE id = ?", (json.dumps({"entities": [
+            {"index": 0, "name": "TAG", "text": True, "box": [-30, 10, -10, 14]},
+            {"index": 1, "name": "RATING", "text": True, "box": [-30, 4, -10, 8]}]}), t["id"]))
+    add_order(c, 3)
+    refs = [r["ref"] for r in c.get("/api/queue").json()["records"]]
+    bid = c.post("/api/batches", json={"refs": refs, "template_id": t["id"]}).json()["batches"][0]
+    r = c.get("/api/batches/%d/preview" % bid)  # not loaded: no laser needed
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    for text in ("FT-101", "FT-102", "FT-103", "DN50 PN16", "DN150 PN16", "Lauf %d" % bid):
+        assert text in r.text
+    assert r.text.count('stroke-dasharray="5 3"') == 4  # four plate outlines, the fourth empty
+    assert c.post("/api/batches/%d/load" % bid).status_code == 200
+    r = c.get("/api/batches/%d/preview" % bid)
+    assert r.status_code == 200 and "FT-103" in r.text

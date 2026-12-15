@@ -191,6 +191,13 @@ class LoadedJob:
     objects: List[str] = field(default_factory=list)
     used_pens: Optional[List[int]] = None
     pen_objects: Dict[int, List[str]] = field(default_factory=dict)  # pen -> named objects using it
+    # Fields of fixed width: name -> width mm; their box as loaded (with the file's text), and the
+    # squeeze applied to each now (factor, x it was scaled about, y), to undo before the next text.
+    fit: Dict[str, float] = field(default_factory=dict)
+    designed: Dict[str, List[float]] = field(default_factory=dict)
+    squeezed: Dict[str, tuple] = field(default_factory=dict)
+    # Whether the DLL keeps an object's scale when its text changes (found out at the first squeeze).
+    scale_kept: Optional[bool] = None
 
     def pen_params(self, no: int) -> Dict:
         """All settings to write for pen NO: the file's, with this run's changes."""
@@ -1377,8 +1384,8 @@ class Controller:
 
         def restore():
             self.driver.load_ezd(path)
-            for name, value in job.slots[0]["values"].items():
-                self.driver.set_text(name, value)
+            self._note_designed(job)
+            self._set_texts(job, job.slots[0]["values"])
             for no in job.pen_base:  # loading the file again brought its own pen settings back
                 if job.pens.get(str(no)):
                     self.driver.set_pen(no, job.pen_params(no))
@@ -1745,6 +1752,68 @@ class Controller:
 
     # -- jobs ---------------------------------------------------------------------
 
+    def _note_designed(self, job: "LoadedJob") -> None:
+        """After loading the file (worker thread): the box of each fixed-width field as designed."""
+        job.squeezed = {}
+        job.designed = {}
+        job.scale_kept = None
+        for name in job.fit:
+            try:
+                box = self.driver.entity_box(name)
+            except DriverError:
+                box = None
+            if box:
+                job.designed[name] = box
+
+    def _set_texts(self, job: "LoadedJob", values: Dict[str, str]) -> None:
+        """Set the texts (worker thread). A field of fixed width whose text comes out wider is
+        squeezed to its width (narrower letters, height kept), about the side it is aligned to
+        (left or right edge as designed, else its middle). The DLL keeps an object's scale when its
+        text changes, so the squeeze of the text before is undone first."""
+        for name, value in values.items():
+            width = job.fit.get(name)
+            if not width:
+                self.driver.set_text(name, value)
+                continue
+            before = job.squeezed.pop(name, None)
+            if before and job.scale_kept is not False:
+                f, ax, cy = before
+                self.driver.scale_entity(name, ax, cy, 1.0 / f, 1.0)
+            self.driver.set_text(name, value)
+            try:
+                b = self.driver.entity_box(name)
+            except DriverError as e:
+                log.warning("%s: size unknown (%s), not fitted to %.2f mm", name, e, width)
+                continue
+            if not b or b[2] - b[0] <= width + 0.005:
+                continue
+            d, tol = job.designed.get(name), 0.05
+            if d and abs(b[0] - d[0]) < tol:
+                ax = b[0]
+            elif d and abs(b[2] - d[2]) < tol:
+                ax = b[2]
+            else:
+                ax = (b[0] + b[2]) / 2
+            f, cy = width / (b[2] - b[0]), (b[1] + b[3]) / 2
+            try:
+                self.driver.scale_entity(name, ax, cy, f, 1.0)
+            except DriverError as e:
+                if e.code not in (-2, -3):
+                    raise
+                log.warning("%s: %.2f mm wide, cannot be squeezed to %.2f mm with this DLL", name, b[2] - b[0], width)
+                continue
+            job.squeezed[name] = (f, ax, cy)
+            if job.scale_kept is None:
+                # Once: the same text again shows whether the squeeze stays with a new text (then it
+                # is undone before the next one) or the DLL starts the text afresh (then squeeze again).
+                self.driver.set_text(name, value)
+                b2 = self.driver.entity_box(name)
+                job.scale_kept = bool(b2) and abs((b2[2] - b2[0]) - width) < 0.05
+                if not job.scale_kept:
+                    self.driver.scale_entity(name, ax, cy, f, 1.0)
+                log.info("the DLL %s an object's scale when its text changes", "keeps" if job.scale_kept else "resets")
+            log.info("%s squeezed to %.2f mm (x%.3f)", name, width, f)
+
     @_serialised
     def load_job(self, job_id: str, template: str, values: Optional[Dict[str, str]] = None,
                  fields: Optional[List[Dict]] = None, slots: Optional[List[Dict]] = None,
@@ -1784,6 +1853,7 @@ class Controller:
         if bad:
             raise AgentError(422, "field validation failed", bad)
         job = LoadedJob(job_id, template, slots, align=self._clean_align(align))
+        job.fit = {s.name: s.fit_mm for s in specs if s.fit_mm}
 
         def work():
             try:
@@ -1824,8 +1894,8 @@ class Controller:
                         enc.setdefault(sl["key"], {}).setdefault(name, []).append(why)
             if enc:
                 return {"errors": enc[slots[0]["key"]] if single else enc}
-            for name, value in slots[0]["values"].items():
-                self.driver.set_text(name, value)
+            self._note_designed(job)
+            self._set_texts(job, slots[0]["values"])
             if not (job.align["cx"] or job.align["cy"]):
                 # Rotate about the plate itself, not about the middle of the field.
                 try:
@@ -2054,8 +2124,7 @@ class Controller:
                             break
                         if sl is not None:  # outline each plate's place in turn
                             if job.multi:
-                                for name, value in job.texts_of(sl).items():
-                                    self.driver.set_text(name, value)
+                                self._set_texts(job, job.texts_of(sl))
                             self._place(job, sl)
                             moved = True
                         elif moved:  # alignment set back to zero during the preview
@@ -2261,8 +2330,7 @@ class Controller:
                                 rec["finished_at"] = time.time()
                                 continue
                         if job.multi:
-                            for name, value in job.texts_of(sl).items():
-                                self.driver.set_text(name, value)
+                            self._set_texts(job, job.texts_of(sl))
                         if job.transformed:
                             self._place(job, sl)
                         # True: the DLL says the mark was stopped (USERSTOP), whoever stopped it.

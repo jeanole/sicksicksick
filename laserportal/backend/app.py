@@ -195,6 +195,9 @@ class FieldPatch(BaseModel):
     kind: Optional[str] = None
     charset: Optional[str] = None
     variable: Optional[bool] = None
+    default_value: Optional[str] = None
+    units: Optional[str] = None
+    fit_width: Optional[float] = None
 
 
 class PartTypeBody(BaseModel):
@@ -443,7 +446,8 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     @app.get("/api/template-columns")
     def template_columns(name: str, _u: Dict = Depends(current_user)):
-        return {"columns": portal.template_columns(name)}
+        """The columns to ask for with an order, and the choices of a unit column."""
+        return {"columns": portal.template_columns(name), "choices": portal.template_choices(name)}
 
     @app.get("/api/parts")
     def parts(_u: Dict = Depends(current_user)):
@@ -488,9 +492,10 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.load_batch(batch_id, body.include_marked, user, force)
 
     @app.get("/api/batches/{batch_id}/preview")
-    def batch_preview(batch_id: int, _u: Dict = Depends(current_user)):
-        data, mime = portal.preview_image("B%d" % batch_id)
-        return Response(content=data, media_type=mime)
+    def batch_preview(batch_id: int, user: Dict = Depends(current_user)):
+        """Drawn by the portal on the run's template; the laser need not have it loaded."""
+        data, mime = portal.batch_preview(batch_id, user.get("language") or "de")
+        return Response(content=data, media_type=mime, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/batches/{batch_id}/mark")
     def batch_mark(batch_id: int, body: MarkBody, user: Dict = Depends(station_operator)):
@@ -576,9 +581,10 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.load_job(job_id, user, force)
 
     @app.get("/api/jobs/{job_id}/preview")
-    def preview(job_id: int, _u: Dict = Depends(current_user)):
-        data, mime = portal.preview_image(job_id)
-        return Response(content=data, media_type=mime)
+    def preview(job_id: int, user: Dict = Depends(current_user)):
+        """Drawn by the portal on the job's template; the laser need not have it loaded."""
+        data, mime = portal.job_preview(job_id, user.get("language") or "de")
+        return Response(content=data, media_type=mime, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/jobs/{job_id}/mark")
     def mark(job_id: int, body: MarkBody, user: Dict = Depends(station_operator)):

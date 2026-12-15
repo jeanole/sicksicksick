@@ -37,6 +37,8 @@ from .source import LocalSource, SourceAdapter, SourceUnavailable
 
 log = logging.getLogger("laserportal.backend")
 
+# Field settings added in 0.8.23 (default value, units, fixed width): copied like the others.
+FIELD_EXTRAS = ("default_value", "units", "fit_width")
 LAYOUT_KEYS = ("plate_width_mm", "plate_height_mm", "gap_mm", "max_cols", "max_rows")
 ALIGN_KEYS = ("align_dx_mm", "align_dy_mm", "align_angle_deg", "align_cx_mm", "align_cy_mm")
 # A CSV import writes for at most this long at a time, then leaves the database to others for the
@@ -434,9 +436,11 @@ class Portal:
             source = fill_rules.from_placeholder_text(o.get("text")) or p.get("source_column")
             conn.execute(
                 "INSERT INTO template_field (template_id, object_name, source_column, max_length, required,"
-                " example, kind, charset, variable) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " example, kind, charset, variable, default_value, units, fit_width)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (template_id, o["name"], source, p.get("max_length"), p.get("required", 1),
-                 o.get("text") or p.get("example"), p.get("kind", "text"), p.get("charset"), variable),
+                 o.get("text") or p.get("example"), p.get("kind", "text"), p.get("charset"), variable,
+                 p.get("default_value"), p.get("units"), p.get("fit_width")),
             )
 
     def reread_template_fields(self, template_id: int, user: Optional[Dict] = None) -> Dict:
@@ -596,8 +600,8 @@ class Portal:
             "format": self.PACKAGE_FORMAT, "format_version": 1, "app_version": __version__,
             "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "name": t["name"], "version": t["version"],
             "ezd_file": "template.ezd", "ezd_sha256": hashlib.sha256(ezd).hexdigest(),
-            "fields": [{k: f[k] for k in ("object_name", "source_column", "max_length", "required", "example",
-                                          "kind", "charset", "variable")} for f in t["fields"]],
+            "fields": [{k: f.get(k) for k in ("object_name", "source_column", "max_length", "required", "example",
+                                              "kind", "charset", "variable") + FIELD_EXTRAS} for f in t["fields"]],
             "layout": {k: t.get(k) for k in LAYOUT_KEYS},
             "align": {k: t.get(k) for k in ALIGN_KEYS},
             "part_types": parts,
@@ -708,7 +712,7 @@ class Portal:
             m = by_name.get(f["object_name"])
             if m is None:
                 continue
-            u = {k: m.get(k) for k in ("max_length", "required", "kind", "charset") if k in m}
+            u = {k: m.get(k) for k in ("max_length", "required", "kind", "charset") + FIELD_EXTRAS if k in m}
             if not f["source_column"] and m.get("source_column"):  # a placeholder in the .ezd still wins
                 u["source_column"] = m["source_column"]
             if f["variable"] is None and m.get("variable") is not None:
@@ -718,7 +722,7 @@ class Portal:
         return updates
 
     def update_fields(self, template_id: int, fields: List[Dict], user: Optional[Dict] = None) -> Dict:
-        allowed = ("source_column", "max_length", "required", "example", "kind", "charset", "variable")
+        allowed = ("source_column", "max_length", "required", "example", "kind", "charset", "variable") + FIELD_EXTRAS
         with self.db.connect() as conn:
             t = self._template(conn, template_id)
             by_name = {f["object_name"]: f for f in t["fields"]}
@@ -762,6 +766,20 @@ class Portal:
                 ok = False
             if not ok:
                 raise PortalError(422, "%s: max_length must be a whole number >= 0" % name)
+        if sets.get("fit_width") is not None:
+            try:
+                ok = 0 < float(sets["fit_width"]) < 1000
+            except (TypeError, ValueError):
+                ok = False
+            if not ok:
+                raise PortalError(422, "%s: the fixed width must be a number of mm above 0" % name)
+        for k in ("default_value", "units"):
+            if sets.get(k) is not None and not isinstance(sets[k], str):
+                raise PortalError(422, "%s: %s must be text" % (name, k))
+        if sets.get("default_value") and ("{" in sets["default_value"] or "}" in sets["default_value"]):
+            why = fill_rules.check("=" + sets["default_value"])
+            if why:
+                raise PortalError(422, "%s: default value: %s" % (name, why))
         src = sets.get("source_column")
         if src is not None and not isinstance(src, str):
             raise PortalError(422, "%s: source_column must be text" % name)
@@ -1005,15 +1023,42 @@ class Portal:
                                     op["template_name"] if op else None, self._part_only(conn, rec.part_type))
 
     @staticmethod
-    def _columns_of(fields: List[Dict], required_only: bool = False) -> List[str]:
+    def units_of(f: Dict) -> List[str]:
+        """A field's units, the default first ("bar, barg" -> ["bar", "barg"])."""
+        return [u.strip() for u in str(f.get("units") or "").split(",") if u.strip()]
+
+    @staticmethod
+    def unit_column(f: Dict) -> str:
+        """The column in which a position chooses another of the field's units."""
+        return "%s_einheit" % f["object_name"]
+
+    @classmethod
+    def _columns_of(cls, fields: List[Dict], required_only: bool = False) -> List[str]:
         cols = []
         for f in fields:
-            if required_only and not f.get("required"):
+            if not f.get("source_column"):
+                continue
+            # A field with a default value is never missing: the default fills it.
+            if required_only and (not f.get("required") or str(f.get("default_value") or "").strip()):
                 continue
             for n in fill_rules.names_used(f["source_column"]):
                 if n not in cols and n not in fill_rules.DATE_KEYS and n not in BASE_KEYS:
                     cols.append(n)
+            if not required_only and len(cls.units_of(f)) > 1 and cls.unit_column(f) not in cols:
+                cols.append(cls.unit_column(f))
         return cols
+
+    def template_choices(self, name: str) -> Dict[str, List[str]]:
+        """Unit columns of the active (else newest) version of a template, with their units."""
+        with self.db.connect() as conn:
+            t = self._active_template(conn, name)
+            if t is None:
+                r = conn.execute("SELECT id FROM template WHERE name = ? ORDER BY version DESC LIMIT 1",
+                                 (name,)).fetchone()
+                if r is None:
+                    return {}
+                t = self._template(conn, r["id"])
+        return {self.unit_column(f): self.units_of(f) for f in self.filled(t["fields"]) if len(self.units_of(f)) > 1}
 
     def template_columns(self, name: str) -> List[str]:
         """Columns the active version of a template reads (the fields to ask for with an order)."""
@@ -1049,12 +1094,25 @@ class Portal:
 
     @classmethod
     def fill_values(cls, fields: List[Dict], record: Dict[str, str]) -> Dict[str, str]:
-        """Template field values from one source record (common/fill.py: column or =composed)."""
-        return {f["object_name"]: fill_rules.fill(f["source_column"], record)[0] for f in cls.filled(fields)}
+        """Template field values from one source record (common/fill.py: column or =composed); an
+        empty one takes the field's default value; then the unit (the position's choice in the
+        unit column, else the first) after a space, unless the value ends with one already."""
+        out = {}
+        for f in cls.filled(fields):
+            v = fill_rules.fill(f["source_column"], record)[0]
+            if not v.strip() and str(f.get("default_value") or "").strip():
+                v = fill_rules.fill_default(f["default_value"], record)
+            units = cls.units_of(f)
+            if units and v.strip() and not any(v.rstrip().endswith(u) for u in units):
+                chosen = str(record.get(cls.unit_column(f)) or "").strip()
+                v = "%s %s" % (v.rstrip(), chosen or units[0])
+            out[f["object_name"]] = v
+        return out
 
     @classmethod
     def _specs(cls, fields: List[Dict]) -> List[FieldSpec]:
-        return [FieldSpec(f["object_name"], f["max_length"], bool(f["required"]), f["kind"], f["charset"])
+        return [FieldSpec(f["object_name"], f["max_length"], bool(f["required"]), f["kind"], f["charset"],
+                          f.get("fit_width") or None)
                 for f in cls.filled(fields)]
 
     # ================================================================ queue and jobs
@@ -1340,13 +1398,6 @@ class Portal:
         if st["state"] == S.LOADED:
             self._agent(self.agent.unload_job)
 
-    def preview_image(self, job_id) -> tuple:
-        """job_id: a job's id, or "B<batch id>" for a batch."""
-        st = self._agent(self.agent.status)
-        if not st.get("job") or st["job"]["job_id"] != str(job_id):
-            raise PortalError(409, "this job is not loaded")
-        return self._agent(self.agent.preview)
-
     def preview_start(self, mode: Optional[str] = None, entity: Optional[str] = None) -> Dict:
         """Red light on; while on, switch its mode or the one object shown ("" = the whole layout)."""
         if mode is None and entity is None:
@@ -1617,31 +1668,20 @@ class Portal:
             except SourceUnavailable:
                 records = []
         de = lang != "en"
+        examples = {f["object_name"]: f.get("example") or "" for f in t["fields"]}
         if records:
-            samples = [self.fill_values(t["fields"], r.values) for r in records]
+            # Fixed texts show as in the .ezd; the entries fill only the mapped ones.
+            samples = [dict(examples, **self.fill_values(t["fields"], r.values)) for r in records]
             orders = sorted({r.order_no for r in records if r.order_no})
             caption = ("%s v%d · Werte aus %s" if de else "%s v%d · values from %s") % (
                 t["name"], t["version"], ", ".join(orders) or ("offenen Einträgen" if de else "open entries"))
         else:
-            samples = [{f["object_name"]: f.get("example") or "" for f in t["fields"]}]
+            samples = [examples]
             caption = ("%s v%d · Beispieltexte aus der .ezd (keine offenen Einträge)" if de
                        else "%s v%d · example texts from the .ezd (no open entries)") % (t["name"], t["version"])
-        all_ents = (t.get("inspection") or {}).get("entities") or []
-        ents = [e for e in all_ents if e.get("box")]
-        if ents:
-            picture, lines = None, None
-            if not t.get("file_missing") and not t.get("changed_on_disk"):
-                lines = self._lines(t)
-            if lines is None and len(ents) == len(all_ents) and not t.get("file_missing") \
-                    and not t.get("changed_on_disk"):
-                # The file's own picture covers the box around all its objects: a fixed marking
-                # (logo, curves, text on an arc) then shows as it looks, not as a grey box.
-                found = ezd_thumb.read_thumbnail(os.path.join(self.template_dir, t["ezd_file"]))
-                box = [min(e["box"][0] for e in ents), min(e["box"][1] for e in ents),
-                       max(e["box"][2] for e in ents), max(e["box"][3] for e in ents)]
-                if found and ezd_thumb.fits(found[1], found[2], box):
-                    picture = {"png": found[0], "box": box}
-            return self._boxes_svg(t, ents, layout, samples, caption, de, picture=picture, lines=lines)
+        drawn = self._template_drawing(t, layout, samples, caption, de, plate_values=samples if records else None)
+        if drawn is not None:
+            return drawn
         if not layout:
             return values_svg(samples[0], caption=caption + (" · keine Plattengröße" if de else " · no plate size"))
         slots = []
@@ -1655,11 +1695,102 @@ class Portal:
         caption += " · %d × %d %s" % (layout["cols"], layout["rows"], "je Lauf" if de else "per run")
         return layout_svg(slots, layout["plate"], caption=caption)
 
+    def _template_drawing(self, t: Dict, layout: Optional[Dict], samples: List[Dict], caption: str,
+                          de: bool, plate_values: Optional[List[Optional[Dict]]] = None) -> Optional[bytes]:
+        """The template as it is laid out (objects to scale, logos and curves as drawn lines or the
+        file's picture) with samples[0] in its texts; None when its objects have not been measured."""
+        all_ents = (t.get("inspection") or {}).get("entities") or []
+        ents = [e for e in all_ents if e.get("box")]
+        if not ents:
+            return None
+        picture, lines = None, None
+        if not t.get("file_missing") and not t.get("changed_on_disk"):
+            lines = self._lines(t)
+        if lines is None and len(ents) == len(all_ents) and not t.get("file_missing") \
+                and not t.get("changed_on_disk"):
+            # The file's own picture covers the box around all its objects: a fixed marking
+            # (logo, curves, text on an arc) then shows as it looks, not as a grey box.
+            found = ezd_thumb.read_thumbnail(os.path.join(self.template_dir, t["ezd_file"]))
+            box = [min(e["box"][0] for e in ents), min(e["box"][1] for e in ents),
+                   max(e["box"][2] for e in ents), max(e["box"][3] for e in ents)]
+            if found and ezd_thumb.fits(found[1], found[2], box):
+                picture = {"png": found[0], "box": box}
+        return self._boxes_svg(t, ents, layout, samples, caption, de, picture=picture, lines=lines,
+                               plate_values=plate_values)
+
+    def job_preview(self, job_id: int, lang: str = "de") -> tuple:
+        """One job drawn on its template, with the values it marks: those on the laser while it is
+        loaded there, else the position's current ones (or the stored ones). Fixed texts as in the
+        .ezd. Needs no laser; without measured objects (fields read before 0.8.9) the laser's own
+        preview, or the values as a list."""
+        job = self.get_job(job_id)
+        try:
+            st = self.agent.status()
+        except (AgentUnavailable, AgentRefused):
+            st = {}
+        loaded = (st.get("job") or {}).get("job_id") == str(job_id)
+        values = (st["job"].get("values") if loaded else None) or self.current_values(job) or job["values"]
+        with self.db.connect() as conn:
+            t = self._template(conn, job["template_id"])
+        de = lang != "en"
+        sample = dict({f["object_name"]: f.get("example") or "" for f in t["fields"]}, **values)
+        head = " / ".join(x for x in (job.get("order_no"), job.get("position")) if x) or "#%d" % job_id
+        caption = "%s · %s v%d" % (head, t["name"], t["version"])
+        # One plate: the job's own place (the plate outline and size come from the template).
+        drawn = self._template_drawing(t, None, [sample], caption, de)
+        if drawn is not None:
+            return drawn, "image/svg+xml"
+        if loaded:
+            return self._agent(self.agent.preview)
+        return values_svg(values, caption=caption), "image/svg+xml"
+
+    def batch_preview(self, batch_id: int, lang: str = "de") -> tuple:
+        """A run drawn on its template, every plate with its own values (those on the laser while the
+        run is loaded there, else the positions' current ones); fixed texts as in the .ezd. Needs no
+        laser; without measured objects the laser's own preview, or the plates with their values."""
+        b = self.get_batch(batch_id)
+        try:
+            st = self.agent.status()
+        except (AgentUnavailable, AgentRefused):
+            st = {}
+        loaded = (st.get("job") or {}).get("job_id") == "B%d" % batch_id
+        on_laser = {str(sl.get("key")): sl.get("values") for sl in (st["job"].get("slots") or [])} if loaded else {}
+        with self.db.connect() as conn:
+            t = self._template(conn, b["template"]["id"])
+        examples = {f["object_name"]: f.get("example") or "" for f in t["fields"]}
+        layout = dict(b["layout"], capacity=b["layout"]["cols"] * b["layout"]["rows"])
+        plates: List[Optional[Dict]] = [None] * layout["capacity"]
+        for j in b["jobs"]:
+            if j["status"] == "Cancelled" or j["slot"] >= len(plates):
+                continue
+            values = on_laser.get(str(j["id"])) or self.current_values(
+                {**j, "fields": b["fields"], "manual": False}) or j["values"]
+            plates[j["slot"]] = dict(examples, **values)
+        de = lang != "en"
+        caption = "%s %d · %s v%d" % ("Lauf" if de else "Run", batch_id, t["name"], t["version"])
+        drawn = self._template_drawing(t, layout, [plates[0] or examples], caption, de, plate_values=plates)
+        if drawn is not None:
+            return drawn, "image/svg+xml"
+        if loaded:
+            return self._agent(self.agent.preview)
+        slots = []
+        for slot, vals in enumerate(plates):
+            dx, dy = self._slot_offset(layout, slot)
+            slots.append({"dx": dx, "dy": dy, "values": vals or {}})
+        return layout_svg(slots, layout["plate"], caption=caption), "image/svg+xml"
+
     def _boxes_svg(self, t: Dict, ents: List[Dict], layout: Optional[Dict], samples: List[Dict], caption: str,
                    de: bool, extra: Optional[List[Dict]] = None, paths: Optional[List] = None,
-                   picture: Optional[Dict] = None, lines: Optional[List] = None) -> bytes:
+                   picture: Optional[Dict] = None, lines: Optional[List] = None,
+                   plate_values: Optional[List[Optional[Dict]]] = None) -> bytes:
         """The template's objects to scale in the lens field (sizes from lmc1_GetEntSize), the plate
-        around them, and the objects' places on the run's other plates."""
+        around them, and the objects' places on the run's other plates.
+
+        plate_values: one dict per plate of the run (None: an empty plate): every plate is drawn
+        with its own values and its drawn lines; without, plate 1 shows samples[0] and the other
+        plates only the objects' outlines."""
+        if plate_values:
+            samples = [plate_values[0] or {}]
         bad = {(w.get("index"), w.get("object")) for w in t.get("layout_warnings") or [] if w["code"] == "outside_field"}
         boxes = []
         for e in ents:
@@ -1670,20 +1801,31 @@ class Portal:
         boxes += extra or []
         whole = [min(b["box"][0] for b in boxes), min(b["box"][1] for b in boxes),
                  max(b["box"][2] for b in boxes), max(b["box"][3] for b in boxes)] if boxes else [0.0, 0.0, 0.0, 0.0]
-        plates, ghosts = [], []
+        plates, ghosts, more_lines = [], [], []
+        first = boxes[:len(ents)]
         if t.get("plate_width_mm") and t.get("plate_height_mm"):
             cx, cy = (whole[0] + whole[2]) / 2, (whole[1] + whole[3]) / 2  # where the plate is: unknown, so around the layout
             pw, ph = t["plate_width_mm"], t["plate_height_mm"]
             for slot in range(layout["capacity"] if layout else 1):
                 dx, dy = self._slot_offset(layout, slot) if layout else (0.0, 0.0)
                 plates.append([cx - pw / 2 + dx, cy - ph / 2 + dy, cx + pw / 2 + dx, cy + ph / 2 + dy])
-                if slot:
-                    ghosts += [[b["box"][0] + dx, b["box"][1] + dy, b["box"][2] + dx, b["box"][3] + dy] for b in boxes]
+                if not slot:
+                    continue
+                vals = plate_values[slot] if plate_values and slot < len(plate_values) else None
+                if vals is None:
+                    ghosts += [[b["box"][0] + dx, b["box"][1] + dy, b["box"][2] + dx, b["box"][3] + dy] for b in first]
+                    continue
+                for e, b in zip(ents, first):
+                    moved = [b["box"][0] + dx, b["box"][1] + dy, b["box"][2] + dx, b["box"][3] + dy]
+                    boxes.append(dict(b, box=moved, label="", bad=False,
+                                      value=vals.get(e["name"]) if e.get("text") and e.get("name") else None))
+                more_lines += [[item[0], [[q[0] + dx, q[1] + dy] for q in item[1]]] + list(item[2:])
+                               for item in lines or [] if len(item) > 1]
             caption += " · %d × %d %s" % (layout["cols"], layout["rows"], "je Lauf" if de else "per run") if layout else ""
         else:
             caption += " · keine Plattengröße" if de else " · no plate size"
         return field_svg(self._field(), boxes, plates, ghosts, paths, caption=caption, picture=picture,
-                         lines=lines)
+                         lines=(list(lines or []) + more_lines) if more_lines else lines)
 
     # -- DXF -> template --------------------------------------------------------------------
 

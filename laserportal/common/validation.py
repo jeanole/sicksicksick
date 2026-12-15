@@ -36,6 +36,8 @@ class FieldSpec:
     kind: str = KIND_TEXT
     # Regex for ONE character; None means the default for the kind.
     charset: Optional[str] = None
+    # Fixed width in mm: a longer text is squeezed to it (narrower letters), never cut. None = off.
+    fit_mm: Optional[float] = None
 
     @classmethod
     def from_dict(cls, d: Dict) -> "FieldSpec":
@@ -45,6 +47,7 @@ class FieldSpec:
             required=bool(d.get("required", True)),
             kind=d.get("kind") or KIND_TEXT,
             charset=d.get("charset"),
+            fit_mm=float(d["fit_mm"]) if d.get("fit_mm") else None,
         )
 
     def to_dict(self) -> Dict:
@@ -54,6 +57,7 @@ class FieldSpec:
             "required": self.required,
             "kind": self.kind,
             "charset": self.charset,
+            "fit_mm": self.fit_mm,
         }
 
 

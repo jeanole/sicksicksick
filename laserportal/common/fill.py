@@ -6,8 +6,9 @@ template_field.source_column holds either
   -> {name} is replaced by that column's value; "{{" and "}}" give literal braces.
 
 Besides the record's columns, composed values can use the date of filling:
-{today} (2026-11-14), {date} (14.11.2026), {year} (2026), {yy} (26), {month} (11),
-{day} (14), {week} (46, ISO week). Unknown names fill as empty text and are reported.
+{today} (2026-11-14), {date} (14.11.2026), {year} or {yyyy} (2026), {yy} (26), {month} or {mm} (11),
+{day} or {dd} (14), {week} (46, ISO week). Unknown names fill as empty text and are reported.
+A field's default value may use them too: "{mm}/{yyyy}" gives 11/2026 on the day of filling.
 """
 
 from __future__ import annotations
@@ -16,14 +17,15 @@ import datetime as dt
 import string
 from typing import Dict, List, Optional, Tuple
 
-DATE_KEYS = ("today", "date", "year", "yy", "month", "day", "week")
+DATE_KEYS = ("today", "date", "year", "yy", "month", "day", "week", "yyyy", "mm", "dd")
 
 
 def date_values(now: Optional[dt.date] = None) -> Dict[str, str]:
     d = now or dt.date.today()
     return {"today": d.isoformat(), "date": d.strftime("%d.%m.%Y"), "year": "%04d" % d.year,
             "yy": "%02d" % (d.year % 100), "month": "%02d" % d.month, "day": "%02d" % d.day,
-            "week": "%02d" % d.isocalendar()[1]}
+            "week": "%02d" % d.isocalendar()[1], "yyyy": "%04d" % d.year, "mm": "%02d" % d.month,
+            "dd": "%02d" % d.day}
 
 
 def is_composed(source: Optional[str]) -> bool:
@@ -59,6 +61,14 @@ def check(source: Optional[str]) -> Optional[str]:
     except ValueError as e:
         return str(e)
     return None
+
+
+def fill_default(default: Optional[str], record: Dict[str, str], now: Optional[dt.date] = None) -> str:
+    """A field's default value: as written, with {yyyy}, {mm}, ... (and columns) filled in."""
+    text = str(default or "")
+    if "{" not in text and "}" not in text:
+        return text
+    return fill("=" + text, record, now)[0]
 
 
 def fill(source: Optional[str], record: Dict[str, str], now: Optional[dt.date] = None) -> Tuple[str, List[str]]:

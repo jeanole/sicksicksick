@@ -318,6 +318,7 @@ class MockDriver(Driver):
             xs = sorted([cx + (b[0] - cx) * sx, cx + (b[2] - cx) * sx])
             ys = sorted([cy + (b[1] - cy) * sy, cy + (b[3] - cy) * sy])
             e["box"] = [xs[0], ys[0], xs[1], ys[1]]
+        e["sx"] = e.get("sx", 1.0) * sx  # kept when the text changes, as with the DLL
 
     def entity_box(self, name: str) -> Optional[List[float]]:
         e = self._ent("entity_box", name)
@@ -400,6 +401,13 @@ class MockDriver(Driver):
         self._check("set_text")
         if name not in self._texts:
             raise DriverError("set_text", 4, "no text object %r" % name)
+        for e in self._ents:
+            if e["name"] == name and e["kind"] == "text" and e["box"]:
+                # Like a left-aligned text in the DLL: as wide as its letters, scale kept.
+                b = e["box"]
+                if "char_w" not in e:
+                    e["char_w"] = (b[2] - b[0]) / max(1, len(self._texts[name] or e["text"] or ""))
+                e["box"] = [b[0], b[1], b[0] + max(1, len(value)) * e["char_w"] * e.get("sx", 1.0), b[3]]
         self._texts[name] = value
 
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:

@@ -496,6 +496,12 @@ dialog.pzdlg:not([open]) { display:none; }
 .edtable input.eName { width:112px !important; }
 .edtable input.eText { width:150px !important; }
 .edtable input[type=checkbox] { min-height:0; width:24px; height:24px; }
+/* Variable texts (filled from the order) stand out from fixed ones. */
+.edtable td.mode select { min-height:40px; padding:6px 8px; display:block; }
+.edtable td.mode input.eSrc { width:150px !important; margin-top:4px; display:block; }
+.edtable .srcNote { white-space:normal; max-width:170px; }
+.edtable tr.var td { background:var(--info-soft, #eef4fb); }
+.edtable tr.var td:first-child { box-shadow:inset 4px 0 0 var(--info, #2f6fb3); }
 
 /* Settings > Program update */
 #upd h3 { margin: 14px 0 6px; font-size: 1rem; }
@@ -504,3 +510,18 @@ dialog.pzdlg:not([open]) { display:none; }
 #upd .upjob { margin: 8px 0; }
 #upd progress { width: 220px; vertical-align: middle; }
 .nowrap { white-space: nowrap; }
+
+/* Step 2: a variable's default value, units and fixed width, under its source column. */
+.varopts { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
+.varopts label { display:flex; flex-direction:column; font-size:13px; color:var(--muted); gap:2px; }
+.varopts input:not([type=checkbox]) { width:120px; }
+.varopts input[name=fit_width] { width:80px; }
+.varopts label > span { display:flex; align-items:center; gap:6px; min-height:20px; }
+.varopts input[type=checkbox] { min-height:0; width:18px; height:18px; margin:0; }
+
+/* The editor: the same settings under a variable's source column, stacked to keep the row narrow. */
+.edtable .edOpts { display:flex; flex-direction:column; gap:4px; margin-top:6px; }
+.edtable .edOpts label { display:flex; flex-direction:column; font-size:12px; color:var(--muted); white-space:nowrap; }
+.edtable .edOpts input:not([type=checkbox]) { width:150px !important; min-height:34px; }
+.edtable .edOpts label > span { display:flex; align-items:center; gap:6px; }
+.edtable .edOpts input[type=checkbox] { width:18px; height:18px; }
