@@ -3719,35 +3719,36 @@ async function uploadTemplate(form) {
 /* ------------------------------------------------------------ variables shared by all templates */
 
 Object.assign(T.de, {
-  varTitle: "Variablen", varHint: "Ein Wert mit Standardwert und Einheit für alle Vorlagen. Im Feld einer Vorlage @Name als Quelle eintragen; eine Änderung hier gilt sofort in allen Vorlagen, die sie nutzen.",
+  varTitle: "Variablen", varHint: "Ein Name mit Einheit und Standardwert für alle Vorlagen. Die Position gibt den Wert unter diesem Namen; in einer Vorlage @Name als Quelle eines Felds eintragen. Eine Änderung hier gilt sofort in allen Vorlagen, die sie nutzen.",
   varUsed: "Verwendet in", varNone: "Noch keine Variablen.", varNameRule: "Ein Buchstabe, dann Buchstaben, Ziffern oder _",
   varSaved: "Variable @{name} gespeichert", varCreated: "Variable @{name} angelegt", varDel: "Löschen",
   varDelQ: "Variable @{name} löschen?", varDelBody: "Geht nur, wenn keine aktive oder neueste Vorlagenversion sie nutzt.",
   varIs: "Variable @{name}: {what}", varMissing: "Die Variable @{name} gibt es nicht.",
-  toVar: "→ Variable", toVarHint: "Quelle, Standardwert und Einheit als Variable speichern, die alle Vorlagen nutzen können",
-  toVarQ: "Name der neuen Variable", toVarBody: "Das Feld wird mit ihr verknüpft (@Name), sobald Sie speichern.",
-  toVarDone: "Variable @{name} angelegt. Speichern verknüpft das Feld.",
+  toVar: "→ Variable", toVarHint: "Diese Quellspalte mit Einheit und Standardwert als Variable für alle Vorlagen speichern",
+  toVarDone: "Variable @{name} angelegt. Speichern verknüpft das Feld.", toVarThere: "Die Variable @{name} gibt es schon, ihre Einheit und ihr Standardwert gelten. Speichern verknüpft das Feld.",
+  varPlain: "ohne Einheit",
   varsCreated: "Variablen angelegt: {names}", varsDiffer: "Diese Variablen gibt es hier schon mit anderen Werten, die hiesigen gelten: {names}",
   "area.variable": "Variable",
 });
 Object.assign(T.en, {
-  varTitle: "Variables", varHint: "A value with its default and units, for all templates. Enter @name as a template field's source; a change here applies at once to every template using it.",
+  varTitle: "Variables", varHint: "A name with its units and default value, for all templates. A position gives the value under this name; enter @name as a template field's source. A change here applies at once to every template using it.",
   varUsed: "Used in", varNone: "No variables yet.", varNameRule: "A letter, then letters, digits or _",
   varSaved: "Variable @{name} saved", varCreated: "Variable @{name} created", varDel: "Delete",
   varDelQ: "Delete variable @{name}?", varDelBody: "Only possible while no active or newest template version uses it.",
   varIs: "Variable @{name}: {what}", varMissing: "There is no variable @{name}.",
-  toVar: "→ Variable", toVarHint: "Save source, default value and units as a variable all templates can use",
-  toVarQ: "Name of the new variable", toVarBody: "The field is linked to it (@name) when you save.",
-  toVarDone: "Variable @{name} created. Save links the field.",
+  toVar: "→ Variable", toVarHint: "Save this source column with its units and default value as a variable for all templates",
+  toVarDone: "Variable @{name} created. Save links the field.", toVarThere: "Variable @{name} exists already; its units and default value apply. Save links the field.",
+  varPlain: "no units",
   varsCreated: "Variables created: {names}", varsDiffer: "These variables exist here with other values, the local ones apply: {names}",
   "area.variable": "Variable",
 });
 
-// "@druck" as a field's source: the field takes source, default value and units from that variable.
+// "@druck" as a field's source: filled from the position's value druck, with that variable's units and default.
 const varRef = (src) => { const m = /^@\s*(\S+)/.exec(String(src || "").trim()); return m ? m[1] : null; };
 const varFind = (vars, name) => (vars || []).find((v) => v.name.toLowerCase() === String(name).toLowerCase());
 const fieldSrc = (f) => (f.var_name ? "@" + f.var_name : f.source_column || "");
-const varWhat = (v) => [v.source_column, v.units, v.default_value ? `${t("defVal")} ${v.default_value}` : ""].filter(Boolean).join(" · ");
+const varWhat = (v) => [v.units || t("varPlain"), v.default_value ? `${t("defVal")} ${v.default_value}` : ""].filter(Boolean).join(" · ");
+const VAR_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const varOptions = (vars) => (vars || []).map((v) => `<option value="@${esc(v.name)}" label="${esc(varWhat(v))}">`).join("");
 // A field row's own default value and units, or (linked to a variable) what the variable gives instead.
 function showVarLink(box, vars, src) {
@@ -3759,8 +3760,9 @@ function showVarLink(box, vars, src) {
     note.classList.toggle("err", !!name && !v);
     note.textContent = !name ? "" : v ? tf("varIs", { name: v.name, what: varWhat(v) }) : tf("varMissing", { name });
   }
+  // Only a plain column can become a variable: its name stays what the position gives.
   const to = box.querySelector(".toVar");
-  if (to) to.hidden = !!name;
+  if (to) to.hidden = !!name || !VAR_NAME.test(String(src || "").trim());
 }
 
 function varsCard(vars, columns) {
@@ -3771,17 +3773,16 @@ function varsCard(vars, columns) {
     return names.length ? names.map((n) => `${esc(n)}${by[n].some((u) => u.active) ? ` <span class="muted small-text">(${t("active")})</span>` : ""}`).join(", ")
       : `<span class="muted">—</span>`;
   };
-  const inputs = (v) => `<td><input name="source_column" list="varCols" value="${esc(v.source_column || "")}" aria-label="${t("sourceCol")}"></td>
-    <td><input name="default_value" list="defSugg" value="${esc(v.default_value || "")}" placeholder="—" title="${esc(t("defValHint"))}" aria-label="${t("defVal")}"></td>
+  const inputs = (v) => `    <td><input name="default_value" list="defSugg" value="${esc(v.default_value || "")}" placeholder="—" title="${esc(t("defValHint"))}" aria-label="${t("defVal")}"></td>
     <td><input name="units" value="${esc(v.units || "")}" placeholder="${esc(t("unitsPh"))}" title="${esc(t("unitsHint"))}" aria-label="${t("unitsLbl")}"></td>`;
   return `<details class="card more" id="varCard"${localStorage.getItem("varsOpen") === "1" ? " open" : ""}>
     <summary><h2>${t("varTitle")}${vars.length ? ` <span class="muted">(${vars.length})</span>` : ""}</h2></summary>
     <p class="muted small-text">${esc(t("varHint"))}</p>
-    <table class="fields vars"><thead><tr><th>${t("name")}</th><th>${t("sourceCol")}</th><th>${t("defVal")}</th><th>${t("unitsLbl")}</th><th>${t("varUsed")}</th><th></th></tr></thead><tbody>
+    <table class="fields vars"><thead><tr><th>${t("name")}</th><th>${t("defVal")}</th><th>${t("unitsLbl")}</th><th>${t("varUsed")}</th><th></th></tr></thead><tbody>
       ${vars.map((v) => `<tr data-var="${esc(v.name)}"><td><b>@${esc(v.name)}</b></td>${inputs(v)}<td>${used(v)}</td>
         <td style="white-space:nowrap"><button type="button" class="small vSave" disabled>${t("save")}</button>
           <button type="button" class="small icon vDel" title="${t("varDel")}" aria-label="${t("varDel")} @${esc(v.name)}">×</button></td></tr>`).join("")}
-      <tr class="vNew"><td><input name="name" placeholder="${t("name")}" aria-label="${t("name")}" pattern="[A-Za-z][A-Za-z0-9_]{0,39}" title="${esc(t("varNameRule"))}" style="width:120px"></td>${inputs({})}<td></td>
+      <tr class="vNew"><td><input name="name" list="varCols" placeholder="${t("name")}" aria-label="${t("name")}" pattern="[A-Za-z][A-Za-z0-9_]{0,39}" title="${esc(t("varNameRule"))}" style="width:120px"></td>${inputs({})}<td></td>
         <td><button type="button" class="small vAdd">${t("create")}</button></td></tr>
     </tbody></table>
     <datalist id="varCols">${(columns || []).map((c) => `<option value="${esc(c)}">`).join("")}</datalist>${defSuggest()}</details>`;
@@ -3791,7 +3792,7 @@ function bindVarsCard(main, reload) {
   const card = main.querySelector("#varCard");
   if (!card) return;
   card.ontoggle = () => localStorage.setItem("varsOpen", card.open ? "1" : "0");
-  const body = (tr) => Object.fromEntries(["source_column", "default_value", "units"].map((k) => [k, tr.querySelector(`[name=${k}]`).value.trim() || null]));
+  const body = (tr) => Object.fromEntries(["default_value", "units"].map((k) => [k, tr.querySelector(`[name=${k}]`).value.trim() || null]));
   card.oninput = (e) => { const b = e.target.closest("tr").querySelector(".vSave"); if (b) b.disabled = false; };
   card.onclick = run(async (e) => {
     const tr = e.target.closest("tr");
@@ -4012,21 +4013,23 @@ async function viewTemplate(id) {
     dirty = true; $("#dirty").textContent = t("unsaved");
   };
   main.querySelectorAll("tr[data-obj]").forEach((tr) => showVarLink(tr, src.variables, tr.querySelector("[name=source_column]").value));
-  // A field's source, default value and units kept as a variable for all templates; the field then links to it.
+  // A plain source column with its units and default kept as a variable of that name for all
+  // templates (the position still gives the same value); the field then links to it.
   main.querySelectorAll(".toVar").forEach((b) => (b.onclick = run(async (e) => {
     const tr = e.target.closest("tr"), g = (n) => tr.querySelector(`[name=${n}]`).value.trim() || null;
-    const plain = g("source_column") || "", guess = /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(plain) ? plain : tr.dataset.obj.replace(/[^A-Za-z0-9_]/g, "_");
-    const asked = ask({ title: t("toVarQ"), body: t("toVarBody"), input: true });
-    if ($("#dlgIn")) $("#dlgIn").value = guess;
-    const name = await asked;
-    if (!name) return;
-    const v = await api("POST", "/api/variables", { name, source_column: g("source_column"), default_value: g("default_value"), units: g("units") });
-    src.variables.push({ name: v.name, source_column: v.source_column, default_value: v.default_value, units: v.units });
-    $("#srcCols").insertAdjacentHTML("beforeend", varOptions([v]));
+    const name = g("source_column");
+    let v = varFind(src.variables, name), msg = "toVarThere";
+    if (!v) {
+      v = await api("POST", "/api/variables", { name, default_value: g("default_value"), units: g("units") });
+      v = { name: v.name, default_value: v.default_value, units: v.units };
+      src.variables.push(v);
+      $("#srcCols").insertAdjacentHTML("beforeend", varOptions([v]));
+      msg = "toVarDone";
+    }
     const input = tr.querySelector("[name=source_column]");
     input.value = "@" + v.name;
     input.dispatchEvent(new Event("input", { bubbles: true }));  // marks unsaved, shows the link
-    toast(tf("toVarDone", { name: v.name }));
+    toast(tf(msg, { name: v.name }), 7000);
   })));
   const collect = () => {
     const confirmed = $("#confirmVar") && $("#confirmVar").checked;

@@ -19,8 +19,8 @@ from typing import Dict, List, Optional, Tuple
 
 DATE_KEYS = ("today", "date", "year", "yy", "month", "day", "week", "yyyy", "mm", "dd")
 
-# "@druck": the field takes source, default value and units from the variable "druck", which all
-# templates share (backend: table variable_def). The variable's own source is a column or =composed.
+# "@druck": the field is filled from the position's value druck, with the default value and units of
+# the variable druck, which all templates share (backend: table variable_def).
 VAR_PREFIX = "@"
 VAR_NAME_RE = r"[A-Za-z][A-Za-z0-9_]{0,39}"
 

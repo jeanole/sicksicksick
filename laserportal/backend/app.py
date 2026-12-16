@@ -202,7 +202,6 @@ class FieldPatch(BaseModel):
 
 class VariableBody(BaseModel):
     name: Optional[str] = None  # only when creating
-    source_column: Optional[str] = None
     default_value: Optional[str] = None
     units: Optional[str] = None
     note: Optional[str] = None

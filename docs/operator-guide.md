@@ -235,12 +235,14 @@ dem alten Namen zugeordnet hatte – die Quellspalte beim neuen Namen eintragen.
 - **Breite fest (mm)** – ist der Text breiter, staucht der Laser ihn auf diese Breite (schmalere
   Buchstaben, gleiche Höhe), statt dass er übersteht. Vorgabe ist die Breite des Objekts in der .ezd.
 
-**Variablen** (Vorlagen → **Variablen**, aufklappen): ein Wert mit Quellspalte, Standardwert und Einheit(en),
-den alle Vorlagen nutzen. Im Feld einer Vorlage als Quellspalte **@Name** eintragen (z. B. `@nenndruck`,
-beim Tippen angeboten): Quelle, Standardwert und Einheit kommen dann von der Variable, darunter steht, was
-sie gibt. Eine Änderung an der Variable gilt sofort in allen Vorlagen, die sie nutzen. Die Einheit wählt
-eine Position einmal für alle diese Vorlagen, in der Spalte **<Variable>_einheit**. **→ Variable** neben
-einem Feld macht aus dessen Quelle, Standardwert und Einheit eine neue Variable und verknüpft das Feld.
+**Variablen** (Vorlagen → **Variablen**, aufklappen): ein Name mit Einheit(en) und Standardwert, den alle
+Vorlagen nutzen. Der Name ist der Wert der Position: für die Variable `nenndruck` gibt eine Position ihren
+Wert unter `nenndruck` (und die Einheit unter **nenndruck_einheit**), einmal für alle Vorlagen. Welches Feld
+ihn bekommt, legt die Vorlage fest: im Feld als Quellspalte **@Name** eintragen (z. B. `@nenndruck`, beim
+Tippen angeboten); Einheit und Standardwert kommen dann von der Variable, darunter steht, was sie gibt. Eine
+Änderung an der Variable gilt sofort in allen Vorlagen, die sie nutzen. **→ Variable** neben einem Feld mit
+einfacher Quellspalte macht daraus eine Variable gleichen Namens (mit Einheit und Standardwert des Felds)
+und verknüpft das Feld.
 Löschen geht nur, solange keine aktive oder neueste Vorlagenversion die Variable nutzt. Ein exportiertes
 Vorlagenpaket nimmt seine Variablen mit; beim Import werden fehlende angelegt, vorhandene bleiben, wie sie sind.
 
@@ -560,12 +562,13 @@ name – enter the source column at the new name.
 - **Fixed width (mm)** – a wider text is squeezed to this width by the laser (narrower letters, same
   height) instead of running over. The default is the object's width in the .ezd.
 
-**Variables** (Templates → **Variables**, open it): a value with source column, default value and unit(s)
-that all templates use. Enter **@name** as a template field's source column (e.g. `@nenndruck`, offered
-while typing): source, default value and units then come from the variable, and what it gives is shown
-below. A change to the variable applies at once to every template using it. A position chooses the unit
-once for all those templates, in the column **<variable>_einheit**. **→ Variable** next to a field makes a
-new variable of its source, default value and units and links the field to it. A variable can be deleted
+**Variables** (Templates → **Variables**, open it): a name with its unit(s) and default value that all
+templates use. The name is the position's value: for the variable `nenndruck` a position gives its value
+under `nenndruck` (and the unit under **nenndruck_einheit**), once for all templates. Which field gets it is
+set in the template: enter **@name** as the field's source column (e.g. `@nenndruck`, offered while typing);
+units and default value then come from the variable, and what it gives is shown below. A change to the
+variable applies at once to every template using it. **→ Variable** next to a field with a plain source
+column makes a variable of that name (with the field's units and default value) and links the field. A variable can be deleted
 only while no active or newest template version uses it. An exported template package takes its variables
 along; an import creates the missing ones and leaves existing ones as they are.
 

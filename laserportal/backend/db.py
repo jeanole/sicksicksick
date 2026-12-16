@@ -59,8 +59,9 @@ CREATE TABLE IF NOT EXISTS template_field (
     UNIQUE (template_id, object_name)
 );
 
--- A value with its units and default, shared by all templates: a field whose source_column is
--- "@<name>" takes source_column, default_value and units from here (common/fill.py).
+-- A name with its type, shared by all templates: a field whose source_column is "@<name>" is filled
+-- from the position's value <name>, with default_value and units from here (common/fill.py).
+-- source_column: the name (0.8.25 let a variable read another column; no longer used).
 CREATE TABLE IF NOT EXISTS variable_def (
     name          TEXT PRIMARY KEY COLLATE NOCASE,
     source_column TEXT NOT NULL,

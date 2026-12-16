@@ -39,9 +39,11 @@ log = logging.getLogger("laserportal.backend")
 
 # Field settings added in 0.8.23 (default value, units, fixed width): copied like the others.
 FIELD_EXTRAS = ("default_value", "units", "fit_width")
-# What a field linked to a variable ("@druck") takes from it; and what a variable holds.
-VAR_FIELD_KEYS = ("source_column", "default_value", "units")
-VAR_KEYS = VAR_FIELD_KEYS + ("note",)
+# A variable is a name with its type: the name is the value a position gives (its column), the
+# units and default value say how it is marked. A field linked to it ("@druck") takes these from it.
+VAR_TYPE_KEYS = ("default_value", "units")
+VAR_FIELD_KEYS = ("source_column",) + VAR_TYPE_KEYS
+VAR_KEYS = VAR_TYPE_KEYS + ("note",)
 LAYOUT_KEYS = ("plate_width_mm", "plate_height_mm", "gap_mm", "max_cols", "max_rows")
 ALIGN_KEYS = ("align_dx_mm", "align_dy_mm", "align_angle_deg", "align_cx_mm", "align_cy_mm")
 # A CSV import writes for at most this long at a time, then leaves the database to others for the
@@ -156,8 +158,8 @@ class Portal:
         return {r["name"].lower(): dict(r) for r in conn.execute("SELECT * FROM variable_def")}
 
     def _resolve_fields(self, conn, fields: List[Dict]) -> List[Dict]:
-        """Fields as the portal fills them. One linked to a variable ("@druck") takes the variable's
-        source, default value and units; "own" keeps what is stored in the field itself (what the
+        """Fields as the portal fills them. One linked to a variable ("@druck") is filled from the
+        position's value of that name (column druck), with the variable's default value and units; "own" keeps what is stored in the field itself (what the
         editors show, the package exports and a new version copies). var_missing: the variable does
         not exist (any more): the field cannot be filled, activation says so."""
         refs = [fill_rules.var_ref(f.get("source_column")) for f in fields]
@@ -172,7 +174,7 @@ class Portal:
             f["var_name"] = v["name"] if v else name
             f["var_missing"] = v is None
             if v:
-                f.update({k: v[k] for k in VAR_FIELD_KEYS})
+                f.update({k: v[k] for k in VAR_TYPE_KEYS}, source_column=v["name"])
         return fields
 
     @staticmethod
@@ -200,6 +202,7 @@ class Portal:
             defs = sorted(self._variables(conn).values(), key=lambda v: v["name"].lower())
             used = self._variable_use(conn)
         for v in defs:
+            v.pop("source_column", None)  # always the name (the column the position gives)
             v["used_by"] = used.get(v["name"].lower(), [])
         return defs
 
@@ -224,32 +227,23 @@ class Portal:
                 raise PortalError(409, "there is a variable %s already" % old["name"])
             if not create and not old:
                 raise PortalError(404, "no variable %s" % name)
-            new = dict(old or {k: None for k in VAR_KEYS})
+            new = {k: (old or {}).get(k) for k in VAR_KEYS}
             new.update(sets)
-            src = new["source_column"]
-            if not src:
-                raise PortalError(422, "variable %s: give its source: a column, or =composed like =DN{dn}" % name)
-            if fill_rules.var_ref(src):
-                raise PortalError(422, "variable %s: its source cannot be another variable" % name)
-            why = fill_rules.check(src)
-            if why:
-                raise PortalError(422, "variable %s: %s" % (name, why))
             self._check_field("variable " + name, {"default_value": new["default_value"], "units": new["units"]})
             now = time.time()
             if old:
                 name = old["name"]  # as first written (the name is not case-sensitive)
+                # source_column: always the name (0.8.25 let a variable read another column).
                 conn.execute("UPDATE variable_def SET source_column = ?, default_value = ?, units = ?, note = ?,"
                              " updated_at = ?, updated_by = ? WHERE name = ?",
-                             (new["source_column"], new["default_value"], new["units"], new["note"], now,
-                              _uname(user), name))
+                             (name, new["default_value"], new["units"], new["note"], now, _uname(user), name))
                 for k in VAR_KEYS:
                     if old.get(k) != new[k]:
                         log_change(conn, _uname(user), "variable", name, k, old.get(k), new[k])
             else:
                 conn.execute("INSERT INTO variable_def (name, source_column, default_value, units, note, updated_at,"
                              " updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                             (name, new["source_column"], new["default_value"], new["units"], new["note"], now,
-                              _uname(user)))
+                             (name, name, new["default_value"], new["units"], new["note"], now, _uname(user)))
                 log_change(conn, _uname(user), "variable", name, "create", None,
                            {k: new[k] for k in VAR_KEYS if new[k] is not None})
         return next(v for v in self.list_variables() if v["name"].lower() == name.lower())
@@ -284,7 +278,7 @@ class Portal:
             if have is None:
                 self.save_variable(v["name"], {k: v.get(k) for k in VAR_KEYS}, user, create=True)
                 created.append(v["name"])
-            elif any((have.get(k) or None) != ((v.get(k) or "").strip() or None) for k in VAR_FIELD_KEYS):
+            elif any((have.get(k) or None) != ((v.get(k) or "").strip() or None) for k in VAR_TYPE_KEYS):
                 differ.append(have["name"])
         return {"created": created, "differ": differ}
 
@@ -736,7 +730,9 @@ class Portal:
                 "SELECT part_type FROM part_template WHERE template_name = ? ORDER BY part_type", (t["name"],))]
             defs = self._variables(conn)
             linked = sorted({f["var_name"].lower() for f in t["fields"] if f.get("var_name")})
-            variables = [{k: defs[n][k] for k in ("name",) + VAR_KEYS} for n in linked if n in defs]
+            # source_column: the name, for a 0.8.25 portal importing the package
+            variables = [dict({k: defs[n][k] for k in ("name",) + VAR_KEYS}, source_column=defs[n]["name"])
+                         for n in linked if n in defs]
         path = os.path.join(self.template_dir, t["ezd_file"])
         if t["file_missing"]:
             raise PortalError(409, "the .ezd file is missing from the template folder")
@@ -781,14 +777,13 @@ class Portal:
         dicts_ok = all(isinstance(meta.get(k) or {}, dict) for k in ("layout", "align"))
         pkg_vars = meta.get("variables") or []
         vars_ok = isinstance(pkg_vars, list) and all(
-            isinstance(v, dict) and isinstance(v.get("name"), str) and isinstance(v.get("source_column"), str)
+            isinstance(v, dict) and isinstance(v.get("name"), str)
             and all(v.get(k) is None or isinstance(v.get(k), str) for k in VAR_KEYS) for v in pkg_vars)
         if not (fields_ok and parts_ok and dicts_ok and vars_ok) or not isinstance(name or meta.get("name"), str):
             raise PortalError(422, "the template package's template.json is damaged (name, fields, part_types, "
                                    "layout, align or variables)")
         for v in pkg_vars:  # checked before anything is stored, as the rest
-            if not re.fullmatch(fill_rules.VAR_NAME_RE, v["name"].strip()) or fill_rules.check(v["source_column"]) \
-                    or fill_rules.var_ref(v["source_column"]) or not v["source_column"].strip():
+            if not re.fullmatch(fill_rules.VAR_NAME_RE, v["name"].strip()):
                 raise PortalError(422, "the template package's variable %r is not valid" % v["name"])
         if meta.get("format") != self.PACKAGE_FORMAT:
             raise PortalError(422, "not a SickShitServer template package")
@@ -2643,7 +2638,7 @@ class Portal:
             rules = [r["source_column"] for r in conn.execute(
                 "SELECT DISTINCT f.source_column FROM template_field f JOIN template t"
                 " ON t.id = f.template_id WHERE f.source_column IS NOT NULL AND t.name != 'test'")]
-            for src in rules + [v["source_column"] for v in defs]:
+            for src in rules:
                 if fill_rules.var_ref(src):
                     continue  # "@druck" is a variable, no column (offered below)
                 for n in fill_rules.names_used(src):
@@ -2652,7 +2647,7 @@ class Portal:
         return {"source": self.source.name, "writable": bool(getattr(self.source, "writable", False)),
                 "columns": sorted(cols), "date_keys": list(fill_rules.DATE_KEYS),
                 # Shared by all templates; a field links to one with "@name".
-                "variables": [{k: v[k] for k in ("name",) + VAR_FIELD_KEYS} for v in defs]}
+                "variables": [{k: v[k] for k in ("name",) + VAR_TYPE_KEYS} for v in defs]}
 
     def part_type_columns(self, part_type: str) -> List[str]:
         """Columns the active templates of a part type read (all its templates together)."""
