@@ -3709,14 +3709,113 @@ async function uploadTemplate(form) {
   if (r) toast(`${t("imported")}: ${r.from}, ${out.name} v${out.version}`
     + (r.objects_not_in_package.length ? `; ${r.objects_not_in_package.join(", ")}: ${t("notInPackage")}` : "")
     + (r.package_fields_not_in_ezd.length ? `; ${r.package_fields_not_in_ezd.join(", ")}: ${t("notInEzd")}` : "")
-    + (r.fields_pending ? `; ${t("pkgFieldsLater")}` : ""), 9000);
+    + (r.fields_pending ? `; ${t("pkgFieldsLater")}` : "")
+    + ((r.variables_created || []).length ? `; ${tf("varsCreated", { names: r.variables_created.map((n) => "@" + n).join(", ") })}` : "")
+    + ((r.variables_differ || []).length ? `; ${tf("varsDiffer", { names: r.variables_differ.map((n) => "@" + n).join(", ") })}` : ""), 9000);
   if (out.renamed && out.renamed.length) toast(tf("renamedToast", { names: out.renamed.join(", ") }), 9000);
   location.hash = "#/templates/" + out.id;
 }
 
+/* ------------------------------------------------------------ variables shared by all templates */
+
+Object.assign(T.de, {
+  varTitle: "Variablen", varHint: "Ein Wert mit Standardwert und Einheit für alle Vorlagen. Im Feld einer Vorlage @Name als Quelle eintragen; eine Änderung hier gilt sofort in allen Vorlagen, die sie nutzen.",
+  varUsed: "Verwendet in", varNone: "Noch keine Variablen.", varNameRule: "Ein Buchstabe, dann Buchstaben, Ziffern oder _",
+  varSaved: "Variable @{name} gespeichert", varCreated: "Variable @{name} angelegt", varDel: "Löschen",
+  varDelQ: "Variable @{name} löschen?", varDelBody: "Geht nur, wenn keine aktive oder neueste Vorlagenversion sie nutzt.",
+  varIs: "Variable @{name}: {what}", varMissing: "Die Variable @{name} gibt es nicht.",
+  toVar: "→ Variable", toVarHint: "Quelle, Standardwert und Einheit als Variable speichern, die alle Vorlagen nutzen können",
+  toVarQ: "Name der neuen Variable", toVarBody: "Das Feld wird mit ihr verknüpft (@Name), sobald Sie speichern.",
+  toVarDone: "Variable @{name} angelegt. Speichern verknüpft das Feld.",
+  varsCreated: "Variablen angelegt: {names}", varsDiffer: "Diese Variablen gibt es hier schon mit anderen Werten, die hiesigen gelten: {names}",
+  "area.variable": "Variable",
+});
+Object.assign(T.en, {
+  varTitle: "Variables", varHint: "A value with its default and units, for all templates. Enter @name as a template field's source; a change here applies at once to every template using it.",
+  varUsed: "Used in", varNone: "No variables yet.", varNameRule: "A letter, then letters, digits or _",
+  varSaved: "Variable @{name} saved", varCreated: "Variable @{name} created", varDel: "Delete",
+  varDelQ: "Delete variable @{name}?", varDelBody: "Only possible while no active or newest template version uses it.",
+  varIs: "Variable @{name}: {what}", varMissing: "There is no variable @{name}.",
+  toVar: "→ Variable", toVarHint: "Save source, default value and units as a variable all templates can use",
+  toVarQ: "Name of the new variable", toVarBody: "The field is linked to it (@name) when you save.",
+  toVarDone: "Variable @{name} created. Save links the field.",
+  varsCreated: "Variables created: {names}", varsDiffer: "These variables exist here with other values, the local ones apply: {names}",
+  "area.variable": "Variable",
+});
+
+// "@druck" as a field's source: the field takes source, default value and units from that variable.
+const varRef = (src) => { const m = /^@\s*(\S+)/.exec(String(src || "").trim()); return m ? m[1] : null; };
+const varFind = (vars, name) => (vars || []).find((v) => v.name.toLowerCase() === String(name).toLowerCase());
+const fieldSrc = (f) => (f.var_name ? "@" + f.var_name : f.source_column || "");
+const varWhat = (v) => [v.source_column, v.units, v.default_value ? `${t("defVal")} ${v.default_value}` : ""].filter(Boolean).join(" · ");
+const varOptions = (vars) => (vars || []).map((v) => `<option value="@${esc(v.name)}" label="${esc(varWhat(v))}">`).join("");
+// A field row's own default value and units, or (linked to a variable) what the variable gives instead.
+function showVarLink(box, vars, src) {
+  const name = varRef(src), v = name ? varFind(vars, name) : null;
+  box.querySelectorAll(".ownopt").forEach((x) => (x.hidden = !!name));
+  const note = box.querySelector(".varNote");
+  if (note) {
+    note.hidden = !name;
+    note.classList.toggle("err", !!name && !v);
+    note.textContent = !name ? "" : v ? tf("varIs", { name: v.name, what: varWhat(v) }) : tf("varMissing", { name });
+  }
+  const to = box.querySelector(".toVar");
+  if (to) to.hidden = !!name;
+}
+
+function varsCard(vars, columns) {
+  const used = (v) => {
+    const by = {};
+    v.used_by.forEach((u) => (by[u.template] = by[u.template] || []).push(u));
+    const names = Object.keys(by);
+    return names.length ? names.map((n) => `${esc(n)}${by[n].some((u) => u.active) ? ` <span class="muted small-text">(${t("active")})</span>` : ""}`).join(", ")
+      : `<span class="muted">—</span>`;
+  };
+  const inputs = (v) => `<td><input name="source_column" list="varCols" value="${esc(v.source_column || "")}" aria-label="${t("sourceCol")}"></td>
+    <td><input name="default_value" list="defSugg" value="${esc(v.default_value || "")}" placeholder="—" title="${esc(t("defValHint"))}" aria-label="${t("defVal")}"></td>
+    <td><input name="units" value="${esc(v.units || "")}" placeholder="${esc(t("unitsPh"))}" title="${esc(t("unitsHint"))}" aria-label="${t("unitsLbl")}"></td>`;
+  return `<details class="card more" id="varCard"${localStorage.getItem("varsOpen") === "1" ? " open" : ""}>
+    <summary><h2>${t("varTitle")}${vars.length ? ` <span class="muted">(${vars.length})</span>` : ""}</h2></summary>
+    <p class="muted small-text">${esc(t("varHint"))}</p>
+    <table class="fields vars"><thead><tr><th>${t("name")}</th><th>${t("sourceCol")}</th><th>${t("defVal")}</th><th>${t("unitsLbl")}</th><th>${t("varUsed")}</th><th></th></tr></thead><tbody>
+      ${vars.map((v) => `<tr data-var="${esc(v.name)}"><td><b>@${esc(v.name)}</b></td>${inputs(v)}<td>${used(v)}</td>
+        <td style="white-space:nowrap"><button type="button" class="small vSave" disabled>${t("save")}</button>
+          <button type="button" class="small icon vDel" title="${t("varDel")}" aria-label="${t("varDel")} @${esc(v.name)}">×</button></td></tr>`).join("")}
+      <tr class="vNew"><td><input name="name" placeholder="${t("name")}" aria-label="${t("name")}" pattern="[A-Za-z][A-Za-z0-9_]{0,39}" title="${esc(t("varNameRule"))}" style="width:120px"></td>${inputs({})}<td></td>
+        <td><button type="button" class="small vAdd">${t("create")}</button></td></tr>
+    </tbody></table>
+    <datalist id="varCols">${(columns || []).map((c) => `<option value="${esc(c)}">`).join("")}</datalist>${defSuggest()}</details>`;
+}
+
+function bindVarsCard(main, reload) {
+  const card = main.querySelector("#varCard");
+  if (!card) return;
+  card.ontoggle = () => localStorage.setItem("varsOpen", card.open ? "1" : "0");
+  const body = (tr) => Object.fromEntries(["source_column", "default_value", "units"].map((k) => [k, tr.querySelector(`[name=${k}]`).value.trim() || null]));
+  card.oninput = (e) => { const b = e.target.closest("tr").querySelector(".vSave"); if (b) b.disabled = false; };
+  card.onclick = run(async (e) => {
+    const tr = e.target.closest("tr");
+    if (e.target.classList.contains("vSave")) {
+      const v = await api("PUT", "/api/variables/" + encodeURIComponent(tr.dataset.var), body(tr));
+      toast(tf("varSaved", { name: v.name }));
+      await reload();
+    } else if (e.target.classList.contains("vAdd")) {
+      const name = tr.querySelector("[name=name]").value.trim();
+      const v = await api("POST", "/api/variables", { name, ...body(tr) });
+      toast(tf("varCreated", { name: v.name }));
+      await reload();
+    } else if (e.target.classList.contains("vDel")) {
+      const name = tr.dataset.var;
+      if (!(await ask({ title: tf("varDelQ", { name }), body: t("varDelBody"), okLabel: t("varDel"), danger: true }))) return;
+      await api("DELETE", "/api/variables/" + encodeURIComponent(name));
+      await reload();
+    }
+  });
+}
+
 async function viewTemplates() {
   const here = current;
-  const data = await api("GET", "/api/templates");
+  const [data, vars, src] = await Promise.all([api("GET", "/api/templates"), api("GET", "/api/variables"), api("GET", "/api/source")]);
   if (left(here)) return;
   const main = $("#main");
   const groups = {};
@@ -3735,6 +3834,7 @@ async function viewTemplates() {
             <td>${newest.fields.length}</td>
             <td><a class="btn small" href="#/templates/${newest.id}">${t("tplOpen")}</a></td></tr>`;
         }).join("")}</tbody></table>` : `<p class="muted">${t("tplEmpty")}</p>`}</div>
+    ${isAdmin() ? varsCard(vars, src.columns) : ""}
     <div class="grid2">
       <div class="card"><h2>${t("tplNew")}</h2><p class="muted">${t("tplNewHint")}</p>
         <form id="uf" class="flowform"><input name="name" placeholder="${t("name")}" aria-label="${t("name")}" pattern="[A-Za-z0-9_\\-]+" title="${t("nameRule")}">
@@ -3749,6 +3849,7 @@ async function viewTemplates() {
   main.querySelectorAll("tr[data-open]").forEach((tr) => (tr.onclick = (e) => {
     if (!e.target.closest("a")) location.hash = "#/templates/" + tr.dataset.open;
   }));
+  bindVarsCard(main, viewTemplates);
   $("#uf").onsubmit = run(async (e) => { e.preventDefault(); await uploadTemplate(new FormData(e.target)); });
   $("#testTpl").onclick = run(async () => {
     await ensureConnected();
@@ -3841,16 +3942,18 @@ async function viewTemplate(id) {
       <section class="card">${stepHead(2, "tplStep2")}
         ${tp.fields_read && !tp.fields.length ? `<div class="warn bad">${esc(t("noFields"))}</div>` : ""}
         ${tp.fields_read ? "" : `<p class="muted">${t("fieldsAfterRead")}</p>`}
-        ${lost.length ? `<div class="warn"><b>${esc(tf("lostMapTitle", { v: prevV.version }))}</b><ul class="todo">${lost.map((f) => `<li>${esc(f.object_name)} → ${esc(f.source_column)}</li>`).join("")}</ul>
+        ${lost.length ? `<div class="warn"><b>${esc(tf("lostMapTitle", { v: prevV.version }))}</b><ul class="todo">${lost.map((f) => `<li>${esc(f.object_name)} → ${esc(fieldSrc(f))}</li>`).join("")}</ul>
           <p class="muted small-text">${esc(t("lostMapHint"))}</p></div>` : ""}
         ${tp.fields.length ? `<table class="fields"><thead><tr><th>${t("object")}</th><th>${t("sourceCol")}</th><th class="adv">${t("maxLen")}</th><th>${t("required")}</th><th class="adv">${t("kind")}</th></tr></thead><tbody>
         ${tp.fields.map((f) => { const p = fieldProblem(f, probs); return `<tr data-obj="${esc(f.object_name)}" data-var="${f.variable == null ? "" : f.variable}">
           <td><b>${esc(f.object_name)}</b><div class="muted small-text" title="${t("example")}">${esc(f.example || "")}</div><div class="adv">${objInfoHtml((tp.object_info || {})[f.object_name])}</div></td>
-          <td><input name="source_column" list="srcCols" value="${esc(f.source_column || "")}" placeholder="${t("fixedTextHint")}" aria-label="${t("sourceCol")} ${esc(f.object_name)}">
+          <td><input name="source_column" list="srcCols" value="${esc(fieldSrc(f))}" placeholder="${t("fixedTextHint")}" aria-label="${t("sourceCol")} ${esc(f.object_name)}">
             ${p ? `<div class="err">${esc(p)}</div>` : f.source_column ? "" : `<div class="muted small-text fixedNote">${t("fixedText")}</div>`}
             <div class="varopts" ${f.source_column ? "" : "hidden"}>
-              <label>${t("defVal")}<input name="default_value" list="defSugg" value="${esc(f.default_value || "")}" placeholder="—" title="${esc(t("defValHint"))}"></label>
-              <label>${t("unitsLbl")}<input name="units" value="${esc(f.units || "")}" placeholder="${esc(t("unitsPh"))}" title="${esc(t("unitsHint"))}"></label>
+              <div class="muted small-text varNote" hidden></div>
+              <label class="ownopt">${t("defVal")}<input name="default_value" list="defSugg" value="${esc(f.var_name ? (f.own || {}).default_value || "" : f.default_value || "")}" placeholder="—" title="${esc(t("defValHint"))}"></label>
+              <label class="ownopt">${t("unitsLbl")}<input name="units" value="${esc(f.var_name ? (f.own || {}).units || "" : f.units || "")}" placeholder="${esc(t("unitsPh"))}" title="${esc(t("unitsHint"))}"></label>
+              <button type="button" class="small toVar" title="${esc(t("toVarHint"))}">${t("toVar")}</button>
               <label title="${esc(t("fitHint"))}"><span><input name="fit_on" type="checkbox" ${f.fit_width ? "checked" : ""}> ${t("fitLbl")}</span>
                 <input name="fit_width" inputmode="decimal" value="${f.fit_width || objWidth(f.object_name) || ""}" ${f.fit_width ? "" : "disabled"}></label></div></td>
           <td class="adv"><input name="max_length" type="number" min="1" style="width:96px" value="${f.max_length == null ? "" : f.max_length}" aria-label="${t("maxLen")}"></td>
@@ -3860,7 +3963,7 @@ async function viewTemplate(id) {
         ${(tp.object_warnings || []).length ? `<div class="warn"><ul class="todo">${tp.object_warnings.map((w) => `<li>${esc(objWarnText(w))}</li>`).join("")}</ul></div>` : ""}
         <p class="muted small-text">${esc(t("composedHint"))}</p>
         <label class="row confirm"><input type="checkbox" id="confirmVar" ${allConfirmed ? "checked" : ""}>${t("confirmVar")}</label>` : ""}
-        <datalist id="srcCols">${src.columns.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>${defSuggest()}</section>
+        <datalist id="srcCols">${src.columns.map((c) => `<option value="${esc(c)}">`).join("")}${varOptions(src.variables)}</datalist>${defSuggest()}</section>
       <section class="card">${stepHead(3, "tplStep4")}
         <p class="pchips">${parts.length ? parts.map((p) => `<span class="pchip">${esc(p)}<button type="button" class="small icon prm" data-pt="${esc(p)}" aria-label="${t("removeAssign")}: ${esc(p)}" title="${t("removeAssign")}">×</button></span>`).join("") : `<span class="muted">${t("partTypesNone")}</span>`}</p>
         <form id="pf" class="row"><input name="pt" list="allParts" placeholder="${t("part")}" aria-label="${t("part")}" autocomplete="off" required><button class="small">${t("partTypeAssign")}</button></form>
@@ -3902,18 +4005,38 @@ async function viewTemplate(id) {
       tr.querySelector(".varopts").hidden = !on;
       const note = tr.querySelector(".fixedNote");
       if (note) note.hidden = on;
+      showVarLink(tr, src.variables, e.target.value);
     }
     if (e.target.name === "fit_on") e.target.closest("tr").querySelector("[name=fit_width]").disabled = !e.target.checked;
     if (e.target.classList.contains("plim")) limDirty = true; else fieldsDirty = true;
     dirty = true; $("#dirty").textContent = t("unsaved");
   };
+  main.querySelectorAll("tr[data-obj]").forEach((tr) => showVarLink(tr, src.variables, tr.querySelector("[name=source_column]").value));
+  // A field's source, default value and units kept as a variable for all templates; the field then links to it.
+  main.querySelectorAll(".toVar").forEach((b) => (b.onclick = run(async (e) => {
+    const tr = e.target.closest("tr"), g = (n) => tr.querySelector(`[name=${n}]`).value.trim() || null;
+    const plain = g("source_column") || "", guess = /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(plain) ? plain : tr.dataset.obj.replace(/[^A-Za-z0-9_]/g, "_");
+    const asked = ask({ title: t("toVarQ"), body: t("toVarBody"), input: true });
+    if ($("#dlgIn")) $("#dlgIn").value = guess;
+    const name = await asked;
+    if (!name) return;
+    const v = await api("POST", "/api/variables", { name, source_column: g("source_column"), default_value: g("default_value"), units: g("units") });
+    src.variables.push({ name: v.name, source_column: v.source_column, default_value: v.default_value, units: v.units });
+    $("#srcCols").insertAdjacentHTML("beforeend", varOptions([v]));
+    const input = tr.querySelector("[name=source_column]");
+    input.value = "@" + v.name;
+    input.dispatchEvent(new Event("input", { bubbles: true }));  // marks unsaved, shows the link
+    toast(tf("toVarDone", { name: v.name }));
+  })));
   const collect = () => {
     const confirmed = $("#confirmVar") && $("#confirmVar").checked;
     return [...main.querySelectorAll("tr[data-obj]")].map((tr) => {
       const g = (n) => tr.querySelector(`[name=${n}]`);
       const out = { object_name: tr.dataset.obj, source_column: g("source_column").value.trim() || null,
         max_length: g("max_length").value ? Number(g("max_length").value) : null, required: g("required").checked, kind: g("kind").value,
-        default_value: g("default_value").value.trim() || null, units: g("units").value.trim() || null,
+        // Linked to a variable ("@druck"): default value and units are the variable's, none of its own.
+        default_value: varRef(g("source_column").value) ? null : g("default_value").value.trim() || null,
+        units: varRef(g("source_column").value) ? null : g("units").value.trim() || null,
         fit_width: g("fit_on").checked && Number(g("fit_width").value.replace(",", ".")) > 0 ? Number(g("fit_width").value.replace(",", ".")) : null };
       if (tr.dataset.var !== "1") out.variable = confirmed ? false : null;  // 1 = filled by SIC Laser PC: stays
       return out;
@@ -3996,10 +4119,11 @@ async function viewTplEdit(baseId) {
   const r2 = (v) => Math.round(v * 100) / 100;
   const geo = (b) => b ? { x: r2((b[0] + b[2]) / 2), y: r2((b[1] + b[3]) / 2), w: r2(b[2] - b[0]), h: r2(b[3] - b[1]) } : null;
   const objs = ents.map((e) => ({ index: e.index, name: e.name || "", text: !!e.text, pen: e.pen, g: geo(e.box),
-    value: e.name && fields[e.name] ? (fields[e.name].example || "") : "", src: e.name && fields[e.name] ? fields[e.name].source_column : null,
+    value: e.name && fields[e.name] ? (fields[e.name].example || "") : "", src: e.name && fields[e.name] ? fieldSrc(fields[e.name]) || null : null,
     req: e.name && fields[e.name] ? !!fields[e.name].required : true,
-    def: e.name && fields[e.name] ? fields[e.name].default_value || "" : "",
-    units: e.name && fields[e.name] ? fields[e.name].units || "" : "",
+    // Linked to a variable: its own (unused) values; the variable's are shown next to them.
+    def: e.name && fields[e.name] ? (fields[e.name].var_name ? fields[e.name].own || {} : fields[e.name]).default_value || "" : "",
+    units: e.name && fields[e.name] ? (fields[e.name].var_name ? fields[e.name].own || {} : fields[e.name]).units || "" : "",
     fit: e.name && fields[e.name] ? fields[e.name].fit_width || null : null }));
   // A text's content: fixed (marked as in the .ezd) or variable (from the order), required or optional.
   const modeOf = (o) => (!o.src ? "fixed" : o.req ? "req" : "opt");
@@ -4015,8 +4139,9 @@ async function viewTplEdit(baseId) {
           ${[["fixed", "edModeFixed"], ["req", "edModeReq"], ["opt", "edModeOpt"]].map(([v, k]) => `<option value="${v}" ${modeOf(o) === v ? "selected" : ""}>${t(k)}</option>`).join("")}</select>
           <input class="eSrc" list="edSrcCols" value="${esc(o.src || "")}" placeholder="${esc(t("edSrcPh"))}" aria-label="${t("edSrcPh")}" ${off}${o.src ? "" : " hidden"}>
           <div class="edOpts"${o.src ? "" : " hidden"}>
-            <label>${t("defVal")}<input class="eDef" list="defSugg" value="${esc(o.def)}" placeholder="—" title="${esc(t("defValHint"))}" ${off}></label>
-            <label>${t("unitsLbl")}<input class="eUnits" value="${esc(o.units)}" placeholder="${esc(t("unitsPh"))}" title="${esc(t("unitsHint"))}" ${off}></label>
+            <div class="muted small-text varNote" hidden></div>
+            <label class="ownopt">${t("defVal")}<input class="eDef" list="defSugg" value="${esc(o.def)}" placeholder="—" title="${esc(t("defValHint"))}" ${off}></label>
+            <label class="ownopt">${t("unitsLbl")}<input class="eUnits" value="${esc(o.units)}" placeholder="${esc(t("unitsPh"))}" title="${esc(t("unitsHint"))}" ${off}></label>
             <label title="${esc(t("fitHint"))}"><span><input class="eFitOn" type="checkbox" ${o.fit ? "checked" : ""} ${off}> ${t("fitLbl")}</span>
               <input class="eFit" inputmode="decimal" value="${o.fit || (o.g ? o.g.w : "")}" ${o.fit && o.name ? "" : "disabled"}></label></div>`
         : `<span class="muted">${t("edModeGraphic")}</span>`}</td>
@@ -4035,7 +4160,7 @@ async function viewTplEdit(baseId) {
         <div class="scrollx"><table class="fields edtable"><thead><tr><th>${t("edName")}</th><th>${t("edMode")}</th><th>${t("edText")}</th><th>${t("edX")}</th><th>${t("edY")}</th>
           <th>${t("edW")}</th><th>${t("edH")}</th><th>${t("edTurn")}</th><th>${t("edPen")}</th><th>${t("edDel")}</th></tr></thead>
           <tbody id="edRows">${objs.map(row).join("")}</tbody><tbody id="edNew"></tbody></table></div>
-        <datalist id="edSrcCols">${(src.columns || []).map((c) => `<option value="${esc(c)}">`).join("")}</datalist>${defSuggest()}
+        <datalist id="edSrcCols">${(src.columns || []).map((c) => `<option value="${esc(c)}">`).join("")}${varOptions(src.variables)}</datalist>${defSuggest()}
         <p class="muted small-text">mm · ${t("edApprox")}</p>
         <label class="row confirm"><input type="checkbox" id="edRatio" checked>${t("edKeepRatio")}</label></div>
       <div class="card"><h2>${t("edAdd")}</h2><p class="muted small-text">${esc(t("edAddHint"))}</p>
@@ -4111,7 +4236,8 @@ async function viewTplEdit(baseId) {
         return;
       }
       const s = val(tr, "eSrc"), req = mode === "req";
-      const def = val(tr, "eDef"), units = val(tr, "eUnits");
+      const linked = !!varRef(s);  // "@druck": default value and units are the variable's
+      const def = linked ? "" : val(tr, "eDef"), units = linked ? "" : val(tr, "eUnits");
       const fitIn = Number(val(tr, "eFit").replace(",", "."));
       const fit = tr.querySelector(".eFitOn").checked && fitIn > 0 ? fitIn : null;
       if (s !== (o.src || "") || req !== o.req || def !== o.def || units !== o.units || fit !== o.fit) {
@@ -4205,6 +4331,7 @@ async function viewTplEdit(baseId) {
   };
   const later = () => { clearTimeout(timer); timer = setTimeout(check, 350); };
   const rows = $("#edRows");
+  rows.querySelectorAll(".eSrc").forEach((s) => showVarLink(s.closest("tr"), src.variables, s.hidden ? "" : s.value));
   rows.addEventListener("input", (e) => {
     const tr = e.target.closest("tr");
     const o = objs[Number(tr.dataset.i)];
@@ -4236,6 +4363,7 @@ async function viewTplEdit(baseId) {
       const note = tr.querySelector(".srcNote");
       note.hidden = !v;
       note.textContent = tf("edMapped", { src: tr.querySelector(".eSrc").value.trim() || "?" });
+      showVarLink(tr, src.variables, tr.querySelector(".eSrc").value);
     }
     if (e.target.classList.contains("eFitOn") || e.target.classList.contains("eName")) {
       const on = tr.querySelector(".eFitOn");

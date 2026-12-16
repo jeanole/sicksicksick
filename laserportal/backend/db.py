@@ -59,6 +59,18 @@ CREATE TABLE IF NOT EXISTS template_field (
     UNIQUE (template_id, object_name)
 );
 
+-- A value with its units and default, shared by all templates: a field whose source_column is
+-- "@<name>" takes source_column, default_value and units from here (common/fill.py).
+CREATE TABLE IF NOT EXISTS variable_def (
+    name          TEXT PRIMARY KEY COLLATE NOCASE,
+    source_column TEXT NOT NULL,
+    default_value TEXT,
+    units         TEXT,
+    note          TEXT,
+    updated_at    REAL NOT NULL,
+    updated_by    TEXT
+);
+
 -- Which templates a part type can use: one part several templates, one template several parts.
 CREATE TABLE IF NOT EXISTS part_template (
     part_type     TEXT NOT NULL,

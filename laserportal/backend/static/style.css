@@ -518,6 +518,10 @@ dialog.pzdlg:not([open]) { display:none; }
 .varopts input[name=fit_width] { width:80px; }
 .varopts label > span { display:flex; align-items:center; gap:6px; min-height:20px; }
 .varopts input[type=checkbox] { min-height:0; width:18px; height:18px; margin:0; }
+/* A field linked to a variable (@name): what the variable gives, on its own line; the button to make one. */
+.varopts .varNote { flex-basis:100%; }
+.varopts .toVar { align-self:flex-end; }
+table.vars input:not([type=checkbox]) { width:100%; min-width:90px; }
 
 /* The editor: the same settings under a variable's source column, stacked to keep the row narrow. */
 .edtable .edOpts { display:flex; flex-direction:column; gap:4px; margin-top:6px; }

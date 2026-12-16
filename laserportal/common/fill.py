@@ -19,6 +19,18 @@ from typing import Dict, List, Optional, Tuple
 
 DATE_KEYS = ("today", "date", "year", "yy", "month", "day", "week", "yyyy", "mm", "dd")
 
+# "@druck": the field takes source, default value and units from the variable "druck", which all
+# templates share (backend: table variable_def). The variable's own source is a column or =composed.
+VAR_PREFIX = "@"
+VAR_NAME_RE = r"[A-Za-z][A-Za-z0-9_]{0,39}"
+
+
+def var_ref(source: Optional[str]) -> Optional[str]:
+    """The variable a field's source refers to ("@druck" -> "druck"), or None."""
+    if not source or not source.startswith(VAR_PREFIX):
+        return None
+    return source[len(VAR_PREFIX):].strip() or None
+
 
 def date_values(now: Optional[dt.date] = None) -> Dict[str, str]:
     d = now or dt.date.today()

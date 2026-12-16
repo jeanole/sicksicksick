@@ -200,6 +200,14 @@ class FieldPatch(BaseModel):
     fit_width: Optional[float] = None
 
 
+class VariableBody(BaseModel):
+    name: Optional[str] = None  # only when creating
+    source_column: Optional[str] = None
+    default_value: Optional[str] = None
+    units: Optional[str] = None
+    note: Optional[str] = None
+
+
 class PartTypeBody(BaseModel):
     template_name: str
 
@@ -673,6 +681,26 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     @app.get("/api/templates")
     def templates(_u: Dict = Depends(current_user)):
         return portal.list_templates()
+
+    # Variables: a value with its units and default, shared by all templates ("@name" in a field).
+    @app.get("/api/variables")
+    def variables(_u: Dict = Depends(current_user)):
+        return portal.list_variables()
+
+    @app.post("/api/variables")
+    def variable_create(body: VariableBody, user: Dict = Depends(role("admin"))):
+        d = _dump(body)
+        return portal.save_variable(d.pop("name", None) or "", d, user, create=True)
+
+    @app.put("/api/variables/{name}")
+    def variable_save(name: str, body: VariableBody, user: Dict = Depends(role("admin"))):
+        d = _dump(body)
+        d.pop("name", None)
+        return portal.save_variable(name, d, user)
+
+    @app.delete("/api/variables/{name}")
+    def variable_delete(name: str, user: Dict = Depends(role("admin"))):
+        return portal.delete_variable(name, user)
 
     @app.post("/api/templates")
     async def template_upload(name: str = Form(""), file: UploadFile = File(...),

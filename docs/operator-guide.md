@@ -235,6 +235,15 @@ dem alten Namen zugeordnet hatte – die Quellspalte beim neuen Namen eintragen.
 - **Breite fest (mm)** – ist der Text breiter, staucht der Laser ihn auf diese Breite (schmalere
   Buchstaben, gleiche Höhe), statt dass er übersteht. Vorgabe ist die Breite des Objekts in der .ezd.
 
+**Variablen** (Vorlagen → **Variablen**, aufklappen): ein Wert mit Quellspalte, Standardwert und Einheit(en),
+den alle Vorlagen nutzen. Im Feld einer Vorlage als Quellspalte **@Name** eintragen (z. B. `@nenndruck`,
+beim Tippen angeboten): Quelle, Standardwert und Einheit kommen dann von der Variable, darunter steht, was
+sie gibt. Eine Änderung an der Variable gilt sofort in allen Vorlagen, die sie nutzen. Die Einheit wählt
+eine Position einmal für alle diese Vorlagen, in der Spalte **<Variable>_einheit**. **→ Variable** neben
+einem Feld macht aus dessen Quelle, Standardwert und Einheit eine neue Variable und verknüpft das Feld.
+Löschen geht nur, solange keine aktive oder neueste Vorlagenversion die Variable nutzt. Ein exportiertes
+Vorlagenpaket nimmt seine Variablen mit; beim Import werden fehlende angelegt, vorhandene bleiben, wie sie sind.
+
 **Pflicht** (in Schritt 2, nur bei Feldern mit Quellspalte): aus = **optional**, das Feld darf im Auftrag leer
 bleiben (dann wird dort nichts gelasert).
 **Erweitert** (aufklappen) enthält, was selten nötig ist: Max. Länge und Art je Feld,
@@ -550,6 +559,15 @@ name – enter the source column at the new name.
   values dialog offer the units). If the value already ends with a unit, nothing is appended.
 - **Fixed width (mm)** – a wider text is squeezed to this width by the laser (narrower letters, same
   height) instead of running over. The default is the object's width in the .ezd.
+
+**Variables** (Templates → **Variables**, open it): a value with source column, default value and unit(s)
+that all templates use. Enter **@name** as a template field's source column (e.g. `@nenndruck`, offered
+while typing): source, default value and units then come from the variable, and what it gives is shown
+below. A change to the variable applies at once to every template using it. A position chooses the unit
+once for all those templates, in the column **<variable>_einheit**. **→ Variable** next to a field makes a
+new variable of its source, default value and units and links the field to it. A variable can be deleted
+only while no active or newest template version uses it. An exported template package takes its variables
+along; an import creates the missing ones and leaves existing ones as they are.
 
 **Required** (in step 2, only for fields with a source column): off = **optional**, the field may stay
 empty on the order (then nothing is marked there).

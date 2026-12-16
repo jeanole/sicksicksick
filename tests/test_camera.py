@@ -1197,17 +1197,23 @@ def test_the_red_light_takes_two_pictures_when_each_shows_it_whole_and_more_when
 def test_the_picture_without_red_light_uses_the_one_the_camera_holds_when_nothing_changed():
     state = {"job": 1, "plate": PLATE}
     cam = Camera(source="mock", fps=20, scene=scene_with(state))
+    # The count is read under the camera's lock (reentrant; fresh() releases it while waiting), so no
+    # picture comes in between. "Too old" is made by ageing the held picture, not by a short sleep:
+    # time.monotonic() ticks every 15.6 ms on Windows, so a picture 1 ms old could read as 0 ms.
     try:
         cam.fresh(1)
-        seq0 = cam._seq
-        frames = cam.fresh(3, skip=0, held_s=1.0)
-        assert len(frames) == 3 and cam._seq - seq0 == 2   # the held one and two new
-        seq0 = cam._seq
-        cam.fresh(3, skip=2, held_s=1.0)                   # skipping: never the held one
-        assert cam._seq - seq0 == 5
-        time.sleep(0.01)
-        seq0 = cam._seq
-        cam.fresh(3, skip=0, held_s=0.001)                 # too old
-        assert cam._seq - seq0 >= 3
+        with cam._cond:
+            seq0 = cam._seq
+            frames = cam.fresh(3, skip=0, held_s=1.0)
+            assert len(frames) == 3 and cam._seq - seq0 == 2   # the held one and two new
+        with cam._cond:
+            seq0 = cam._seq
+            cam.fresh(3, skip=2, held_s=1.0)               # skipping: never the held one
+            assert cam._seq - seq0 == 5
+        with cam._cond:
+            cam._frame_t -= 2.0
+            seq0 = cam._seq
+            cam.fresh(3, skip=0, held_s=1.0)               # too old
+            assert cam._seq - seq0 == 3
     finally:
         cam.close()
