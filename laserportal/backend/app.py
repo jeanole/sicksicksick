@@ -453,8 +453,10 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     @app.get("/api/template-columns")
     def template_columns(name: str, _u: Dict = Depends(current_user)):
-        """The columns to ask for with an order, and the choices of a unit column."""
-        return {"columns": portal.template_columns(name), "choices": portal.template_choices(name)}
+        """The columns to ask for with an order, the choices of a unit column, and the value column
+        a unit column belongs to."""
+        return {"columns": portal.template_columns(name), "choices": portal.template_choices(name),
+                "unit_of": portal.template_unit_of(name)}
 
     @app.get("/api/parts")
     def parts(_u: Dict = Depends(current_user)):

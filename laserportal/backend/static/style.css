@@ -190,6 +190,14 @@ dialog .dlgfields label.unused span { color:var(--muted); }
 .pv.miss small { color:#9c2318; }
 dialog .row { flex-wrap:wrap; }
 
+/* A value and its unit as one field: the unit is picked at the field's right end. */
+.uval { display:flex; min-width:0; }
+.uval > input { flex:1 1 auto; min-width:0; }
+.uval > select { flex:0 0 auto; max-width:50%; padding:0 2px 0 6px; margin-left:-1.5px; color:var(--ink-2);
+  background:var(--ground); border-top-left-radius:0; border-bottom-left-radius:0; }
+.uval > input:not(:last-child) { border-top-right-radius:0; border-bottom-right-radius:0; }
+.uval > :focus { position:relative; z-index:1; }  /* its whole edge above the neighbour's */
+
 /* orders: new-order form, order head rows */
 .oform { align-items:flex-end; }
 dialog .row.oform { justify-content:flex-start; margin-top:12px; }  /* not right-aligned like the button rows */
@@ -204,14 +212,16 @@ dialog.odlg > .dlgscroll { flex:1 1 auto; min-height:0; max-height:none; overflo
 /* Positions: one block each, Pos., Vorlage and the value fields wrapped in columns of equal width
    (same order in every block, so the positions line up), never scrolled sideways. */
 .ogrid { display:flex; flex-direction:column; gap:10px; }
-.ogrid .opos { display:grid; grid-template-columns:repeat(auto-fill, minmax(9.5em, 1fr)); gap:8px 10px;
+.ogrid .opos { position:relative; display:grid; grid-template-columns:repeat(auto-fill, minmax(8.5em, 1fr)); gap:8px 10px;
   border:1px solid var(--rule); border-radius:4px; background:var(--white); padding:10px 12px 12px; }
 .ogrid label { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .ogrid label > span { color:var(--muted); font-weight:600; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ogrid label > input, .ogrid label > select { width:100%; min-width:0; }
+.ogrid input, .ogrid select { min-height:46px; }
 .ogrid label.unused > span { opacity:.7; }
 .ogrid input:disabled { background:var(--hover); color:var(--muted); border-style:dashed; cursor:not-allowed; }
-.ogrid .odelrow { justify-self:end; align-self:end; }
+.ogrid.many .opos { padding-right:64px; }  /* × beside the fields, not in a field's place */
+.ogrid .odelrow { position:absolute; top:33px; right:10px; }
 .ogrid #oAdd { align-self:flex-start; }
 /* Orders list: one block per order, its own columns, values edited in place. */
 .oblock { margin:0 0 14px; border:1px solid var(--rule); border-radius:4px; background:var(--white); }

@@ -1506,24 +1506,40 @@ const planValsHtml = (it) => {
     : `<span class="pv"><small>${esc(k)}</small> <span class="val">${esc((it.values || {})[k] || "–")}</span></span>`)).join("");
 };
 
+// A value's unit, picked inside the value's field. INFO is what /api/template-columns says of the
+// position's template: the unit column of value column C, or undefined.
+const unitColOf = (info, c) => Object.keys((info && info.unit_of) || {}).find((u) => info.unit_of[u] === c);
+// Nothing chosen = the template's default unit, shown first. A unit stored that the template does
+// not list (typed, or of another template) stays on offer, so it is seen and kept.
+const unitSelHtml = (units, cur, attrs) => {
+  const opts = [[cur === units[0] ? cur : "", units[0]], ...units.slice(1).map((u) => [u, u])];
+  if (cur && !units.includes(cur)) opts.push([cur, cur]);
+  return `<select ${attrs}>${opts.map(([v, label]) => `<option value="${esc(v)}" ${v === (cur || "") ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`;
+};
+
 // Edit one position's values: the template's columns first (missing ones marked), then the others.
 // Resolves to the new values or null.
-const tplChoices = {};
+const tplInfo = {};
 async function askValues(it) {
-  if (it.template_name && !tplChoices[it.template_name]) {
-    tplChoices[it.template_name] = (await api("GET", "/api/template-columns?name=" + encodeURIComponent(it.template_name)).catch(() => ({}))).choices || {};
+  if (it.template_name && !tplInfo[it.template_name]) {
+    tplInfo[it.template_name] = await api("GET", "/api/template-columns?name=" + encodeURIComponent(it.template_name)).catch(() => ({}));
   }
-  const choices = tplChoices[it.template_name] || {};
+  const info = tplInfo[it.template_name] || {}, choices = info.choices || {};
   const d = $("#dlg");
   const vals = it.values || {}, miss = new Set(it.missing || []);
   const cols = [...(it.needs || [])];
   Object.keys(vals).forEach((k) => { if (!META_COLS.includes(k) && !cols.includes(k)) cols.push(k); });
   d.innerHTML = `<form method="dialog"><h2>${esc(tf("editValsTitle", { ref: it.ref }))}</h2>
     <p class="muted">${esc(it.template_name ? tf("editValsBody", { tpl: it.template_name }) : "")}</p>
-    <div class="dlgfields">${cols.map((c, i) => `<label class="${miss.has(c) ? "miss" : (it.needs || []).includes(c) ? "" : "unused"}">
+    <div class="dlgfields">${cols.map((c, i) => {
+      if (cols.includes((info.unit_of || {})[c])) return "";  // in its value's field
+      const u = cols.indexOf(unitColOf(info, c));
+      return `<label class="${miss.has(c) ? "miss" : (it.needs || []).includes(c) ? "" : "unused"}">
       <span><b>${esc(c)}</b>${miss.has(c) ? ` · ${esc(t("valMissing"))}` : ""}</span>
-      <input data-i="${i}" value="${esc(vals[c] || "")}"${choices[c] ? ` list="vch-${i}" placeholder="${esc(choices[c][0])}"` : ""}>
-      ${choices[c] ? `<datalist id="vch-${i}">${choices[c].map((u) => `<option value="${esc(u)}">`).join("")}</datalist>` : ""}</label>`).join("")}</div>
+      <span class="uval"><input data-i="${i}" value="${esc(vals[c] || "")}"${choices[c] ? ` list="vch-${i}" placeholder="${esc(choices[c][0])}"` : ""}>${
+        u >= 0 ? unitSelHtml(choices[cols[u]], vals[cols[u]], `data-i="${u}" aria-label="${esc(cols[u])}"`) : ""}</span>
+      ${choices[c] ? `<datalist id="vch-${i}">${choices[c].map((x) => `<option value="${esc(x)}">`).join("")}</datalist>` : ""}</label>`;
+    }).join("")}</div>
     <div class="row"><button value="" formnovalidate>${t("cancel")}</button><button value="ok" class="primary">${t("save")}</button></div></form>`;
   return new Promise((resolve) => {
     d.onclose = () => {
@@ -3101,16 +3117,28 @@ async function viewOrders() {
   let tplCols = [];
   const extraCols = [];
   const colCache = {};
+  const infoOf = {};    // template -> its columns, units and which value each unit belongs to
   const choiceOf = {};  // unit column -> its units (offered as a list to pick from)
   const colsOf = async (name) => {
     if (!colCache[name]) {
       const out = await api("GET", "/api/template-columns?name=" + encodeURIComponent(name));
+      infoOf[name] = out;
       colCache[name] = out.columns || [];
       Object.assign(choiceOf, out.choices || {});
     }
     return colCache[name];
   };
   const listAttr = (c) => (choiceOf[c] ? ` list="och-${cols.indexOf(c)}" placeholder="${esc(choiceOf[c][0])}"` : "");
+  // Column C is a unit that a position marked with template TPL picks inside its value's field. It
+  // gets a field of its own only if another of the POSITIONS reads or holds it without its value.
+  const inValue = (tpl, c) => !!((infoOf[tpl] || {}).unit_of || {})[c];
+  const shownCols = (all, positions) => all.filter((c) => !positions.some((p) => inValue(p.tpl, c))
+    || positions.some((p) => !inValue(p.tpl, c) && ((colCache[p.tpl] || []).includes(c) || String(p.values[c] || "").trim())));
+  // The unit to pick inside value column C's field, for a position with these VALUES; "" without one.
+  const unitHtml = (tpl, c, values, attrs) => {
+    const u = unitColOf(infoOf[tpl], c);
+    return u ? unitSelHtml(infoOf[tpl].choices[u], values[u], attrs(u)) : "";
+  };
   let cols = [];
   const tplOptsRow = (cur) => `<option value="">${t("tplOfOrder")}</option>`
     + tplNames.map((n) => `<option value="${esc(n)}" ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("");
@@ -3125,8 +3153,9 @@ async function viewOrders() {
     else r.values[i.dataset.c] = i.value;
   });
   // The template a row is marked with (its own, or the order's), and whether it reads column C:
-  // columns of another template are grayed out in that row and not saved for it. Columns added by
-  // hand, and every column while no template is known yet, stay open.
+  // columns of another template are grayed out in that row. Columns added by hand, and every column
+  // while no template is known yet, stay open. What was typed for a template chosen before stays
+  // with the position, also when saved: it is there again when that template is chosen again.
   const rowTpl = (r) => r.tpl || $("#oTpl").value;
   const uses = (r, c) => {
     if (extraCols.includes(c)) return true;
@@ -3136,20 +3165,26 @@ async function viewOrders() {
   // One field per column, its name above it: a position's fields (Pos., Vorlage, then the values)
   // wrap into as many columns as the window is wide, in the same order in every position, so the
   // positions line up and none is scrolled sideways.
-  const cell = (r, i, c) => (uses(r, c)
-    ? `<label><span>${esc(c)}</span><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}"${listAttr(c)}></label>`
-    : `<label class="unused"><span>${esc(c)}</span><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" disabled
-        placeholder="–" title="${esc(tf("colNotInTpl", { col: c, tpl: rowTpl(r) }))}"></label>`);
+  // A value's unit is picked inside the value's field.
+  const cell = (r, i, c) => {
+    if (inValue(rowTpl(r), c)) return `<label class="unused"><span>${esc(c)}</span><input disabled placeholder="–"></label>`;
+    return uses(r, c)
+      ? `<label><span>${esc(c)}</span><span class="uval"><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}"${listAttr(c)}>${
+        unitHtml(rowTpl(r), c, r.values, (u) => `data-r="${i}" data-c="${esc(u)}" aria-label="${esc(u)}"`)}</span></label>`
+      : `<label class="unused"><span>${esc(c)}</span><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" disabled
+        placeholder="–" title="${esc(tf("colNotInTpl", { col: c, tpl: rowTpl(r) }))}"></label>`;
+  };
   const grid = () => {
     sync();
     cols = [...tplCols];
     [...rows.map((r) => r.tpl).filter(Boolean).flatMap((n) => colCache[n] || []), ...extraCols]
       .forEach((c) => { if (!cols.includes(c)) cols.push(c); });
-    $("#oGrid").innerHTML = `<div class="ogrid">
+    const shown = shownCols(cols, rows.map((r) => ({ tpl: rowTpl(r), values: r.values })));
+    $("#oGrid").innerHTML = `<div class="ogrid${rows.length > 1 ? " many" : ""}">
       ${rows.map((r, i) => `<div class="opos">
           <label><span>${t("pos")}</span><input data-r="${i}" data-c="__pos" value="${esc(r.pos)}"></label>
           <label><span>${t("template")}</span><select data-r="${i}" data-c="__tpl">${tplOptsRow(r.tpl)}</select></label>
-          ${cols.map((c) => cell(r, i, c)).join("")}
+          ${shown.map((c) => cell(r, i, c)).join("")}
           ${rows.length > 1 ? `<button type="button" class="small icon odelrow" data-r="${i}" title="${t("delRow")}" aria-label="${t("delRow")}">×</button>` : ""}</div>`).join("")}
       <button type="button" id="oAdd" class="small icon" title="${t("addRow")}" aria-label="${t("addRow")}">+</button></div>
       ${cols.map((c, i) => (choiceOf[c] ? `<datalist id="och-${i}">${choiceOf[c].map((u) => `<option value="${esc(u)}">`).join("")}</datalist>` : "")).join("")}`;
@@ -3213,8 +3248,9 @@ async function viewOrders() {
     if (!order_no) { $("#oNo").focus(); return toast(t("needOrderNo")); }
     if (!template_name) { $("#oTpl").focus(); return toast(t("chooseTpl")); }
     sync();
+    const kept = (r) => Object.entries(r.values).filter(([, v]) => String(v || "").trim());
     const positions = rows.map((r) => ({ position: r.pos.trim(),
-      values: Object.fromEntries(cols.filter((c) => uses(r, c)).map((c) => [c, r.values[c] || ""])),
+      values: Object.fromEntries([...cols.filter((c) => uses(r, c)).map((c) => [c, ""]), ...kept(r)]),
       ...(r.tpl ? { template_name: r.tpl } : {}) }));
     const send = (replace) => api("POST", "/api/source/orders", { order_no, part_type: $("#oPart").value.trim(), template_name,
       laser_date: $("#oDate").value || null, status: ORDER_STATUS_ON ? $("#oStatus").value : undefined, positions, replace });
@@ -3271,9 +3307,10 @@ async function viewOrders() {
       const needed = [], extra = [];
       o.items.forEach((x) => (colCache[tplOf(x)] || []).forEach((c) => { if (!needed.includes(c)) needed.push(c); }));
       o.items.forEach((x) => Object.keys(x.values).forEach((c) => { if (!needed.includes(c) && !extra.includes(c)) extra.push(c); }));
-      return { needed, cols: [...needed, ...extra] };
+      return { needed, cols: shownCols([...needed, ...extra], o.items.map((x) => ({ tpl: tplOf(x), values: x.values }))) };
     };
-    const cellCls = (x, c) => (needOf(x).has(c) ? (String(x.values[c] || "").trim() ? "need" : "need miss") : "unused");
+    // A unit not chosen is the template's default, never missing.
+    const cellCls = (x, c) => (needOf(x).has(c) ? (String(x.values[c] || "").trim() || inValue(tplOf(x), c) ? "need" : "need miss") : "unused");
     const tplOpts = (cur) => `<option value="">${t("noneOpt")}</option>` + [...new Set([...tplNames, ...(cur ? [cur] : [])])]
       .map((n) => `<option value="${esc(n)}" ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("");
     const byRef = new Map(items.map((x) => [x.ref, x]));
@@ -3315,7 +3352,8 @@ async function viewOrders() {
           return `<tr data-ref="${esc(x.ref)}"><td><b>${esc(x.position)}</b></td>
           <td><select class="iPartIn" data-ref="${esc(x.ref)}" ${locked ? "disabled" : ""} aria-label="${t("part")} ${esc(x.ref)}">${partOpts(x.part_type)}</select></td>
           <td><select class="iTplSel" data-ref="${esc(x.ref)}" ${locked ? "disabled" : ""} aria-label="${t("template")} ${esc(x.ref)}">${tplOptsRow(x.item_template_name || "")}</select></td>
-          ${cols.map((c) => `<td><input class="ival ${cellCls(x, c)}" data-ref="${esc(x.ref)}" data-col="${esc(c)}" value="${esc(x.values[c] || "")}" ${locked ? "disabled" : ""} style="width:calc(${w[c]}ch + 36px)" aria-label="${esc(x.ref)} ${esc(c)}"></td>`).join("")}
+          ${cols.map((c) => (inValue(tplOf(x), c) ? "<td></td>" : `<td><span class="uval"><input class="ival ${cellCls(x, c)}" data-ref="${esc(x.ref)}" data-col="${esc(c)}" value="${esc(x.values[c] || "")}" ${locked ? "disabled" : ""} style="width:calc(${w[c]}ch + 36px)" aria-label="${esc(x.ref)} ${esc(c)}">${
+            unitHtml(tplOf(x), c, x.values, (u) => `class="ival need" data-ref="${esc(x.ref)}" data-col="${esc(u)}" ${locked ? "disabled" : ""} aria-label="${esc(x.ref)} ${esc(u)}"`)}</span></td>`)).join("")}
           <td class="ostat">${posStatus(x)}</td>
           <td class="oact"><button class="small icon pmenu" data-ref="${esc(x.ref)}" title="${t("more")}" aria-label="${t("more")} ${esc(x.ref)}">⋯</button></td></tr>`;
         }).join("")}</table></div></div>`;
@@ -3336,6 +3374,8 @@ async function viewOrders() {
     // Values are edited in place: saved when the field is left, logged like every change.
     // A value refused (e.g. the position is being marked) stays typed in, marked unsaved, and is
     // sent again when the laser has finished or Enter is pressed: nothing typed is lost.
+    // A unit field shows the default (its first choice) for a unit not stored.
+    const show = (inp, v) => { inp.value = v || ""; if (inp.tagName === "SELECT" && inp.selectedIndex < 0) inp.selectedIndex = 0; };
     document.querySelectorAll("#olist .ival").forEach((inp) => {
       const p = pending.get(inp.dataset.ref + "\u0000" + inp.dataset.col);
       if (p !== undefined) { inp.value = p.value; inp.classList.add("unsaved"); inp.title = p.why; }
@@ -3359,7 +3399,7 @@ async function viewOrders() {
           inp.classList.add("unsaved");
           inp.title = e.message;
         } else {
-          inp.value = x.values[inp.dataset.col] || "";
+          show(inp, x.values[inp.dataset.col]);
           pending.delete(key);
           inp.classList.remove("unsaved");
           inp.removeAttribute("title");
@@ -3370,7 +3410,7 @@ async function viewOrders() {
       inp.classList.remove("unsaved");
       inp.removeAttribute("title");
       x.values = out.values;
-      inp.closest("tr").querySelectorAll(".ival").forEach((i) => { if (i !== inp && document.activeElement !== i) i.value = x.values[i.dataset.col] || ""; });
+      inp.closest("tr").querySelectorAll(".ival").forEach((i) => { if (i !== inp && document.activeElement !== i) show(i, x.values[i.dataset.col]); });
       inp.closest("tr").querySelectorAll(".ival").forEach((i) => (i.className = "ival " + cellCls(x, i.dataset.col)));
       toast(t("saved"));
     })));

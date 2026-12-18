@@ -40,6 +40,19 @@ def portal(tmp_path):
     ctl.shutdown()
 
 
+def test_a_unit_belongs_to_the_one_value_its_field_reads():
+    def unit_of(*fields):
+        return Portal._unit_of([dict({"units": "bar, barg"}, object_name=o, source_column=s, **kw) for o, s, kw in fields])
+
+    assert unit_of(("PT", "pt", {}), ("TS", "ts", {"units": "°C"})) == {"PT_einheit": "pt"}  # one unit: nothing to choose
+    assert unit_of(("RATING", "=PN{pn}", {})) == {"RATING_einheit": "pn"}
+    assert unit_of(("RATING", "=DN{dn} PN{pn}", {})) == {}  # of which value?
+    # Two fields with the same value: each unit stays to be chosen, only one inside the value's field.
+    assert unit_of(("A", "pt", {}), ("B", "pt", {})) == {"A_einheit": "pt"}
+    # Linked to a variable: one unit column for all its fields.
+    assert unit_of(("A", "druck", {"var_name": "druck"}), ("B", "druck", {"var_name": "druck"})) == {"druck_einheit": "druck"}
+
+
 def test_settings_are_saved_checked_and_taken_to_the_next_version(portal):
     a, _ = portal
     t = a.post("/api/templates", data={"name": "ce"}, files={"file": ("ce.ezd", json.dumps(PLATE).encode())}).json()
@@ -52,6 +65,7 @@ def test_settings_are_saved_checked_and_taken_to_the_next_version(portal):
     assert bad.status_code == 422 and "width" in bad.text
     c = a.get("/api/template-columns", params={"name": "ce"}).json()
     assert c["columns"] == ["pt", "PT_einheit"] and c["choices"] == {"PT_einheit": ["barg", "bar"]}
+    assert c["unit_of"] == {"PT_einheit": "pt"}  # asked for in one field
     v2 = a.post("/api/templates", data={"name": "ce"}, files={"file": ("ce2.ezd", json.dumps(PLATE).encode() + b" ")}).json()
     pt2 = next(f for f in v2["fields"] if f["object_name"] == "PT")
     assert (pt2["default_value"], pt2["units"], pt2["fit_width"]) == ("100", "barg, bar", 14)

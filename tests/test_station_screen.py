@@ -62,7 +62,7 @@ def serve(app):
 
 class Page:
     def __init__(self):
-        self.p = subprocess.Popen(["node", os.path.join(HERE, "browser", "drive.js")], cwd=HERE, text=True,
+        self.p = subprocess.Popen(["node", os.path.join(HERE, "browser", "drive.js")], cwd=HERE, encoding="utf-8",
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         assert json.loads(self.p.stdout.readline())["ready"]
 

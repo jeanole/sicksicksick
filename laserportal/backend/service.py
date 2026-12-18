@@ -1211,6 +1211,31 @@ class Portal:
                 cols.append(cls.unit_column(f))
         return cols
 
+    def template_unit_of(self, name: str) -> Dict[str, str]:
+        """Unit column -> the value column it belongs to, so both are asked for in one field. Left
+        out: a unit of a text composed of several columns, and a second unit for the same column."""
+        with self.db.connect() as conn:
+            t = self._active_template(conn, name)
+            if t is None:
+                r = conn.execute("SELECT id FROM template WHERE name = ? ORDER BY version DESC LIMIT 1",
+                                 (name,)).fetchone()
+                if r is None:
+                    return {}
+                t = self._template(conn, r["id"])
+        return self._unit_of(t["fields"])
+
+    @classmethod
+    def _unit_of(cls, fields: List[Dict]) -> Dict[str, str]:
+        cols, units = cls._columns_of(fields), {cls.unit_column(f) for f in fields if len(cls.units_of(f)) > 1}
+        out: Dict[str, str] = {}
+        for f in cls.filled(fields):
+            if len(cls.units_of(f)) < 2 or f.get("var_missing") or cls.unit_column(f) in out:
+                continue
+            read = fill_rules.names_used(f["source_column"])
+            if len(read) == 1 and read[0] in cols and read[0] not in units and read[0] not in out.values():
+                out[cls.unit_column(f)] = read[0]
+        return out
+
     def template_choices(self, name: str) -> Dict[str, List[str]]:
         """Unit columns of the active (else newest) version of a template, with their units."""
         with self.db.connect() as conn:
