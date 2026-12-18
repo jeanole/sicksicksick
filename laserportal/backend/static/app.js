@@ -3078,7 +3078,7 @@ async function viewOrders() {
       <div id="olist" style="margin-top:12px"></div></div>`;
   // New order: a window, kept as typed while it is closed (Esc or Abbrechen) until it is saved.
   let od = $("#orderDlg");
-  if (!od) { od = document.createElement("dialog"); od.id = "orderDlg"; od.className = "wide"; document.body.appendChild(od); }
+  if (!od) { od = document.createElement("dialog"); od.id = "orderDlg"; od.className = "wide odlg"; document.body.appendChild(od); }
   od.innerHTML = `<h2>${t("newOrder")}</h2>
       <div class="row oform">
         <label>${t("orderNo")} *<input id="oNo" required autocomplete="off"></label>
@@ -3088,7 +3088,7 @@ async function viewOrders() {
         <label>${t("laserDate")}<input id="oDate" type="date"></label>
         ${ORDER_STATUS_ON ? `<label>${t("orderStatus")}<select id="oStatus">${ORDER_ST.map((s) => `<option value="${s}" ${s === "review" ? "selected" : ""}>${t("os." + s)}</option>`).join("")}</select></label>` : ""}</div>
       <p id="oHint" class="muted small-text" style="margin:8px 0 0"></p>
-      <div class="dlgscroll" style="margin-top:12px"><div id="oGrid" style="overflow-x:auto"></div></div>
+      <div class="dlgscroll" style="margin-top:12px"><div id="oGrid"></div></div>
       <div class="row" style="margin-top:12px"><button id="oCol" type="button" class="small">${t("addColumn")}</button>
         <span class="spacer"></span><button id="oCancel" type="button">${t("cancel")}</button>
         <button id="oSave" type="button" class="primary">${t("save")}</button></div>`;
@@ -3133,21 +3133,25 @@ async function viewOrders() {
     const read = rowTpl(r) ? colCache[rowTpl(r)] : null;
     return !read || read.includes(c);
   };
+  // One field per column, its name above it: a position's fields (Pos., Vorlage, then the values)
+  // wrap into as many columns as the window is wide, in the same order in every position, so the
+  // positions line up and none is scrolled sideways.
   const cell = (r, i, c) => (uses(r, c)
-    ? `<td><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" aria-label="${esc(c)}"${listAttr(c)}></td>`
-    : `<td><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" aria-label="${esc(c)}" disabled
-        placeholder="–" title="${esc(tf("colNotInTpl", { col: c, tpl: rowTpl(r) }))}"></td>`);
+    ? `<label><span>${esc(c)}</span><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}"${listAttr(c)}></label>`
+    : `<label class="unused"><span>${esc(c)}</span><input data-r="${i}" data-c="${esc(c)}" value="${esc(r.values[c] || "")}" disabled
+        placeholder="–" title="${esc(tf("colNotInTpl", { col: c, tpl: rowTpl(r) }))}"></label>`);
   const grid = () => {
     sync();
     cols = [...tplCols];
     [...rows.map((r) => r.tpl).filter(Boolean).flatMap((n) => colCache[n] || []), ...extraCols]
       .forEach((c) => { if (!cols.includes(c)) cols.push(c); });
-    $("#oGrid").innerHTML = `<table class="ogrid"><tr><th>${t("pos")}</th><th>${t("template")}</th>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}<th></th></tr>
-      ${rows.map((r, i) => `<tr><td><input data-r="${i}" data-c="__pos" value="${esc(r.pos)}" style="width:80px" aria-label="${t("pos")}"></td>
-        <td><select data-r="${i}" data-c="__tpl" aria-label="${t("template")}">${tplOptsRow(r.tpl)}</select></td>
-        ${cols.map((c) => cell(r, i, c)).join("")}
-        <td>${rows.length > 1 ? `<button type="button" class="small icon odelrow" data-r="${i}" title="${t("delRow")}" aria-label="${t("delRow")}">×</button>` : ""}</td></tr>`).join("")}
-      <tr><td colspan="${cols.length + 3}"><button type="button" id="oAdd" class="small icon" title="${t("addRow")}" aria-label="${t("addRow")}">+</button></td></tr></table>
+    $("#oGrid").innerHTML = `<div class="ogrid">
+      ${rows.map((r, i) => `<div class="opos">
+          <label><span>${t("pos")}</span><input data-r="${i}" data-c="__pos" value="${esc(r.pos)}"></label>
+          <label><span>${t("template")}</span><select data-r="${i}" data-c="__tpl">${tplOptsRow(r.tpl)}</select></label>
+          ${cols.map((c) => cell(r, i, c)).join("")}
+          ${rows.length > 1 ? `<button type="button" class="small icon odelrow" data-r="${i}" title="${t("delRow")}" aria-label="${t("delRow")}">×</button>` : ""}</div>`).join("")}
+      <button type="button" id="oAdd" class="small icon" title="${t("addRow")}" aria-label="${t("addRow")}">+</button></div>
       ${cols.map((c, i) => (choiceOf[c] ? `<datalist id="och-${i}">${choiceOf[c].map((u) => `<option value="${esc(u)}">`).join("")}</datalist>` : "")).join("")}`;
   };
   $("#oGrid").onclick = (e) => {
@@ -3157,7 +3161,10 @@ async function viewOrders() {
     if (add) {
       const last = rows[rows.length - 1];
       rows.push({ pos: nextPos(last.pos.trim()), tpl: last.tpl, values: {} });
-    } else rows.splice(Number(del.dataset.r), 1);
+    } else {
+      rows.splice(Number(del.dataset.r), 1);
+      $("#oGrid").innerHTML = "";  // read already: grid() must not read the old fields into the shifted rows
+    }
     grid();
     if (add) {  // straight on with the new row's first value
       const inp = document.querySelector(`#oGrid input[data-r="${rows.length - 1}"]:not([data-c="__pos"])`)

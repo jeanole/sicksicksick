@@ -195,10 +195,24 @@ dialog .row { flex-wrap:wrap; }
 dialog .row.oform { justify-content:flex-start; margin-top:12px; }  /* not right-aligned like the button rows */
 .oform label { display:flex; flex-direction:column; gap:4px; flex:1 1 200px; }
 .oform label > input, .oform label > select { width:100%; box-sizing:border-box; }
-/* New order grid: Pos. and Vorlage as narrow as they need, the value columns share the rest. */
-.ogrid th:nth-child(1), .ogrid th:nth-child(2) { width:1%; white-space:nowrap; }
-.ogrid input:not([data-c="__pos"]) { width:9em; min-width:6em; box-sizing:border-box; }
+/* New order window: as wide as the screen allows (up to 1600px), as tall as it needs up to the
+   screen; the positions scroll between the order head and the buttons, which stay in view. */
+dialog.wide.odlg { width:min(1600px, 96vw); max-height:94vh; }
+dialog.odlg[open] { display:flex; flex-direction:column; }
+dialog.odlg > * { flex:0 0 auto; }
+dialog.odlg > .dlgscroll { flex:1 1 auto; min-height:0; max-height:none; overflow-y:auto; overflow-x:hidden; }
+/* Positions: one block each, Pos., Vorlage and the value fields wrapped in columns of equal width
+   (same order in every block, so the positions line up), never scrolled sideways. */
+.ogrid { display:flex; flex-direction:column; gap:10px; }
+.ogrid .opos { display:grid; grid-template-columns:repeat(auto-fill, minmax(9.5em, 1fr)); gap:8px 10px;
+  border:1px solid var(--rule); border-radius:4px; background:var(--white); padding:10px 12px 12px; }
+.ogrid label { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.ogrid label > span { color:var(--muted); font-weight:600; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ogrid label > input, .ogrid label > select { width:100%; min-width:0; }
+.ogrid label.unused > span { opacity:.7; }
 .ogrid input:disabled { background:var(--hover); color:var(--muted); border-style:dashed; cursor:not-allowed; }
+.ogrid .odelrow { justify-self:end; align-self:end; }
+.ogrid #oAdd { align-self:flex-start; }
 /* Orders list: one block per order, its own columns, values edited in place. */
 .oblock { margin:0 0 14px; border:1px solid var(--rule); border-radius:4px; background:var(--white); }
 .oblock .ohead2 { padding:10px 12px; border-bottom:1px solid var(--rule); }
