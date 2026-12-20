@@ -1032,6 +1032,16 @@ SHIFT_AGREE_PX = 1.5      # patches that agree on the shift within this many pix
 SHIFT_TEXTURE_MIN = 2.5   # a patch plainer than this (grey levels, standard deviation) has nothing to recognise
 
 
+def turned_over(part: Dict) -> Dict:
+    """How a part compares with itself turned by 180 degrees: {"rms_mm": how far the outlines stay
+    apart, "round": no direction at all}."""
+    pts = np.asarray(part["points"], dtype=np.float64)
+    far = np.hypot(*(pts - pts.mean(axis=0)).T)
+    c = np.array([part["cx"], part["cy"]])
+    _d, _t, e = _fit_outlines(pts, pts, 180.0, c - _turned(c[None, :], 180.0, (0.0, 0.0))[0])
+    return {"rms_mm": float(e), "round": bool(far.max() < 1.1 * far.min())}
+
+
 def picture_shift(reference: np.ndarray, frame: np.ndarray) -> Dict:
     """How far the whole picture has moved against REFERENCE (an earlier one from the same camera):
     {"dx", "dy", "px" (pixels), "sure": most of the picture agrees on it, "patches": how many did,

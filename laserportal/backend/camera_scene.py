@@ -63,6 +63,7 @@ class Scene:
         self.red_partial = False                  # True: each picture catches one side of the frame in turn (a galvo
                                                   # slower than the exposure), not the whole outline
         self.focus_lights = True
+        self._turn_no = 0                         # the demo's next part: how many since the shape changed
         self.height_mm = 0.0                      # set by the column (the head too low = surface too high)
         self.gauge_mm = 0.0                       # a gauge block laid on the part
         # On the housing the dots move apart alike, seen from a camera that does not move with them.
@@ -169,7 +170,15 @@ class Scene:
                 w, h = (self.plate["w"], self.plate["h"]) if self.plate and self.shape is None else self._plate_size or (50.0, 20.0)
                 self.place_plate(w, h)
             else:
-                self.place_part(make())
+                if action == "next_shape":
+                    self._turn_no = 0
+                    self.place_part(make())
+                else:   # further away each time and turned: a little, then right round (the guided check asks for it)
+                    self._turn_no += 1
+                    side = -1 if self.plate and self.plate["cx"] > 0 else 1   # across from where it lies now
+                    turn = (0, 30, 180)[(self._turn_no - 1) % 3]
+                    self.place_part(make(), side * self.rng.uniform(0.12, 0.16) * self.field[0], None,
+                                    turn + self.rng.uniform(-6, 6))
         else:
             raise ValueError("unknown action %r" % action)
         return self.demo_state()

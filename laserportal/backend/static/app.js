@@ -1019,6 +1019,10 @@ const DE_MESSAGES = [
   [/^the DLL did not draw the layout as laid out: it is not used$/, "Der Laser hat das Layout nicht so gezeichnet wie vorgegeben. Die Datei wird nicht verwendet."],
   [/^camera: the end of the part's handle is not clearly seen against the table$/, "Kamera: das Ende des Griffs hebt sich nicht klar vom Untergrund ab."],
   [/^camera: the end of the part's handle is not in the picture$/, "Kamera: das Ende des Griffs ist nicht im Bild."],
+  [/^camera: no part is taught for template (.+) yet$/, "Kamera: für Vorlage $1 ist noch kein Teil eingelernt."],
+  [/^camera: align onto the part first$/, "Kamera: zuerst auf das Teil ausrichten."],
+  [/^camera: the frame was moved since: align onto the part again$/, "Kamera: der Rahmen wurde seitdem verschoben: noch einmal ausrichten."],
+  [/^camera: the part lies as before: put it down differently$/, "Kamera: das Teil liegt wie vorher: anders hinlegen."],
   [/^camera: the layout does not fit on this part's handle \(([\d.]+) mm wide\): it would stick out by ([\d.]+) mm$/, "Kamera: das Layout passt nicht auf den Griff ($1 mm breit): es stünde $2 mm über."],
   [/^camera: not calibrated yet.*$/, "Kamera: noch nicht eingemessen (Station → Kamera → Einmessen)."],
   [/^camera: the picture is (\d+) x (\d+) now but was (\d+) x (\d+) when calibrated.*$/, "Kamera: das Bild hat jetzt $1 × $2 Pixel, beim Einmessen waren es $3 × $4: neu einmessen."],
@@ -2262,7 +2266,11 @@ Object.assign(T.de, {
   placeTitle: "Platzierung auf dem Teil", placeWait: "Hände aus dem Bild, die Kamera sucht das Teil …", placeGuide: "Teil wie gestrichelt einlegen, dann ausrichten.", placeUnchecked: "Berechnet aus der Ausrichtung, noch nicht mit dem Rotlicht gemessen.",
   placeOk: "Mit Rotlicht gemessen: {mm} mm / {deg}° neben dem Soll.", placeOff: "Nicht am Soll: {mm} mm / {deg}° daneben.",
   placeOver: "Das Layout steht {mm} mm über das Teil hinaus.", placeTurn: "Leserichtung der Texte nicht bekannt.",
-  camTeach3: "Zur Probe das Teil anders hinlegen.", camWhich: "Teil erkennen",
+  ckTitle: "Prüfen", ckShift: "Teil ein Stück verschieben.", ckTurn: "Teil ein wenig drehen (etwa 30°).",
+  ckRound: "Teil andersherum hinlegen.", ckAgain: "Teil an eine andere Stelle legen.", ckGo: "Ausrichten und prüfen",
+  ckAsk: "Sitzt die Markierung richtig auf dem Teil?", ckYes: "Ja", ckNo: "Nein", ckSame: "Zu nah an einer früheren Lage.",
+  ckOff: "Nicht genau genug ausgerichtet: noch einmal.", ckWrong: "Rahmen mit den Pfeilen richtig hinlegen, dann neu einlernen.",
+  ckDone: "In {n} Lagen geprüft.", camWhich: "Teil erkennen",
   camWhichIs: "Erkannt: Teil der Vorlage {t}.", camWhichOther: "Geladen ist aber {t}.",
   camWhichNone: "Keines der eingelernten Teile.", camWhichUnsure: "Nicht eindeutig: passt zu {a}.",
   camAlike: "Achtung: sieht aus wie das Teil von {a}.",
@@ -2352,7 +2360,11 @@ Object.assign(T.en, {
   placeTitle: "Placement on the part", placeWait: "Hands out of the picture, the camera is looking for the part …", placeGuide: "Lay the part as the dashed line shows, then align.", placeUnchecked: "Computed from the alignment, not yet measured with the red light.",
   placeOk: "Measured with the red light: {mm} mm / {deg}° off target.", placeOff: "Not on target: {mm} mm / {deg}° off.",
   placeOver: "The layout sticks out of the part by {mm} mm.", placeTurn: "Which way the texts read is not known.",
-  camTeach3: "To try it, put the part down differently.", camWhich: "Recognise the part",
+  ckTitle: "Check", ckShift: "Move the part a little way.", ckTurn: "Turn the part a little (about 30°).",
+  ckRound: "Put the part down the other way round.", ckAgain: "Put the part in another place.", ckGo: "Align and check",
+  ckAsk: "Does the marking sit right on the part?", ckYes: "Yes", ckNo: "No", ckSame: "Too close to an earlier place.",
+  ckOff: "Not aligned closely enough: once more.", ckWrong: "Put the frame right with the arrows, then teach again.",
+  ckDone: "Checked in {n} places.", camWhich: "Recognise the part",
   camWhichIs: "Recognised: the part of template {t}.", camWhichOther: "But {t} is loaded.",
   camWhichNone: "None of the taught parts.", camWhichUnsure: "Not clear: it fits {a}.",
   camAlike: "Careful: it looks like the part of {a}.",
@@ -2535,6 +2547,9 @@ function placeShapes(p) {
         textLength="${w.toFixed(1)}" lengthAdjust="spacingAndGlyphs" stroke-width="${(h * 0.12).toFixed(2)}">${esc(x.v)}</text>`;
     }).join("")).join("") + `<polygon class="lf${p.over_mm > 0.3 ? " bad" : ""}" points="${pts(p.frame)}"/>`;
 }
+// The picture's piece round the layout, with the layout on it, for an <svg>.
+const placeBoxOf = (p) => p.crop.join(" ");
+const placeInner = (p) => `<image href="data:image/jpeg;base64,${p.jpg}" x="${p.crop[0]}" y="${p.crop[1]}" width="${p.crop[2]}" height="${p.crop[3]}" preserveAspectRatio="none"/>${placeShapes(p)}`;
 function placeNote(p) {
   if (p.over_mm > 0.3) return [tf("placeOver", { mm: fmt1(p.over_mm) }), "bad"];
   if (!p.checked) return [t(p.guide && p.guide.length ? "placeGuide" : "placeUnchecked"), "warnish"];
@@ -2557,9 +2572,8 @@ function placeDraw(el, err) {
     return;
   }
   if (!ok) { sv.classList.add("old"); return; }   // the alignment has just changed: the new one is on its way
-  const [x, y, w, h] = place.crop;
-  sv.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
-  sv.innerHTML = `<image href="data:image/jpeg;base64,${place.jpg}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="none"/>${placeShapes(place)}`;
+  sv.setAttribute("viewBox", placeBoxOf(place));
+  sv.innerHTML = placeInner(place);
   sv.toggleAttribute("hidden", false);   // an SVG element has no .hidden property
   sv.classList.remove("old");
   placeNoteDraw(el);
@@ -2662,8 +2676,9 @@ function camAlignHtml() {
       <p class="small-text" id="camTeachState"></p>
       <ol class="small-text"><li>${t("camTeach1")} <button type="button" id="camEmpty" class="small">${t("camEmpty")}</button></li>
         <li>${t("camTeach2")} <button type="button" id="camShape" class="small">${t("camShape")}</button> <button type="button" id="camHandle" class="small">${t("camHandle")}</button></li>
-        <li>${t("camTeach3")} <button type="button" id="camWhich" class="small">${t("camWhich")}</button></li></ol>
-      <div class="row camrow"><button type="button" id="camUnteach" class="small">${t("camUnteach")}</button></div>
+        <li id="camCheck" role="status"></li></ol>
+      <div class="row camrow"><button type="button" id="camWhich" class="small">${t("camWhich")}</button>
+        <button type="button" id="camUnteach" class="small">${t("camUnteach")}</button></div>
       ${demoHandHtml(["part", "next_part", "next_shape"])}</details>` : ""}</div>`;
 }
 // The demo's drawn camera has no hands: buttons for what the operator does on the machine.
@@ -2713,6 +2728,44 @@ function bindCamAlign() {
     : tf("camTaught", { t: r.template, x: fmtSigned(r.target.ox, 2), y: fmtSigned(r.target.oy, 2), a: fmtSigned(r.target.angle, 2) })), 7000);
   // What was taught for the loaded job's template, under "Teach a part".
   let teaching = null;
+  // Step 3: the part is put down differently, aligned onto, and the operator says whether it is right.
+  // ASKED: the placement to answer for. SAY: why this place did not count.
+  const checkDraw = (asked, say) => {
+    const el = $("#camCheck"), c = teaching && teaching.target && teaching.target.check;
+    if (!el) return;
+    const next = c && c.steps.find((s) => !c.done.includes(s));
+    const what = { shift: "ckShift", turn: "ckTurn", round: "ckRound", again: "ckAgain" };
+    el.className = c ? "" : "muted";
+    el.innerHTML = !c ? t("ckTitle") : !next ? `<b class="ckdone">✓ ${tf("ckDone", { n: c.steps.length })}</b>`
+      : asked ? `<b>${t("ckAsk")}</b>${asked.jpg ? `<svg viewBox="${placeBoxOf(asked)}">${placeInner(asked)}</svg>` : ""} <button type="button" class="small primary" data-ck="yes">${t("ckYes")}</button>
+          <button type="button" class="small" data-ck="no">${t("ckNo")}</button>`
+        : `${t("ckTitle")} ${c.done.length + 1}/${c.steps.length}: ${say ? `<span class="warnish">${esc(say)}</span> ` : ""}<b>${t(what[next])}</b>
+          <button type="button" class="small" data-ck="go">${t("ckGo")}</button>`;
+    const on = (k, f) => { const b = el.querySelector(`[data-ck="${k}"]`); if (b) b.onclick = run(f); };
+    on("go", async () => {
+      const r = $("#camResult");
+      r.textContent = "…"; r.className = "camresult";
+      const b = el.querySelector("[data-ck=go]");
+      b.disabled = true; b.textContent = "…";
+      let m;
+      try { m = await api("POST", "/api/camera/teach-check"); } catch (e) { r.textContent = ""; checkDraw(); throw e; }
+      show(m);
+      const p = m.check.step ? await api("GET", "/api/camera/placement").catch(() => ({})) : null;
+      checkDraw(p, p ? "" : t(m.ok ? "ckSame" : "ckOff"));
+      if (p) $("#camCheck").scrollIntoView({ block: "nearest" });
+    });
+    const answer = (good) => async () => {
+      try { teaching = await api("POST", "/api/camera/teach-check/answer", { good }); } catch (e) { checkDraw(); throw e; }
+      checkDraw();
+      if (good) return;
+      el.innerHTML = `<span class="warnish">${t("ckWrong")}</span>`;   // until it is taught again
+      const r = $("#camResult");
+      r.textContent = t("ckWrong"); r.className = "camresult warnish";
+      $("#alDlg").scrollTop = 0;   // to the picture and the arrows
+    };
+    on("yes", answer(true));
+    on("no", answer(false));
+  };
   const teachState = async () => {
     try { teaching = await api("GET", "/api/camera/teaching"); } catch (e) { return; }
     const el = $("#camTeachState"), g = teaching.target, p = teaching.plate, e = teaching.empty;
@@ -2725,6 +2778,7 @@ function bindCamAlign() {
       : e.shared ? tf("camStEmptyShared", { at: fmtTime(e.at), t: e.from || "?" }) : tf("camStEmpty", { at: fmtTime(e.at) }));
     $("#camShape").disabled = $("#camHandle").disabled = !e;
     $("#camUnteach").disabled = !g && !e;
+    checkDraw();
   };
   const after = async () => { await loadCam(); camDraw(v); await teachState(); };
   $("#camTeach").onclick = run(async () => {

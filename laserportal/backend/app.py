@@ -1062,6 +1062,18 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         shape = (body or {}).get("shape")
         return cam_station().teach(user, None if shape is None else bool(shape), bool((body or {}).get("handle")))
 
+    @app.post("/api/camera/teach-check")
+    def camera_teach_check(user: Dict = Depends(station_operator)):
+        """Aligns onto the taught part, put down differently, for the operator to say whether it is right."""
+        return cam_station().check_teaching(user)
+
+    @app.post("/api/camera/teach-check/answer")
+    def camera_teach_answer(body: Dict = Body(...), user: Dict = Depends(station_operator)):
+        """{"good": true | false}: whether the layout sat right where teach-check put it."""
+        if not isinstance(body.get("good"), bool):
+            raise PortalError(422, "good must be true or false")
+        return cam_station().answer_check(body["good"], user)
+
     @app.delete("/api/camera/target")
     def camera_untarget(template: str, user: Dict = Depends(station_operator)):
         return cam_station().forget_target(template, user)

@@ -432,3 +432,81 @@ def test_a_handle_is_found_by_the_table_s_grain_beside_an_arm(light, arm):
         V.handle_like(empty, empty, h, (120.0, 80.0), 16.0, 60.0, 50.0)          # nothing there
     with pytest.raises(V.VisionError):
         V.handle_like(seen, empty, h, (120.0, 80.0), 30.0, 60.0, 50.0)           # another width
+
+
+def tried(c, good=True):
+    """One place of the guided check: (what it answered, the answer's response)."""
+    r = c.post("/api/camera/teach-check")
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    return r.json()["check"]["step"], c.post("/api/camera/teach-check/answer", json={"good": good})
+
+
+def test_what_was_taught_is_tried_out_in_three_places(fixed_env):
+    c, sc = login(fixed_env["client"]), fixed_env["scene"]
+    load_first(fixed_env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    assert c.post("/api/camera/teach-check").status_code == 409                 # nothing taught
+    taught_paddle(fixed_env, c)
+    check = lambda: c.get("/api/camera/teaching").json()["target"]["check"]  # noqa: E731
+    assert check() == {"steps": ["shift", "turn", "round"], "done": []}
+    step, r = tried(c)                                                          # not moved at all
+    assert step is None and r.status_code == 409 and "as before" in r.json()["error"]
+    sc.place_part(paddle(14, 18, 52), -12, 8, 8)
+    assert c.post("/api/camera/teach-check/answer", json={"good": True}).status_code == 409   # nothing to answer
+    step, r = tried(c)
+    assert step == "shift" and r.status_code == 200 and r.json()["target"]["check"]["done"] == ["shift"]
+    assert tried(c)[0] is None                                                  # the same place counts once
+    sc.place_part(paddle(14, 18, 52), 22, -20, 150)
+    assert tried(c)[1].json()["target"]["check"]["done"] == ["shift", "round"]
+    sc.place_part(paddle(14, 18, 52), -20, -10, 40)
+    assert c.post("/api/camera/teach-check").json()["check"]["step"] == "turn"
+    c.post("/api/align", json={"dx": 0.0})                                      # moved by hand: not what was measured
+    r = c.post("/api/camera/teach-check/answer", json={"good": True})
+    assert r.status_code == 409 and "moved since" in r.json()["error"]
+    assert tried(c)[1].json()["target"]["check"]["done"] == ["shift", "turn", "round"]
+    assert tried(c, good=False)[1].json()["target"]["check"]["done"] == []      # wrong: all of it again
+    assert c.post("/api/camera/teach-check/answer", json={"good": "yes"}).status_code == 422
+
+
+@pytest.mark.parametrize("shape,steps", [
+    ([[-26, -12], [26, -12], [26, 4], [0, 12], [-26, 12]], ["shift", "turn", "round"]),
+    ([[-28, -8], [28, -8], [28, 8], [-28, 8]], ["shift", "turn"]),
+    ([[16 * math.cos(a / 20 * math.pi), 16 * math.sin(a / 20 * math.pi)] for a in range(40)], ["shift", "again"])])
+def test_only_turns_that_show_are_asked_for(fixed_env, shape, steps):
+    c, sc = login(fixed_env["client"]), fixed_env["scene"]
+    load_first(fixed_env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    sc.place_part(shape, -5, 2, 5)
+    c.post("/api/align", json={"dx": -5.0, "dy": 1.0, "angle": 5.0})
+    r = c.post("/api/camera/teach", json={"shape": True})
+    assert r.status_code == 200 and r.json()["target"]["check"] == {"steps": steps, "done": []}, r.text
+    sc.place_part(shape, 12, 2, 5)
+    assert tried(c)[0] == "shift"
+    if "again" in steps:
+        sc.place_part(shape, -5, 18, 5)
+        assert tried(c)[1].json()["target"]["check"]["done"] == steps
+
+
+def test_a_place_counts_without_knowing_where_it_was_taught():
+    from laserportal.backend.camera_station import CameraStation as C
+    old = {"kind": "handle"}                                                    # a supplied template
+    assert C._check_step(old, [0, 0, 0]) == "shift"
+    old["checks"] = [{"step": "shift", "pose": [0, 0, 0]}]
+    assert [C._check_step(old, p) for p in ([2, 0, 5], [2, 0, 30], [2, 0, -170], [15, 0, 0])] == [None, "turn", "round", None]
+
+
+def test_the_demos_next_part_can_answer_every_step_of_the_check():
+    """The demo's button stands for the operator's hands: move, turn, turn right round."""
+    from laserportal.backend import camera_station as CS
+
+    for _ in range(20):
+        scene = Scene(lambda: {"job": None}, field=(120.0, 80.0))
+        scene.demo("next_shape")
+        was, seen = dict(scene.plate), []
+        for _n in range(3):
+            scene.demo("next_part")
+            seen.append((math.hypot(scene.plate["cx"] - was["cx"], scene.plate["cy"] - was["cy"]),
+                         abs((scene.plate["angle"] - was["angle"] + 180.0) % 360.0 - 180.0)))
+        assert seen[0][0] >= CS.CHECK_MOVED_MM and seen[1][1] >= 10.0 and seen[2][1] >= CS.CHECK_ROUND_DEG, seen

@@ -58,7 +58,9 @@ Auftrag unter *Versuche*.
 **Teile, die keine Platte sind** (Rohre, Kondensatgefäße, runde Teile) lernt die Kamera einmal je
 Vorlage, im Fenster *Ausrichten* unter **Teil einlernen**: 1. Teil herausnehmen (die Vorrichtung bleibt
 drin), **Leeres Feld aufnehmen**. 2. Teil einlegen, den Rahmen mit den Pfeilen genau hinlegen, **Teil
-einlernen**. Danach findet **Automatisch ausrichten** jedes Teil dieser Vorlage an seinem Umriss. Liegt
+einlernen**. 3. **Prüfen**: das Teil so hinlegen, wie dort steht (verschieben, drehen, andersherum), **Ausrichten
+und prüfen**, und sagen, ob die Markierung richtig sitzt. Bei **Nein**: Rahmen richtig hinlegen und neu einlernen.
+Danach findet **Automatisch ausrichten** jedes Teil dieser Vorlage an seinem Umriss. Liegt
 etwas anderes im Feld, sagt die Kamera das und verschiebt nichts. Ein Rohr sieht um 180° gedreht gleich
 aus: das Teil ungefähr so einlegen wie beim Einlernen (höchstens 45° gedreht). Ein Teil, das nur auf eine
 Art passt, darf beliebig gedreht liegen. Ein anderes Teil braucht seine eigene Vorlage und wird dort
@@ -410,7 +412,9 @@ photo; it is kept with the job under *Attempts*.
 
 **Parts that are no plate** (pipes, condensate pots, round parts) are taught once per template, in the
 *Align* window under **Teach a part**: 1. take the part out (the jig stays in), **Take the empty
-field**. 2. Put the part in, place the frame exactly with the arrows, **Teach the part**. After that
+field**. 2. Put the part in, place the frame exactly with the arrows, **Teach the part**. 3. **Check**: put the
+part down as it says there (move it, turn it, the other way round), **Align and check**, and say whether the
+marking sits right. If **No**: put the frame right and teach again. After that
 **Align automatically** finds every part of this template by its outline. If something else lies in
 the field the camera says so and moves nothing. A pipe looks the same turned by 180°: put the part in
 roughly as it was taught (turned by 45° at most). A part that fits one way only may lie any way round.

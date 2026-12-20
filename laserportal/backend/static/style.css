@@ -347,17 +347,17 @@ dialog .row.camrow { justify-content:flex-start; margin-top:12px; }
 #placeBox { margin:14px 0; }
 .placehead { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; justify-content:space-between; margin:0 0 6px; }
 #placeBox h3 { margin:0; }
-#placeBox svg { display:block; width:100%; height:auto; background:#16191c; border-radius:4px; }
+:is(#placeBox, #camCheck) svg { display:block; width:100%; height:auto; background:#16191c; border-radius:4px; }
 #placeBox svg[hidden] { display:none; }
 #placeBox svg.old { opacity:.45; }
 .lt { fill:#0b3bd6; stroke:#fff; stroke-opacity:.75; paint-order:stroke; font-family:Arial, sans-serif; font-weight:600; }
-#placeBox polygon, #placeBox polyline, .camov .ly { fill:none; vector-effect:non-scaling-stroke; }
-#placeBox .ly, .camov .ly { stroke:#0b3bd6; stroke-width:1.5; }
-#placeBox .lb, .camov .lb { stroke:#0b3bd6; stroke-width:1.5; stroke-dasharray:3 3; }
-#placeBox .gd, .camov .gd { stroke:#35d07f; stroke-width:3; stroke-dasharray:10 6; fill:none; vector-effect:non-scaling-stroke; }
-#placeBox .lf, .camov .lf { stroke:#0b3bd6; stroke-width:2; }
-#placeBox .lf.bad, .camov .lf.bad { stroke:#e02818; stroke-width:3; }
-#placeBox .pl { stroke:#35d07f; stroke-width:2; }
+:is(#placeBox, #camCheck) polygon, :is(#placeBox, #camCheck) polyline, .camov .ly { fill:none; vector-effect:non-scaling-stroke; }
+:is(#placeBox, #camCheck) .ly, .camov .ly { stroke:#0b3bd6; stroke-width:1.5; }
+:is(#placeBox, #camCheck) .lb, .camov .lb { stroke:#0b3bd6; stroke-width:1.5; stroke-dasharray:3 3; }
+:is(#placeBox, #camCheck) .gd, .camov .gd { stroke:#35d07f; stroke-width:3; stroke-dasharray:10 6; fill:none; vector-effect:non-scaling-stroke; }
+:is(#placeBox, #camCheck) .lf, .camov .lf { stroke:#0b3bd6; stroke-width:2; }
+:is(#placeBox, #camCheck) .lf.bad, .camov .lf.bad { stroke:#e02818; stroke-width:3; }
+:is(#placeBox, #camCheck) .pl { stroke:#35d07f; stroke-width:2; }
 .camteach { margin-top:14px; border-top:1px solid var(--line, #d5d9dd); padding-top:10px; }
 .camteach > summary { cursor:pointer; font-weight:600; }
 .camteach ol { padding-left:22px; margin:8px 0; }
@@ -575,3 +575,6 @@ table.vars input:not([type=checkbox]) { width:100%; min-width:90px; }
 .edtable .edOpts input:not([type=checkbox]) { width:150px !important; min-height:34px; }
 .edtable .edOpts label > span { display:flex; align-items:center; gap:6px; }
 .edtable .edOpts input[type=checkbox] { width:18px; height:18px; }
+#camCheck svg { max-width:420px; margin:8px 0; }
+#camCheck .warnish { color:#8a5a00; font-weight:600; }
+.ckdone { color:#1b6e3c; }

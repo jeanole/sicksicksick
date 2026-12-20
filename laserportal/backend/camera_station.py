@@ -111,6 +111,13 @@ HANDLE_ROOM_MM = 0.3       # the frame may stick out of the handle by this much 
 FRAME_LIKE_MM = 1.0        # another file than the part was taught with: its frame must be this near to that one's size
 SHAPE_MAX_RMS_MM = 1.5     # outlines further apart than this are not the taught part
 SHAPE_AREA = (0.7, 1.4)    # ... nor is one this much smaller or larger
+# Trying out what was taught: the part is put down differently, the laser aligns, the operator says whether
+# it sits right. Each place must differ from the taught one and from those tried before.
+CHECK_MOVED_MM, CHECK_TURNED_DEG, CHECK_ROUND_DEG = 10.0, 20.0, 120.0
+CHECK_STEPS = {"any": ("shift", "turn", "round"),   # shows which way round it lies
+               "some": ("shift", "turn"),           # looks the same turned half way (a pipe)
+               "none": ("shift", "again")}          # round: turning it shows nothing
+ONE_WAY_CLEAR_MM = 0.8   # outlines this far apart when turned by 180 degrees: surely no even shape
 NOT_STORED_IN_LOG = ("h", "points", "ref", "jpg", "objects")   # too long for the change log
 MOUNTS = ("housing", "head")
 MOVED_PX = 2.0             # the picture moved further than this since calibrating: the camera was moved
@@ -161,6 +168,7 @@ class CameraStation:
         self._busy = threading.Lock()
         self.last: Optional[Dict] = None   # the last measurement, for the overlay of the live view
         self._seen: Optional[Tuple] = None   # see _remember
+        self._trial: Optional[Dict] = None   # the place just tried (check_teaching), until it is answered
         self.position: Optional[Dict] = None   # the last check whether the camera was moved (fixed camera)
         self._focus_seen: List[Tuple[float, float]] = []   # (time, mm from focus) of the last readings
         self.gathered: Dict = {}   # how the last pictures of the red light were taken, for the log
@@ -1421,6 +1429,85 @@ class CameraStation:
             self._hands_until = 0.0
             lock.release()
 
+    # -- trying out what was taught ---------------------------------------------------------
+
+    @staticmethod
+    def _check_state(target: Dict) -> Dict:
+        """Which places are to be tried for a taught part, and which were right: {"steps", "done"}."""
+        steps = CHECK_STEPS["any" if target["kind"] == "handle" else target.get("turns") or "some"]
+        done = [c["step"] for c in target.get("checks") or []]
+        return {"steps": list(steps), "done": [s for s in steps if s in done]}
+
+    @classmethod
+    def _check_step(cls, target: Dict, pose: List[float]) -> Optional[str]:
+        """The open step this place answers, the furthest one first. None: it lies about as before."""
+        state, checks = cls._check_state(target), target.get("checks") or []
+        left = [s for s in state["steps"] if s not in state["done"]]
+
+        def apart(q):
+            return ((pose[0] - q[0]) ** 2 + (pose[1] - q[1]) ** 2) ** 0.5, abs((pose[2] - q[2] + 180.0) % 360.0 - 180.0)
+
+        if any(mm < CHECK_MOVED_MM and deg < CHECK_TURNED_DEG for mm, deg in (apart(c["pose"]) for c in checks)):
+            return None
+        ref = target.get("pose") or (checks[0]["pose"] if checks else None)
+        if ref is None:   # taught before this was kept, or a supplied template: the first place tried is the start
+            return left[0] if left else None
+        mm, deg = apart(ref)
+        fits = {"shift": mm >= CHECK_MOVED_MM, "again": mm >= CHECK_MOVED_MM and "shift" in state["done"],
+                "turn": deg >= CHECK_TURNED_DEG,
+                "round": deg >= CHECK_ROUND_DEG}
+        return next((s for s in reversed(left) if fits[s]), None)
+
+    def check_teaching(self, user: Optional[Dict] = None) -> Dict:
+        """Align onto the taught part as it lies now, for the operator to say whether that is right
+        (answer_check). The measurement, with "check": {"step": what this place answers or None,
+        "steps", "done"}."""
+        lock = self._exclusive()
+        try:
+            with self._action("teach-check", by=_uname(user)):
+                self._trial = None
+                t = self._template(self._loaded())
+                target = self.target(t["name"])
+                if not target or target.get("kind") not in TAUGHT_PARTS:
+                    raise PortalError(409, "camera: no part is taught for template %s yet" % t["name"])
+                self._hands_until = time.monotonic() + self._hands_wait_s
+                m = self._auto_align_body(user)
+                pose = [m["outline"][k] for k in ("cx", "cy", "angle")]
+                step = self._check_step(target, pose) if m["ok"] else None
+                self._trial = {"m": m, "pose": pose, "step": step, "template": t["name"], "taught": target.get("at")}
+                self._log("frame at %s mm, %s°: %s", _xy(*pose[:2]), _f(pose[2]), step or "no new place")
+                return dict(m, check=dict(self._check_state(target), step=step))
+        finally:
+            self._hands_until = 0.0
+            lock.release()
+
+    def answer_check(self, good: bool, user: Optional[Dict] = None) -> Dict:
+        """The operator's answer to check_teaching: right is kept with the target; wrong forgets the
+        places that were right, since the part has to be taught again."""
+        lock = self._exclusive()
+        try:
+            with self._action("teach-check-answer", by=_uname(user), good=good):
+                trial, self._trial = self._trial, None
+                target = self.target(trial["template"]) if trial else None
+                if not target or target.get("at") != trial["taught"]:
+                    raise PortalError(409, "camera: align onto the part first")
+                checks = []
+                if good:
+                    job = self._loaded()["job"]
+                    if self.last is not trial["m"] or job["job_id"] != trial["m"]["job_id"] or any(
+                            abs((job["align"].get(k) or 0.0) - trial["m"]["align"][k]) > 0.002 for k in ("dx", "dy", "angle")):
+                        raise PortalError(409, "camera: the frame was moved since: align onto the part again")
+                    if not trial["step"]:
+                        raise PortalError(409, "camera: the part lies as before: put it down differently")
+                    checks = (target.get("checks") or []) + [{"step": trial["step"], "pose": trial["pose"],
+                                                              "off": trial["m"]["off"], "at": time.time(), "by": _uname(user)}]
+                if checks != (target.get("checks") or []):
+                    self._put("target:" + trial["template"], dict(target, checks=checks), user,
+                              note="tried out: right" if good else "tried out: wrong")
+                return self.teaching(trial["template"])
+        finally:
+            lock.release()
+
     def _auto_align_body(self, user: Optional[Dict] = None):
         st = before = self._loaded()
         start = dict(st["job"]["align"])
@@ -1576,7 +1663,9 @@ class CameraStation:
                                   **{k: r(part[k]) for k in ("cx", "cy", "axis", "long", "area_mm2")}},
                           "f": [r(outline["cx"]), r(outline["cy"])],
                           "a": r(a),
+                          "turns": self._turns_seen(part),
                           "clipped": part["clipped"]}
+                target["pose"] = [r(outline["cx"]), r(outline["cy"]), r(a)]
             else:
                 look = self._prepare(st, as_plate=True)
                 try:
@@ -1599,12 +1688,19 @@ class CameraStation:
         self.last = None
         return {"template": t["name"], "target": brief, "alike": self._alike(t["name"], part) if part else []}
 
-    @staticmethod
-    def _target_brief(target: Optional[Dict]) -> Optional[Dict]:
+    def _turns_seen(self, part: Dict) -> str:
+        """What turning this part shows: see CHECK_STEPS."""
+        turned = self._vision().turned_over(part)
+        return "none" if turned["round"] else "any" if turned["rms_mm"] > ONE_WAY_CLEAR_MM else "some"
+
+    @classmethod
+    def _target_brief(cls, target: Optional[Dict]) -> Optional[Dict]:
         if target is None:
             return None
-        out = {k: v for k, v in target.items() if k not in ("ref", "objects")}
+        out = {k: v for k, v in target.items() if k not in ("ref", "objects", "pose", "checks", "turns")}
         out.setdefault("kind", "plate")
+        if out["kind"] in TAUGHT_PARTS:
+            out["check"] = cls._check_state(target)
         if "ref" in target:
             out.update(points=len(target["ref"]["points"]), area_mm2=target["ref"]["area_mm2"], long=target["ref"]["long"])
         return out

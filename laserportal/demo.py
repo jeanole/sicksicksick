@@ -101,17 +101,18 @@ def _demo_camera(portal, ctl, tdir):
     from .backend.camera_scene import Scene, frame_corners, shown_align
     from .backend.camera_station import CameraStation
 
-    boxes = {}  # template file -> the box around its objects, from the mock .ezd (JSON)
+    boxes = {}  # template file -> its objects' names and boxes, from the mock .ezd (JSON)
 
-    def frame_of(template):
+    def frame_of(template, filled):
+        """The box round the layout; FILLED: the texts' sizes with the job's values."""
         if template not in boxes:
             try:
                 with open(os.path.join(tdir, template), "r", encoding="utf-8") as f:
-                    bs = [o["box"] for o in json.load(f).get("objects", []) if o.get("box")]
-                boxes[template] = [min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)]
+                    boxes[template] = [(o.get("name"), o["box"]) for o in json.load(f).get("objects", []) if o.get("box")]
             except (OSError, ValueError, KeyError):
-                boxes[template] = [-15.0, -5.0, 15.0, 5.0]
-        return boxes[template]
+                boxes[template] = []
+        bs = [filled.get(n) or b for n, b in boxes[template]] or [[-15.0, -5.0, 15.0, 5.0]]
+        return [pick(b[i] for b in bs) for i, pick in enumerate((min, min, max, max))]
 
     plates = {}  # job id -> plate size of its template
 
@@ -131,7 +132,7 @@ def _demo_camera(portal, ctl, tdir):
         job = st.get("job")
         if not job:
             return {"job": None}
-        box = frame_of(job["template"])
+        box = frame_of(job["template"], job.get("boxes") or {})
         return {"job": job["job_id"], "red": st["state"] == "Preview", "marking": st["state"] == "Marking",
                 "frames": [frame_corners(box, shown_align(st), (sl["dx"], sl["dy"])) for sl in job["slots"]],
                 "plate": plate_of(job["job_id"]) if len(job["slots"]) == 1 else None}

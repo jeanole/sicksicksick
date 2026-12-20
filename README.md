@@ -582,6 +582,9 @@ parts at a desk, the laser simulated; not on the machine.
   aligned by hand as the template's target (default: centred and parallel).
 - **Parts of any shape** (pipes, vessels, round parts): *Ausrichten → Teil einlernen*. Step 1, the part
   out: *Leeres Feld aufnehmen*. Step 2, one part in and the frame aligned by hand: *Teil einlernen*.
+  Step 3, *Prüfen*: the part is moved, turned and put down the other way round, aligned onto each time, and
+  the operator says whether the marking sits right. Only turns that show on the part are asked for; the
+  answers are kept with the taught part. Step 3 is no condition for marking.
   From then on the camera finds every part of that template by its outline and puts the frame where
   it sat on the taught one. A part that looks the same turned round (pipe, ring) is read in the turn
   nearest to the taught position, at most 45° from it; one that fits one way only may lie any way round.
@@ -688,6 +691,7 @@ afterwards:
 | A handle beside an arm: table and part told apart by the table's grain, whatever the light does; only the taught width and bore hole count | `vision.handle_like`, `CameraStation._handle_in` |
 | Only the station moves the layout; calibrating is for admins; looking is for everyone signed in | `backend/app.py` (`/api/camera/*`) |
 | A part of any shape: what differs from the empty field, laid over the taught outline; another part is refused | `vision.part_outline`, `vision.lay_over`, `CameraStation._prepare` |
+| What was taught is tried out in other places: at least 10 mm, 20° and 120° from the taught one; "no" forgets the places that were right | `CameraStation.check_teaching`, `answer_check`, `vision.turned_over` |
 | Focus from one picture of the two red dots; tells only, switches nothing; refuses while the red light is on | `vision.find_red_dots`, `vision.focus_height`, `CameraStation.focus` |
 | Focus taught with a gauge: dots at focus, dots with the surface a known amount higher | `CameraStation.focus_teach`, `vision.fit_focus` |
 | Teaching parts is for the operator at the station, teaching the focus for admins; reading the focus for everyone | `backend/app.py` |
