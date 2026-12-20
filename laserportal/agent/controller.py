@@ -25,7 +25,7 @@ import shutil
 import threading
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from ..common import ezd_edit
 from ..common import io_signals as io
@@ -34,13 +34,13 @@ from ..common import states as S
 from ..common.preview import layout_svg, values_svg
 from ..common.validation import FieldSpec, validate_fields
 from .driver_host import DIED, HUNG, LOAD_FAILED, NOT_RUNNING
-from .drivers.base import RED_LIGHT_MODES, TEST_TEXTS, Driver, DriverError
+from .drivers.base import RED_LIGHT_MODES, TEST_TEXTS, Driver, DriverError, LaidText
 
 log = logging.getLogger("laserportal.agent")
 
 NO_ALIGN = {"dx": 0.0, "dy": 0.0, "angle": 0.0, "cx": 0.0, "cy": 0.0}
 ALIGN_LIMIT_MM = 50.0   # sanity limits for the alignment nudges
-ALIGN_LIMIT_DEG = 45.0
+ALIGN_LIMIT_DEG = 180.0  # any way round: a part with a handle may lie as it likes
 PLACE_LIMIT_MM = 1000.0  # a plate's place in a run: far beyond any lens field, but finite
 
 # Test burns (Station screen, admins): what may be fired without a template.
@@ -66,6 +66,7 @@ DEFAULT_CALL_TIMEOUT = 30.0
 # A template job (read, import, edit, load) is several DLL calls in a row: it may take this many
 # call timeouts in all before it counts as a hang.
 FILE_JOB_CALLS = 4
+LAID_TOL_MM = 0.3        # a shipped layout's texts must be this near to their places in the saved file
 # Stop that the DLL answers although the mark does not end (lmc1_Mark waiting inside the
 # template's IO Input object): after this long the mark is given up and the driver process ended.
 STOP_ESCALATE_SECONDS = 10.0
@@ -189,6 +190,10 @@ class LoadedJob:
     # Named objects of the file (red light or mark of one object), and the pens its objects use
     # (None = the driver cannot tell).
     objects: List[str] = field(default_factory=list)
+    # Text objects filled for this run -> their real size with the first plate's values, in mm of the
+    # file ([x0, y0, x1, y1]): the file's own texts are longer or shorter than what is marked.
+    boxes: Dict[str, List[float]] = field(default_factory=dict)
+    loaded_at: float = field(default_factory=time.time)
     used_pens: Optional[List[int]] = None
     pen_objects: Dict[int, List[str]] = field(default_factory=dict)  # pen -> named objects using it
     # Fields of fixed width: name -> width mm; their box as loaded (with the file's text), and the
@@ -1118,6 +1123,7 @@ class Controller:
                           for sl in job.slots],
                 "align": dict(job.align), "pens": {k: dict(v) for k, v in job.pens.items()},
                 "pens_off": list(job.pens_off), "objects": list(job.objects),
+                "boxes": {k: list(v) for k, v in job.boxes.items()}, "loaded_at": job.loaded_at,
                 "used_pens": None if job.used_pens is None else list(job.used_pens),
                 "pen_objects": {str(k): list(v) for k, v in job.pen_objects.items()}},
             "pen_adjust": self.pen_adjust,
@@ -1750,6 +1756,108 @@ class Controller:
             raise AgentError(501, str(objects))
         return {"template": template, "objects": [asdict(o) for o in objects]}
 
+    @_serialised
+    def lay_template(self, template: str, texts: List[Dict]) -> Dict:
+        """Write a layout shipped with the program as a new .ezd in the template folder (Idle or Loaded).
+
+        The DLL draws the texts in the font SIC Laser PC is set to; each is scaled to the size it has
+        on the part. What the saved file holds is then checked, not trusted: every text must have its
+        size and place with its sample, and must start at the same point with a shorter text. If not,
+        the file is removed and the differences are the error's detail."""
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{1,80}\.ezd", template):
+            raise AgentError(422, "file name: letters, digits, - and _ only, ending in .ezd")
+        try:
+            laid = [LaidText(**o) for o in texts]
+        except TypeError as e:
+            raise AgentError(422, "texts: %s" % e)
+        if not laid or any(not (o.length > 0 and o.height > 0) or round(o.angle / 90.0, 6) % 1 for o in laid):
+            raise AgentError(422, "texts: each needs a size, and an angle in quarter turns")
+        path = os.path.join(self.template_dir, template)
+        if os.path.exists(path):
+            raise AgentError(409, "%s already exists in the template folder" % template)
+        restore = self._keep_loaded_job()
+        os.makedirs(self.template_dir, exist_ok=True)
+
+        def starts(o: LaidText, b: List[float]) -> Tuple[float, float, float]:
+            """Where a text starts (x, y) and its size across, from its box."""
+            n = round(o.angle / 90.0) % 4
+            return ((b[0], (b[1] + b[3]) / 2, b[3] - b[1]), ((b[0] + b[2]) / 2, b[1], b[2] - b[0]),
+                    (b[2], (b[1] + b[3]) / 2, b[3] - b[1]), ((b[0] + b[2]) / 2, b[3], b[2] - b[0]))[n]
+
+        def work():
+            d = self.driver
+            try:
+                d.new_file()
+                for no in sorted({o.pen for o in laid}):   # as the job before left it, it may be switched off
+                    try:
+                        d.set_pen_disabled(no, False)
+                    except DriverError as e:
+                        if e.code not in (-2, -3):
+                            raise
+                for o in laid:
+                    d.add_text(o.name, o.sample, o.x, o.y, 7, o.pen)  # 7: (x, y) is the middle of its left edge
+                    b = d.entity_box(o.name)
+                    if not b or b[2] - b[0] < 1e-6 or b[3] - b[1] < 1e-6:
+                        raise DriverError("entity_box", -2, "this DLL does not tell the size of a text")
+                    d.scale_entity(o.name, o.x, o.y, o.length / (b[2] - b[0]), o.height / (b[3] - b[1]))
+                    b = d.entity_box(o.name)
+                    d.move_entity(o.name, o.x - b[0], o.y - (b[1] + b[3]) / 2)
+                    if o.angle:
+                        d.rotate_entity(o.name, o.x, o.y, o.angle)
+                    d.set_text(o.name, o.text)
+                d.save_ezd(path)
+                d.load_ezd(path)
+                wrong = []
+                for o in laid:
+                    d.set_text(o.name, o.sample)
+                    b = d.entity_box(o.name)
+                    if not b:
+                        wrong.append("%s: its size is not told" % o.name)
+                        continue
+                    x, y, across = starts(o, b)
+                    along = (b[3] - b[1]) if round(o.angle / 90.0) % 2 else (b[2] - b[0])
+                    off = max(abs(x - o.x), abs(y - o.y), abs(across - o.height), abs(along - o.length))
+                    if len(o.sample) > 3:
+                        d.set_text(o.name, o.sample[:len(o.sample) // 2])
+                        n = round(o.angle / 90.0) % 2   # only along the text: its height depends on the letters
+                        half = d.entity_box(o.name)
+                        off = max(off, abs(starts(o, half)[n] - (o.y if n else o.x))) if half else 1e3
+                    if off > LAID_TOL_MM:
+                        wrong.append("%s: %.2f mm off" % (o.name, off))
+                if wrong:
+                    return AgentError(422, "the DLL did not draw the layout as laid out: it is not used", {"differences": wrong})
+                d.load_ezd(path)
+                res = self._read_loaded()
+                d.load_ezd(path)  # after entities(): no names lent
+                res["curves"] = self._read_curves(template)
+                return res
+            except DriverError as e:
+                if e.code in (-2, -3):  # not supported by this DLL/driver: no fault, the board is fine
+                    return AgentError(501, str(e))
+                if e.code in (15, 17, 18):
+                    return AgentError(422, str(e))
+                raise
+            finally:
+                if restore:
+                    restore()
+
+        def drop():
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+            except OSError as e:
+                log.warning("could not remove %s: %s", template, e)
+
+        try:
+            res = self._dll(work, calls=FILE_JOB_CALLS)
+        except Exception:
+            drop()
+            raise
+        if isinstance(res, AgentError):
+            drop()
+            raise res
+        return {"template": template, **res}
+
     # -- jobs ---------------------------------------------------------------------
 
     def _note_designed(self, job: "LoadedJob") -> None:
@@ -1896,6 +2004,15 @@ class Controller:
                 return {"errors": enc[slots[0]["key"]] if single else enc}
             self._note_designed(job)
             self._set_texts(job, slots[0]["values"])
+            for name in slots[0]["values"]:
+                try:
+                    box = self.driver.entity_box(name)
+                except DriverError as e:
+                    if e.code in (DIED, HUNG, NOT_RUNNING, LOAD_FAILED):
+                        raise
+                    box = None
+                if box:
+                    job.boxes[name] = [round(float(v), 4) for v in box]
             if not (job.align["cx"] or job.align["cy"]):
                 # Rotate about the plate itself, not about the middle of the field.
                 try:

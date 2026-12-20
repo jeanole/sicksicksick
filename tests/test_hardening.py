@@ -211,7 +211,13 @@ def test_bad_field_settings_are_refused_on_save(env):  # noqa: F811
     for bad in ({"charset": "[A-Z"}, {"kind": "barcode"}, {"required": None}, {"max_length": "x"}):
         r = a.put(url, json=[dict({"object_name": "SERIAL"}, **bad)])
         assert r.status_code == 422, (bad, r.text)
-    # A composed value with unbalanced braces may be saved; the screens that read it still work.
+    # A composed value with unbalanced braces is not stored in the version jobs are marked with ...
+    assert a.put(url, json=[{"object_name": "TAG", "source_column": "=FT{tag"}]).status_code == 422
+    now = next(x for x in a.get("/api/templates").json()["templates"] if x["id"] == t["id"])
+    assert now["active"] and all(f["source_column"] != "=FT{tag" for f in now["fields"])
+    # ... but in any other (work in progress); the screens that read it still work.
+    with env["portal"].db.connect() as conn:
+        conn.execute("UPDATE template SET active = 0 WHERE id = ?", (t["id"],))
     assert a.put(url, json=[{"object_name": "TAG", "source_column": "=FT{tag"}]).status_code == 200
     assert a.get("/api/source").status_code == 200
 

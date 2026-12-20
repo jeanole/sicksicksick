@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import random
 import threading
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -54,6 +54,7 @@ class Scene:
         self.rng = random.Random(seed)
         self.plate: Optional[Dict] = None         # {"cx", "cy", "angle", "w", "h"}: where the part really lies
         self.shape: Optional[List] = None         # the part's outline in its own mm (None: a w x h rectangle)
+        self.holes: List = []                     # ... and the round holes through it (outlines in its own mm)
         self.part_in = True                       # False: the operator took the part out (empty field)
         self.marks: List[np.ndarray] = []         # marked frames, as pixel polygons
         # Focus aid: two red pointers that meet in the middle of the field when the surface is at
@@ -119,21 +120,23 @@ class Scene:
                 "angle": self.rng.uniform(-12, 12) if angle is None else angle}
             self.marks = []
             self.shape = None
+            self.holes = []
             self.part_in = True
             return dict(self.plate)
 
     def place_part(self, shape: List, cx: Optional[float] = None, cy: Optional[float] = None,
-                   angle: Optional[float] = None) -> Dict:
-        """A part of any outline (points in its own mm, around its own origin)."""
+                   angle: Optional[float] = None, holes: Sequence = ()) -> Dict:
+        """A part of any outline (points in its own mm, around its own origin). HOLES: (x, y, diameter)."""
         xs, ys = [p[0] for p in shape], [p[1] for p in shape]
         out = self.place_plate(max(xs) - min(xs), max(ys) - min(ys), cx, cy, angle)
         with self._lock:
             self.shape = [list(p) for p in shape]
+            self.holes = [[[x + p[0], y + p[1]] for p in _round(d / 2)] for x, y, d in holes]
         return out
 
-    def _plate_corners(self) -> np.ndarray:
+    def _plate_corners(self, own: Optional[List] = None) -> np.ndarray:
         p = self.plate
-        own = self.shape or [(sx * p["w"] / 2, sy * p["h"] / 2) for sx, sy in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
+        own = own or self.shape or [(sx * p["w"] / 2, sy * p["h"] / 2) for sx, sy in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
         pts = [rotate(x, y, p["angle"]) for x, y in own]
         return np.array([[p["cx"] + x, p["cy"] + y] for x, y in pts])
 
@@ -189,7 +192,8 @@ class Scene:
             z = self.part_z if self.part_in else 0.0   # the red light lands on the part, or on the table
             if self.plate is not None and self.part_in:
                 poly = self._px(self._plate_corners(), z).astype(np.int32)
-                cv2.fillPoly(img, [poly], (188, 190, 186), cv2.LINE_AA)
+                gaps = [self._px(self._plate_corners(g), z).astype(np.int32) for g in self.holes]
+                cv2.fillPoly(img, [poly] + gaps, (188, 190, 186), cv2.LINE_AA)
                 cv2.polylines(img, [poly], True, (120, 120, 120), 1, cv2.LINE_AA)
             frames_px = [self._px(f, z).astype(np.int32) for f in st.get("frames") or []]
             if st.get("marking"):

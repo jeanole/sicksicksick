@@ -456,8 +456,9 @@ table names. Use a read-only database user.
 
 ## Not done yet
 
-- Camera: there is no camera yet, so nothing of it has run on the machine. The check after marking,
-  several plates per run and moving the height by software are not built (design note, parts 4 and 5).
+- Camera: tried with a real camera and real parts at a desk, with the simulated laser; not yet on the
+  machine with its real red light. The check after marking, several plates per run and moving the height by
+  software are not built (design note, parts 4 and 5).
 - The real source database: connection and queries (open question 1).
 - Serial/date objects, barcodes, fonts, board status, field size and test burns use DLL calls
   that have not run on the board yet (`docs/sdk-notes.md`, "Station extras"): the smoke test's
@@ -548,9 +549,9 @@ column's movement (*Richtige Richtung: weiter so* / *Falsche Richtung*). `head`:
 designed first (below); the empty field is per template and at focus height, no check for a moved
 camera, the focus direction from one picture. Design, limits, where to fix
 the camera and what is still open: [`docs/superpowers/specs/2026-12-05-camera-design.md`](docs/superpowers/specs/2026-12-05-camera-design.md).
-**The camera is optional and does not exist yet**: with `camera.source: "off"` (the default) the
-portal is as before and shows none of this. Built and tested against the simulated laser and a drawn
-camera picture (`sickshitserver.exe demo` shows it), not on the machine.
+**The camera is optional**: with `camera.source: "off"` (the default) the portal shows none of this.
+Tested against a drawn camera picture (`sickshitserver.exe demo` shows it) and with a real camera and real
+parts at a desk, the laser simulated; not on the machine.
 
 - **Set up:** `camera.source: "usb"` in the settings (`device` 0 = first camera; *Station → Kamera →
   Kameras suchen* lists them), restart. Needs OpenCV (`pip install ".[camera]"`; the build scripts put
@@ -561,6 +562,18 @@ camera picture (`sickshitserver.exe demo` shows it), not on the machine.
 - **Calibrate** (*Station → Kamera → Einmessen*, admin at the machine, once): the red-light frame of
   the loaded job moves to nine places of the field and the camera notes where it sees it. Nothing is
   lasered. Again after the camera was moved or its picture size changed.
+- **Round parts with a handle** (orifice plates, blanks): taught once with "Auf dem Griff einlernen",
+  the layout keeps its place from the end of the handle on parts of every size. A bore hole near that
+  end is used when there is one. A handle too narrow for the layout is refused.
+- **"Teil erkennen"** says which taught part lies there, by its outline, and whether it is the loaded
+  job's. Two templates that fit alike are both named, none is picked.
+- **Autofocus cameras** focus once when calibrating and are then locked there.
+- **Testing at a desk, without a laser** (`laser.driver: "mock"` with `camera.source: "usb"`, testing only):
+  *Station → Kamera → Messblatt drucken* gives a sheet of markers (A4, print at 100 %); laid in the
+  picture, *Einmessen* calibrates from it instead of from the red light. Take the sheet away, load a job
+  and take the empty field. The simulated laser's red frame is then drawn into the live picture, so
+  finding the part, aligning and teaching run on real pictures. The frame is drawn on the sheet's plane,
+  not on top of a tall part. With a real laser the sheet is not offered and such a calibration is ignored.
 - **Align automatically** (*Ausrichten* window, operator at the machine): red light off, the camera
   finds a rectangle of the template's plate size; red light on, it finds the frame; the alignment is
   moved by what is missing and measured again until it is within `camera.tolerance_mm` /
@@ -571,8 +584,24 @@ camera picture (`sickshitserver.exe demo` shows it), not on the machine.
   out: *Leeres Feld aufnehmen*. Step 2, one part in and the frame aligned by hand: *Teil einlernen*.
   From then on the camera finds every part of that template by its outline and puts the frame where
   it sat on the taught one. A part that looks the same turned round (pipe, ring) is read in the turn
-  nearest to the taught position. Without teaching, the camera looks for a plate of the template's
-  size.
+  nearest to the taught position, at most 45° from it; one that fits one way only may lie any way round.
+  Without teaching, the camera looks for a plate of the template's size.
+- **Round parts with a handle, of any size:** *Auf dem Griff einlernen* keeps the place on the handle (from its end,
+  or its bore hole). The handle may point any way. **An arm in the picture** does not matter (0.8.29): the
+  handle is then found by itself, as the strip of the taught width with the table's grain around it
+  (`vision.handle_like`). Where that fails (an arm over the part, a table without grain) the camera looks
+  again for up to 8 s.
+- **Placement preview:** once a job is loaded and the camera is calibrated, the layout with its values
+  is drawn onto the camera picture where the laser will mark it: above *Markieren* (zoomed in) and in
+  the *Ausrichten* window. It follows every change of the alignment and says whether the place was
+  measured with the red light, how far off it was, and by how much the layout sticks out of the part.
+  It only shows: marking is never blocked by it, nor by a missing camera. Until the place is measured, a
+  dashed outline shows where the part has to lie. *Automatisch ausrichten* is beside the picture. A
+  measurement ends when the part is moved or taken away, or the job is loaded again.
+- **Supplied template** (`laserportal/backend/shipped/*.json`): the Templates screen offers to create
+  *Griffschild*, with its fields and its taught handle. The agent lays the texts out with the DLL, loads the
+  file again and compares every text's place and size; a difference above 0.3 mm refuses it. Not yet tried
+  with the real DLL.
 - **Focus check** (*Fokus prüfen* on the camera card and on Station; its own window, never part of
   aligning): the camera reads the machine's two red focus pointers, which meet on the surface at the
   focus distance, and says twice a second *Kopf 2,4 mm ▲ hoch*, *▼ runter* or *Im Fokus* (within
@@ -631,6 +660,14 @@ afterwards:
 - The focus check (asked twice a second) writes a line only when what it tells the operator changes;
   each reading is at DEBUG. The camera itself: first picture and its size after opening, pictures
   per second when it closes.
+- **Photo after each marking** (`camera.photo_after_mark`, on by default when there is a camera): the
+  camera goes on while the laser marks, and right after the end one full picture is kept with the
+  marking (`backend/photos.py`; a run of several plates has one photo for all). The page after the
+  marking shows it; *Foto* in the list of attempts and in the history opens it
+  (`GET /api/marks/<run>/photo.jpg`). Files `<run>.jpg` in the data folder under `photos`, about 1 MB
+  each, never deleted by the program; none is written below 500 MB of free disk. The nightly copy puts
+  the new ones into one folder `photos` on the share. A camera without a picture is a line in the log
+  and never disturbs the marking.
 - **Pictures** (`camera.keep_pictures`): of an action that was refused, went wrong, did not reach the
   tolerance or found the camera moved, the pictures it looked at (`off`, `on` = all red-light
   pictures at once, `empty`, for the position check `now` and `calibrated`) and a `.json` with its
@@ -647,7 +684,8 @@ afterwards:
 | Red light found by comparing with the picture without it; a bright part counts against its headroom | `backend/vision.py` (`red_rise`) |
 | Pixel → mm from the red light at nine places; a fit worse than 1 mm is refused | `CameraStation.calibrate`, `vision.fit_calibration` |
 | Frame and part compared in one picture; moved, then measured again | `CameraStation.auto_align`, `vision.correction` |
-| A part beyond the alignment's limits: refused, nothing moved | `CameraStation.auto_align` |
+| A part beyond the alignment's limits: refused, nothing moved; further than 45° only when the part shows which way round it lies | `CameraStation.auto_align` |
+| A handle beside an arm: table and part told apart by the table's grain, whatever the light does; only the taught width and bore hole count | `vision.handle_like`, `CameraStation._handle_in` |
 | Only the station moves the layout; calibrating is for admins; looking is for everyone signed in | `backend/app.py` (`/api/camera/*`) |
 | A part of any shape: what differs from the empty field, laid over the taught outline; another part is refused | `vision.part_outline`, `vision.lay_over`, `CameraStation._prepare` |
 | Focus from one picture of the two red dots; tells only, switches nothing; refuses while the red light is on | `vision.find_red_dots`, `vision.focus_height`, `CameraStation.focus` |

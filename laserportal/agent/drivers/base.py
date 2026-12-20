@@ -101,6 +101,22 @@ class TestText:
 
 # The test template: two named text objects whose text is a placeholder, so the portal
 # maps them to the columns tag / dn / pn on its own (README, "Placeholders in the design").
+@dataclass
+class LaidText:
+    """One text object of a layout shipped with the program: starts at (x, y) mm (the middle of its
+    left edge, as it reads), ANGLE degrees turned about that point. Scaled so that SAMPLE is LENGTH x
+    HEIGHT mm in whatever font the DLL uses; TEXT is what the file then holds ("DN {dn}")."""
+    name: str
+    text: str
+    sample: str
+    x: float
+    y: float
+    length: float
+    height: float
+    angle: float = 0.0
+    pen: int = 0
+
+
 TEST_TEXTS = [TestText("TAG", "{tag}", 0.0, 2.0), TestText("DN", "DN{dn} PN{pn}", 0.0, -2.0)]
 
 
@@ -141,6 +157,10 @@ class Driver(abc.ABC):
     def make_test_file(self, path: str, objects: List[TestText]) -> None:
         """Write a new .ezd with these named text objects. Replaces what is loaded."""
         raise DriverError("make_test_file", -3, "this driver cannot create .ezd files")
+
+    def new_file(self) -> None:
+        """An empty layout instead of what is loaded, for add_text and save_ezd."""
+        raise DriverError("new_file", -3, "this driver cannot create .ezd files")
 
     # -- editing the loaded file (template upload, DXF import); all optional -------------
     # Code -2 = this DLL lacks the function, -3 = this driver cannot do it: the board is fine.

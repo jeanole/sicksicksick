@@ -190,6 +190,11 @@ class MockDriver(Driver):
             json.dump(data, f, ensure_ascii=False, indent=1)
         self.load_ezd(path)
 
+    def new_file(self) -> None:
+        self._check("new_file")
+        self._ents, self._texts, self._box, self._curves = [], {}, None, None
+        self._pens, self._pen_mem, self._pen_off = {}, {}, {}
+
     def text_objects(self) -> List[TextObject]:
         self._check("text_objects")
         out, seen = [], set()
@@ -404,10 +409,16 @@ class MockDriver(Driver):
         for e in self._ents:
             if e["name"] == name and e["kind"] == "text" and e["box"]:
                 # Like a left-aligned text in the DLL: as wide as its letters, scale kept.
-                b = e["box"]
+                b, was = e["box"], self._texts[name] or e["text"] or ""
+                turn = round((e.get("angle") or 0.0) / 90.0) % 4
+                if not turn and len(was) > 2 and b[3] - b[1] > 1.2 * (b[2] - b[0]):
+                    turn = 3   # drawn turned, without saying so: reads downwards
+                wide = (b[3] - b[1]) if turn % 2 else (b[2] - b[0])
                 if "char_w" not in e:
-                    e["char_w"] = (b[2] - b[0]) / max(1, len(self._texts[name] or e["text"] or ""))
-                e["box"] = [b[0], b[1], b[0] + max(1, len(value)) * e["char_w"] * e.get("sx", 1.0), b[3]]
+                    e["char_w"] = wide / max(1, len(was)) / e.get("sx", 1.0)
+                n = max(1, len(value)) * e["char_w"] * e.get("sx", 1.0)
+                e["box"] = ([b[0], b[1], b[0] + n, b[3]], [b[0], b[1], b[2], b[1] + n],
+                            [b[2] - n, b[1], b[2], b[3]], [b[0], b[3] - n, b[2], b[3]])[turn]
         self._texts[name] = value
 
     def preview_image(self, width: int = 600, height: int = 400) -> Optional[Tuple[bytes, str]]:

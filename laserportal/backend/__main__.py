@@ -43,15 +43,16 @@ def build_camera(cfg: PortalConfig, portal: Portal, scene=None, picture_dir: Opt
     from .camera_station import CameraStation
 
     c = dict(cfg.camera or {})
-    cam = Camera(source=c.get("source", "off"), device=c.get("device", 0), width=c.get("width", 1280),
-                 height=c.get("height", 720), fps=c.get("fps", 15), rotate=c.get("rotate", 0),
+    cam = Camera(source=c.get("source", "off"), device=c.get("device", 0), width=c.get("width", 3264),
+                 height=c.get("height", 2448), fps=c.get("fps", 15), rotate=c.get("rotate", 0),
                  mirror=c.get("mirror", False), exposure=c.get("exposure"), scene=scene)
     return CameraStation(portal, cam, settle_s=float(c.get("settle_ms", 600)) / 1000.0,
                          tol_mm=float(c.get("tolerance_mm", 0.15)), tol_deg=float(c.get("tolerance_deg", 0.2)),
                          focus_tol_mm=float(c.get("focus_tolerance_mm", 0.5)), mount=c.get("mount", "housing"),
                          picture_dir=picture_dir or os.path.join(os.path.dirname(os.path.abspath(cfg.template_dir)), "logs",
                                                                  "camera"),
-                         keep_pictures=c.get("keep_pictures", "failures"))
+                         keep_pictures=c.get("keep_pictures", "failures"),
+                         photo_after_mark=bool(c.get("photo_after_mark", True)))
 
 
 def cmd_serve(cfg: PortalConfig) -> None:
@@ -87,8 +88,39 @@ def cmd_backup(cfg: PortalConfig, args) -> None:
     db.backup_to(os.path.join(target, os.path.basename(cfg.db_path)))
     shutil.copytree(cfg.template_dir, os.path.join(target, "templates"))
     print("backup written to %s" % target)
+    new = copy_photos(os.path.join(os.path.dirname(os.path.abspath(cfg.template_dir)), "photos"),
+                      os.path.join(target_root, "photos"))
+    if new:
+        print("photos copied: %d" % new)
     for old in prune_backups(target_root, cfg.backup_keep):
         print("old backup removed: %s" % old)
+
+
+def copy_photos(source: str, target: str) -> int:
+    """The photos of the markings not yet on the share; returns how many. One folder for all nights:
+    a photo never changes, and a copy of all of them every night would fill the share. One that cannot
+    be copied is tried again the next night: it must not stop the backup's other steps."""
+    n, failed = 0, []
+    try:
+        if not os.path.isdir(source):
+            return 0
+        os.makedirs(target, exist_ok=True)
+        have = set(os.listdir(target))
+        names = sorted(x for x in os.listdir(source) if x.endswith(".jpg") and x not in have)
+    except OSError as e:
+        print("photos not copied: %s" % e, file=sys.stderr)
+        return 0
+    for name in names:
+        part = os.path.join(target, name + ".part")
+        try:
+            shutil.copy2(os.path.join(source, name), part)
+            os.replace(part, os.path.join(target, name))
+            n += 1
+        except OSError as e:
+            failed.append("%s (%s)" % (name, e))
+    if failed:
+        print("photos not copied: %d, the first: %s" % (len(failed), failed[0]), file=sys.stderr)
+    return n
 
 
 def prune_backups(target_root: str, keep: int) -> list:

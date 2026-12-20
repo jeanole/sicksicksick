@@ -434,7 +434,7 @@ def make_env(tmp_path, mount):
     # 120 x 80 mm field, 0.2 degrees moves the ends of the 40 mm frame by about one pixel. The
     # measured angle then jitters by up to about 0.25 degrees from one step to the next (more
     # pictures do not help), so auto-align at 0.2 sometimes used up its steps and failed on CI.
-    station = CameraStation(portal, cam, settle_s=0.08, frames=3, tol_deg=0.3, mount=mount,
+    station = CameraStation(portal, cam, settle_s=0.08, frames=3, tol_deg=0.3, mount=mount, hands_wait_s=0,
                             picture_dir=str(tmp_path / "camera-pictures"))
     app = create_app(portal, auth, ["testclient"], camera=station)
     client = TestClient(app)

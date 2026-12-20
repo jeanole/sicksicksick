@@ -285,6 +285,9 @@ class ProcessDriver(Driver):
     def load_ezd(self, path: str) -> None:
         self._call("load_ezd", path)
 
+    def new_file(self) -> None:
+        self._call("new_file")
+
     def make_test_file(self, path: str, objects: List[TestText]) -> None:
         self._call("make_test_file", path, objects)
 

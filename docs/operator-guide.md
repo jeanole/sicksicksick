@@ -48,12 +48,24 @@ der Rahmen daneben liegt. Soll der Rahmen nicht mittig auf dem Teil sitzen: ein 
 ausrichten, dann **Lage als Soll merken** (gilt für die Vorlage). Die Kamera ändert nur die Lage, nicht
 die Höhe. Geht bisher nur mit einem Teil je Lauf.
 
+**Schneller, ohne das Fenster:** Ist der Auftrag geladen, steht über *Markieren* das Bild **Platzierung auf
+dem Teil**: das Layout mit seinen Werten (blau) dort, wo der Laser markiert. Grün gestrichelt ist, wo das Teil
+dafür liegen müsste. Teil einlegen, **Automatisch ausrichten** neben dem Bild drücken, Hände aus dem Bild:
+das Layout liegt auf dem Teil, darunter steht, wie genau. Geht es nicht, steht dort der Grund. Wird das Teil
+danach bewegt, gilt die Messung nicht mehr. Nach dem Markieren macht die Kamera ein Foto; es steht beim
+Auftrag unter *Versuche*.
+
 **Teile, die keine Platte sind** (Rohre, Kondensatgefäße, runde Teile) lernt die Kamera einmal je
 Vorlage, im Fenster *Ausrichten* unter **Teil einlernen**: 1. Teil herausnehmen (die Vorrichtung bleibt
 drin), **Leeres Feld aufnehmen**. 2. Teil einlegen, den Rahmen mit den Pfeilen genau hinlegen, **Teil
 einlernen**. Danach findet **Automatisch ausrichten** jedes Teil dieser Vorlage an seinem Umriss. Liegt
 etwas anderes im Feld, sagt die Kamera das und verschiebt nichts. Ein Rohr sieht um 180° gedreht gleich
-aus: das Teil ungefähr so einlegen wie beim Einlernen. Steht nach dem Ausrichten ein gelber Hinweis
+aus: das Teil ungefähr so einlegen wie beim Einlernen (höchstens 45° gedreht). Ein Teil, das nur auf eine
+Art passt, darf beliebig gedreht liegen. Ein anderes Teil braucht seine eigene Vorlage und wird dort
+eingelernt; Platten findet die Kamera ohne Einlernen an Breite und Höhe. **Runde Teile mit Griff**
+(Blenden, Steckscheiben): **Auf dem Griff einlernen** statt *Teil einlernen*, einmal für alle Größen; der Griff
+darf in jede Richtung zeigen. Welches Teil liegt da? **Teil erkennen** vergleicht mit allen eingelernten.
+Steht nach dem Ausrichten ein gelber Hinweis
 **Achtung, nicht im Fokus**: Fokus einstellen, dann noch einmal **Automatisch ausrichten**.
 
 *Kamera fest am Gehäuse* (der Normalfall): das leere Feld wird einmal aufgenommen und gilt für alle
@@ -218,6 +230,12 @@ Maschine bleiben fest verdrahtet.**
 **Hochladen:** Vorlagen → **Neue Vorlage hochladen**: Name, .ezd aus SIC Laser PC, **Hochladen**.
 Ist der Laser verbunden, liest das Portal die Textobjekte sofort, sonst beim nächsten **Verbinden**.
 
+**Mitgelieferte Vorlage „Griffschild“:** Vorlagen → **Mitgelieferte Vorlage „Griffschild“ anlegen** (Laser
+verbunden). Auftrag, DN, PN, D, Bohrung und Werkstoff sind zugeordnet, der Griff ist eingelernt; es fehlt nur
+das leere Feld (*Ausrichten → Teil einlernen*). Das Logo ist nicht dabei: in der Vorlage als Datei einfügen,
+oder die eigene .ezd als neue Version hochladen. **Stift (Leistung, Geschwindigkeit) vor dem ersten Teil
+prüfen** und an einem Probestück markieren.
+
 **Einrichten:** in der Vorlage **1 Datei**, **2 Felder zuordnen** (je Textobjekt, das sich ändert, die Spalte, aus
 der der Wert kommt – ein Textobjekt **ohne Quellspalte** ist **fester Text**: es wird gelasert, wie es in
 der .ezd steht, und im Auftrag wird dafür nichts abgefragt), **3 Teiletypen**, dann **Speichern**. Eine neue Version wird dabei **aktiv**, sobald
@@ -230,8 +248,10 @@ dem alten Namen zugeordnet hatte – die Quellspalte beim neuen Namen eintragen.
   Datum des Markierens: `{yyyy}` `{mm}` `{dd}` `{yy}` `{week}`, z. B. `{mm}/{yyyy}` → 12/2026 (beim Tippen
   zur Auswahl angeboten).
 - **Einheit(en)** – wird mit Leerzeichen angehängt (300 → „300 barg“). Mehrere mit Komma (`barg, bar, psi`):
-  die erste ist der Standard; je Position wählbar in der Spalte **<Objekt>_einheit** (Aufträge und
+  die erste ist der Standard; je Position wählbar in der Spalte **<Wert>_einheit** (Aufträge und
   Werte-Dialog bieten die Einheiten zur Auswahl). Steht eine Einheit schon im Wert, wird nichts angehängt.
+  Kennt das Feld die gewählte Einheit nicht, fragt das Portal nach, statt eine andere zu nehmen; ebenso, wenn
+  von einem Text aus mehreren Werten einer fehlt. So eine Position wird nicht geladen.
 - **Breite fest (mm)** – ist der Text breiter, staucht der Laser ihn auf diese Breite (schmalere
   Buchstaben, gleiche Höhe), statt dass er übersteht. Vorgabe ist die Breite des Objekts in der .ezd.
 
@@ -381,12 +401,23 @@ the frame in red. If it is right, **Done** and then **Mark**; otherwise adjust w
 the part: align one part by hand, then **Keep this position as target** (kept for the template). The
 camera changes the position only, not the height. One part per run for now.
 
+**Quicker, without the window:** once the job is loaded, the picture **Placement on the part** above *Mark*
+shows the layout with its values (blue) where the laser will mark. The dashed green line is where the part
+would have to lie for that. Put the part in, press **Align automatically** beside the picture, hands out of
+the picture: the layout lies on the part, and the line below says how exactly. If it does not work, the
+reason is there. Once the part is moved the measurement no longer counts. After marking the camera takes a
+photo; it is kept with the job under *Attempts*.
+
 **Parts that are no plate** (pipes, condensate pots, round parts) are taught once per template, in the
 *Align* window under **Teach a part**: 1. take the part out (the jig stays in), **Take the empty
 field**. 2. Put the part in, place the frame exactly with the arrows, **Teach the part**. After that
 **Align automatically** finds every part of this template by its outline. If something else lies in
 the field the camera says so and moves nothing. A pipe looks the same turned by 180°: put the part in
-roughly as it was taught. If a yellow note **Careful, not in focus** appears after aligning: set the
+roughly as it was taught (turned by 45° at most). A part that fits one way only may lie any way round.
+Another part needs a template of its own and is taught there; plates are found by width and height without
+teaching. **Round parts with a handle** (orifice plates, blanks): **Teach on the handle** instead of *Teach
+the part*, once for every size; the handle may point any way. **Recognise the part** compares what lies
+there with every part taught. If a yellow note **Careful, not in focus** appears after aligning: set the
 focus, then **Align automatically** once more.
 
 *Camera fixed to the housing* (the usual case): the empty field is taken once and serves every
@@ -546,6 +577,12 @@ emergency stop and door interlock stay hard-wired.**
 **Upload:** Templates → **Upload a new template**: name, .ezd from SIC Laser PC, **Upload**. With
 the laser connected the portal reads the text objects at once, otherwise on the next **Connect**.
 
+**Supplied template "Griffschild"** (handle of an orifice plate): Templates → **Create the supplied template
+"Griffschild"** (laser connected). Order, DN, PN, D, bore and material are mapped and the handle is taught;
+only the empty field is missing (*Align → Teach a part*). The logo is not included: add it to the template as
+a file, or upload your own .ezd as a new version. **Check the pen (power, speed) before the first part** and
+mark a sample.
+
 **Setting up:** in the template **1 File**, **2 Map the fields** (for each text object that changes, the column its
 value comes from – a text object **without a source column** is **fixed text**: it is marked as it is in
 the .ezd, and an order asks nothing for it), **3 Part types**, then **Save**. A new version becomes **active** as soon as nothing
@@ -557,8 +594,10 @@ name – enter the source column at the new name.
 - **Default value** – marked when the position has no value; such a field is never missing. With the
   date of marking: `{yyyy}` `{mm}` `{dd}` `{yy}` `{week}`, e.g. `{mm}/{yyyy}` → 12/2026 (offered while typing).
 - **Unit(s)** – appended after a space (300 → "300 barg"). Several with commas (`barg, bar, psi`): the
-  first is the default; each position can choose in the column **<object>_einheit** (Orders and the
-  values dialog offer the units). If the value already ends with a unit, nothing is appended.
+  first is the default; each position can choose in the column **<value>_einheit** (Orders and the
+  values dialog offer the units). If the value already ends with a unit, nothing is appended. A unit the field
+  does not have is asked for, never replaced by another; so is a missing value of a text made of several. Such
+  a position is not loaded.
 - **Fixed width (mm)** – a wider text is squeezed to this width by the laser (narrower letters, same
   height) instead of running over. The default is the object's width in the .ezd.
 

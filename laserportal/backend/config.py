@@ -39,7 +39,8 @@ class PortalConfig:
     backup_dir: str = ""                      # network share for the nightly copy
     backup_keep: int = 30                     # nightly copies kept there (the oldest go); 0 = all
     # Camera in the laser compartment (backend/camera.py): {"source": "off" | "usb" | "mock", "device": 0,
-    # "mount": "housing" | "head", "keep_pictures": "failures" | "all" | "off", "width", "height", "fps", "rotate", "mirror", "settle_ms", "tolerance_mm",
+    # "mount": "housing" | "head", "keep_pictures": "failures" | "all" | "off",
+    # "photo_after_mark", "width", "height", "fps", "rotate", "mirror", "settle_ms", "tolerance_mm",
     # "tolerance_deg", "focus_tolerance_mm"}.
     camera: Dict = field(default_factory=dict)
 

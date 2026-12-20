@@ -196,6 +196,7 @@ dialog .row { flex-wrap:wrap; }
 .uval > select { flex:0 0 auto; max-width:50%; padding:0 2px 0 6px; margin-left:-1.5px; color:var(--ink-2);
   background:var(--ground); border-top-left-radius:0; border-bottom-left-radius:0; }
 .uval > input:not(:last-child) { border-top-right-radius:0; border-bottom-right-radius:0; }
+.uval > select[aria-invalid] { color:var(--bad); font-weight:600; }
 .uval > :focus { position:relative; z-index:1; }  /* its whole edge above the neighbour's */
 
 /* orders: new-order form, order head rows */
@@ -289,6 +290,11 @@ dialog.odlg > .dlgscroll { flex:1 1 auto; min-height:0; max-height:none; overflo
   background:var(--go); color:var(--white); font-size:32px; }
 .donecard p { margin:0; }
 .donecard .big { min-height:72px; font-size:22px; font-weight:700; width:100%; justify-content:center; display:flex; align-items:center; }
+.photobig { padding:0; border:1px solid var(--edge); background:none; min-height:0; height:auto; overflow:hidden; cursor:zoom-in; }
+.photobig img { display:block; width:100%; height:auto; }
+.photobig.wait { display:grid; place-items:center; aspect-ratio:4/3; color:var(--muted); cursor:default; }
+.photobtn { min-height:32px; padding:2px 10px; }
+.photofull { display:block; max-width:100%; max-height:74vh; margin:0 auto; }
 .donecard .linkish { align-self:center; border:none; background:none; min-height:40px; color:var(--muted);
   text-decoration:underline; font-size:15px; margin-top:8px; }
 .donecard .linkish:hover:not(:disabled) { color:var(--ink); }
@@ -331,11 +337,27 @@ dialog .row.camrow { justify-content:flex-start; margin-top:12px; }
 .camresult { min-height:1.4em; font-weight:600; }
 .camresult.good { color:#1b6e3c; }
 .camresult.warnish { color:#8a5a00; }
+.camresult.bad { color:var(--stop); }
 .camcols { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:20px; align-items:start; }
 .camcols #camLive:empty { display:none; }
 .camov .fd { fill:none; stroke:#ffd23f; stroke-width:2; vector-effect:non-scaling-stroke; }
 .camov .fd.ok { stroke:#35d07f; }
 .camov .fx { fill:none; stroke:#fff; stroke-width:1; vector-effect:non-scaling-stroke; opacity:.8; }
+/* The layout drawn where it will be marked: above "Mark" and in the alignment window. */
+#placeBox { margin:14px 0; }
+.placehead { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; justify-content:space-between; margin:0 0 6px; }
+#placeBox h3 { margin:0; }
+#placeBox svg { display:block; width:100%; height:auto; background:#16191c; border-radius:4px; }
+#placeBox svg[hidden] { display:none; }
+#placeBox svg.old { opacity:.45; }
+.lt { fill:#0b3bd6; stroke:#fff; stroke-opacity:.75; paint-order:stroke; font-family:Arial, sans-serif; font-weight:600; }
+#placeBox polygon, #placeBox polyline, .camov .ly { fill:none; vector-effect:non-scaling-stroke; }
+#placeBox .ly, .camov .ly { stroke:#0b3bd6; stroke-width:1.5; }
+#placeBox .lb, .camov .lb { stroke:#0b3bd6; stroke-width:1.5; stroke-dasharray:3 3; }
+#placeBox .gd, .camov .gd { stroke:#35d07f; stroke-width:3; stroke-dasharray:10 6; fill:none; vector-effect:non-scaling-stroke; }
+#placeBox .lf, .camov .lf { stroke:#0b3bd6; stroke-width:2; }
+#placeBox .lf.bad, .camov .lf.bad { stroke:#e02818; stroke-width:3; }
+#placeBox .pl { stroke:#35d07f; stroke-width:2; }
 .camteach { margin-top:14px; border-top:1px solid var(--line, #d5d9dd); padding-top:10px; }
 .camteach > summary { cursor:pointer; font-weight:600; }
 .camteach ol { padding-left:22px; margin:8px 0; }

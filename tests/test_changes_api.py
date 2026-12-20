@@ -89,13 +89,15 @@ def test_order_form_contract(env):
     assert c.post("/api/source/orders", json=dict(base, template_name="tag_plate", laser_date="x")).status_code == 422
     assert c.get("/api/source/items").json() == []  # nothing half saved
     assert c.post("/api/source/orders", json=dict(base, template_name="tag_plate")).status_code == 200
-    assert c.get("/api/template-columns", params={"name": "tag_plate"}).json() == {"columns": ["dn", "pn", "tag"], "choices": {}, "unit_of": {}}
+    assert c.get("/api/template-columns", params={"name": "tag_plate"}).json() == {"columns": ["dn", "pn", "tag"], "choices": {}, "unit_of": {}, "unit_old": {},
+        "units": {}, "defaults": []}
     assert c.get("/api/template-columns", params={"name": "nope"}).status_code == 404
     t = c.post("/api/templates", data={"name": "order_plate"}, files={"file": ("o.ezd", ORDER)}).json()
     c.put("/api/templates/%d/fields" % t["id"], json=[{"object_name": "NO", "source_column": "={order_no}-{position} {yy}"},
                                                        {"object_name": "MAT", "source_column": "material"}])
     # order number, position and dates are never asked for
-    assert c.get("/api/template-columns", params={"name": "order_plate"}).json() == {"columns": ["material"], "choices": {}, "unit_of": {}}
+    assert c.get("/api/template-columns", params={"name": "order_plate"}).json() == {"columns": ["material"], "choices": {}, "unit_of": {}, "unit_old": {},
+        "units": {}, "defaults": []}
     assert c.get("/api/templates/%d/columns" % t["id"]).json() == {"columns": ["material"]}
 
 

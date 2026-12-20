@@ -8,10 +8,13 @@ are append-only, enforced by triggers.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import sqlite3
 import time
 from typing import Iterator
+
+from ..common import fill as fill_rules
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -244,7 +247,7 @@ MIGRATIONS = {
                  ("activate_when_read", "TEXT")],
     "job": [("batch_id", "INTEGER REFERENCES batch(id)"), ("slot", "INTEGER")],
     # Per field: the value when the position has none; its units ("bar, barg, psi": the first is
-    # the default, the position may choose another in the column <object>_einheit), appended with a
+    # the default, the position may choose another in the column <value>_einheit), appended with a
     # space; a fixed width in mm a longer text is squeezed to. NULL = none.
     "template_field": [("default_value", "TEXT"), ("units", "TEXT"), ("fit_width", "REAL")],
     # Order status: review, hold, ready, progress, done. NULL = ready (orders from before it existed).
@@ -273,6 +276,10 @@ class Database:
             if not conn.in_transaction:  # the table copy below is one step
                 conn.execute("BEGIN")
             self._migrate_part_template(conn)
+            if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+                self._migrate_variables(conn)
+                self._migrate_units(conn)
+                conn.execute("PRAGMA user_version = 1")
             if not had_queue:
                 self._seed_queue(conn)
 
@@ -293,6 +300,87 @@ class Database:
                  for r in conn.execute("SELECT part_type, template_name FROM part_template ORDER BY part_type")]
         log_change(conn, "system", "template", "part_template", "migrate", None, pairs,
                    note="one template per part type -> part/template pairs")
+
+    @staticmethod
+    def _migrate_variables(conn) -> None:
+        """0.8.25 let a variable read a column of another name; since then it reads its own. A field
+        linked to such a variable gets that column, the default value and the units itself, so it goes
+        on marking what it did."""
+        from .changelog import log_change
+
+        for v in conn.execute("SELECT * FROM variable_def WHERE source_column <> name COLLATE NOCASE").fetchall():
+            n = conn.execute("UPDATE template_field SET source_column = ?, default_value = ?, units = ?"
+                             " WHERE LOWER(TRIM(source_column)) = ?",
+                             (v["source_column"], v["default_value"], v["units"], "@" + v["name"].lower())).rowcount
+            conn.execute("UPDATE variable_def SET source_column = name WHERE name = ?", (v["name"],))
+            if n:
+                Database._move_values(conn, v["name"], v["source_column"])
+                log_change(conn, "system", "variable", v["name"], "source_column", v["source_column"], v["name"],
+                           note="upgrade: the %d fields linked to it read %s themselves now" % (n, v["source_column"]))
+
+    @staticmethod
+    def _move_values(conn, name: str, column: str) -> None:
+        """Values and units entered since 0.8.26 under a variable's name go to the column its fields
+        read now. Where that has another value already, the one marked up to now counts; the other is
+        kept in the change log."""
+        from .changelog import log_change
+
+        pairs = {name.lower(): column, name.lower() + "_einheit": column + "_einheit"}
+        for r in conn.execute("SELECT ref, item_values FROM source_item").fetchall():
+            try:
+                values = json.loads(r["item_values"])
+            except ValueError:
+                continue
+            for k in [k for k in values if k.lower() in pairs and str(values[k] or "").strip()]:
+                to = pairs[k.lower()]
+                if k == to or values.get(to) == values[k]:
+                    continue
+                log_change(conn, "system", "order", r["ref"], to, values.get(to), values[k],
+                           note="upgrade: entered for the variable %s" % name)
+                values[to] = values[k]
+                conn.execute("UPDATE source_item SET item_values = ? WHERE ref = ?",
+                             (json.dumps(values, ensure_ascii=False), r["ref"]))
+
+    @staticmethod
+    def _migrate_units(conn) -> None:
+        """Up to 0.8.28 a position kept a value's unit under the text object's name; it now belongs to
+        the value (Portal.unit_columns). Copied, not moved, and only where it says the same for every
+        field that reads the value: else it is still read under the object's name."""
+        reads: dict = {}    # unit column of a value -> {old column: the field's units}
+        owner: dict = {}    # old column -> the values its objects read
+        for f in conn.execute("SELECT object_name, source_column, units FROM template_field WHERE units <> ''"):
+            used = [n for n in fill_rules.names_used(f["source_column"])
+                    if n not in fill_rules.date_names(f["source_column"])]
+            units = tuple(u.strip() for u in f["units"].split(",") if u.strip())
+            if len(used) == 1 and units and not fill_rules.var_ref(used[0]):
+                old = f["object_name"] + "_einheit"
+                reads.setdefault(used[0] + "_einheit", {}).setdefault(old, set()).add(units)
+                owner.setdefault(old, set()).add(used[0] + "_einheit")
+        for r in conn.execute("SELECT ref, item_values FROM source_item WHERE item_values LIKE '%\\_einheit\"%' ESCAPE '\\'"
+                              ).fetchall():
+            try:
+                values = json.loads(r["item_values"])
+            except ValueError:
+                continue
+            said = lambda c: str(values.get(c) or "").strip()  # noqa: E731
+            more, gone = {}, set()
+            for name, olds in reads.items():
+                if len(set().union(*olds.values())) != 1 or any(len(owner[o]) > 1 for o in olds):
+                    continue   # other units for another field, or one object name with two values
+                default = next(iter(next(iter(olds.values()))))[0]
+                units = {said(o) or default for o in olds}
+                # The column may hold the unit of another value, whose object has this value's name.
+                foreign = name in owner and owner[name] != {name}
+                if len(units) == 1 and any(said(o) for o in olds) and (foreign or not said(name)):
+                    more[name] = units.pop()
+                elif foreign and said(name):
+                    gone.add(name)
+            # ... then it is moved out of the way, if its own place is known.
+            gone = {n for n in gone if all(o in more or said(o) for o in owner[n])}
+            if more or gone:
+                values = {k: v for k, v in values.items() if k not in gone}
+                conn.execute("UPDATE source_item SET item_values = ? WHERE ref = ?",
+                             (json.dumps(dict(values, **more), ensure_ascii=False), r["ref"]))
 
     @staticmethod
     def _seed_queue(conn) -> None:

@@ -19,7 +19,7 @@ const T = {
     fieldsPending: "Felder noch nicht gelesen", fieldsPendingHint: "Die Datei ist gespeichert. Die Textobjekte werden gelesen, sobald der Laser verbunden ist (Station → Verbinden) – automatisch, oder jetzt mit „Felder lesen“.",
     readFields: "Felder lesen", noFields: "Keine benannten Textobjekte in der .ezd: in SIC Laser PC jedem Text, der sich ändern soll, einen Objektnamen geben und die Datei neu hochladen.",
     testTpl: "Testvorlage erzeugen", testTplHint: "Erzeugt über den Laser (DLL) eine .ezd mit zwei benannten Texten TAG und DN – zum Ausprobieren ohne SIC Laser PC. Schrift, Höhe und Stift 0 wie in SIC Laser PC eingestellt. Laser muss verbunden sein.",
-    testTplDone: "Testvorlage angelegt",
+    testTplDone: "Testvorlage angelegt", shippedMake: "Mitgelieferte Vorlage „{n}“ anlegen",
     placeholderHint: "Tipp: In SIC Laser PC den Text eines Objekts als Platzhalter schreiben, z. B. {seriennr} oder Charge {charge} – beim Hochladen wird daraus die Zuordnung. Texte ohne Platzhalter bleiben fest.",
     takePartTypes: "Teiletypen aus dem Paket übernehmen", notInPackage: "nicht im Paket", notInEzd: "nicht in der .ezd", pkgFieldsLater: "Felder und Zuordnung des Pakets kommen, sobald der Laser verbunden ist", readOnlySource: "Die Aufträge kommen aus der Firmendatenbank und sind hier nur lesbar.", columnName: "Spaltenname",
     logout: "Abmelden", login: "Anmelden", user: "Benutzer", password: "Passwort",
@@ -41,14 +41,14 @@ const T = {
     delQ: "Position {ref} löschen?", delBody: "Sie wird aus den Aufträgen entfernt. Was schon markiert wurde, bleibt im Protokoll.",
     restartQ: "Programm jetzt neu starten?", restartBody: "Die Seite ist dabei kurz nicht erreichbar und lädt dann neu.",
     restartBusy: "Der Laser markiert gerade: der Neustart bricht das ab, die Platte ist dann nicht fertig.", notStation: "Markieren ist nur an der Station an der Maschine möglich.",
-    attempts: "Versuche", result: "Ergebnis", operator: "Bediener", time: "Zeit", duration: "Dauer", note: "Notiz",
+    photo: "Foto", photoComes: "Foto wird aufgenommen …", attempts: "Versuche", result: "Ergebnis", operator: "Bediener", time: "Zeit", duration: "Dauer", note: "Notiz",
     from: "Von", to: "Bis", any: "alle", filter: "Filtern", csv: "CSV-Export", open: "offen",
     upload: "Hochladen", name: "Name", file: ".ezd-Datei", version: "Version", active: "aktiv", activate: "Aktivieren",
     object: "Textobjekt", sourceCol: "Quellspalte", maxLen: "Max. Länge", required: "Pflicht", kind: "Art",
     requiredHint: "Aus = optional: darf beim Markieren leer bleiben. Nur für variable Felder (mit Quellspalte).",
     defVal: "Standardwert", defValHint: "Wird gelasert, wenn die Position keinen Wert hat. Ein Feld mit Standardwert fehlt nie. Datum des Markierens mit {yyyy} {mm} {dd} {yy} {week}, z. B. {mm}/{yyyy} → 12/2026 (Auswahl beim Tippen).",
     unitsLbl: "Einheit(en)", unitsPh: "z. B. barg, bar, psi",
-    unitsHint: "Wird mit Leerzeichen an den Wert gehängt (300 → 300 barg). Mehrere mit Komma: die erste ist der Standard, je Position wählbar in der Spalte <Objekt>_einheit. Steht die Einheit schon im Wert, wird nichts angehängt.",
+    unitsHint: "Wird mit Leerzeichen an den Wert gehängt (300 → 300 barg). Mehrere mit Komma: die erste ist der Standard, je Position wählbar in der Spalte <Wert>_einheit. Steht die Einheit schon im Wert, wird nichts angehängt.",
     fitLbl: "Breite fest (mm)", fitHint: "Ist der Text breiter, wird er beim Lasern auf diese Breite gestaucht (schmalere Buchstaben, Höhe bleibt), statt überzustehen. Vorgabe: die Breite des Objekts in der .ezd.",
     lostMapTitle: "Aus v{v} nicht übernommen – diese Objekte gibt es hier nicht mehr (umbenannt oder gelöscht):",
     lostMapHint: "Die Zuordnung geht nach dem Objektnamen. Wurde ein Objekt in SIC Laser PC umbenannt, die Quellspalte unten beim neuen Namen eintragen und Speichern.",
@@ -78,7 +78,7 @@ const T = {
     fieldsPending: "Fields not read yet", fieldsPendingHint: "The file is saved. Its text objects are read as soon as the laser is connected (Station → Connect) – automatically, or now with “Read fields”.",
     readFields: "Read fields", noFields: "No named text objects in the .ezd: in SIC Laser PC, give every text that should change an object name and upload the file again.",
     testTpl: "Create test template", testTplHint: "Has the laser (DLL) write an .ezd with two named texts TAG and DN – for trying things without SIC Laser PC. Font, height and pen 0 as set in SIC Laser PC. The laser must be connected.",
-    testTplDone: "Test template created",
+    testTplDone: "Test template created", shippedMake: "Create the supplied template “{n}”",
     placeholderHint: "Tip: in SIC Laser PC, write an object's text as a placeholder, e.g. {serialno} or Batch {batch} – uploading turns it into the mapping. Texts without placeholders stay fixed.",
     takePartTypes: "Take over the package's part types", notInPackage: "not in the package", notInEzd: "not in the .ezd", pkgFieldsLater: "the package's fields and mapping follow once the laser is connected", readOnlySource: "Orders come from the company database and are read-only here.", columnName: "Column name",
     logout: "Sign out", login: "Sign in", user: "User", password: "Password",
@@ -100,14 +100,14 @@ const T = {
     delQ: "Delete position {ref}?", delBody: "It is removed from the orders. Whatever was marked stays on record.",
     restartQ: "Restart the program now?", restartBody: "The page is away for a moment and then reloads.",
     restartBusy: "The laser is marking: restarting stops it, and the plate is not finished.", notStation: "Marking is only possible at the station at the machine.",
-    attempts: "Attempts", result: "Result", operator: "Operator", time: "Time", duration: "Duration", note: "Note",
+    photo: "Photo", photoComes: "Taking the photo …", attempts: "Attempts", result: "Result", operator: "Operator", time: "Time", duration: "Duration", note: "Note",
     from: "From", to: "To", any: "any", filter: "Filter", csv: "Export CSV", open: "open",
     upload: "Upload", name: "Name", file: ".ezd file", version: "Version", active: "active", activate: "Activate",
     object: "Text object", sourceCol: "Source column", maxLen: "Max length", required: "Required", kind: "Kind",
     requiredHint: "Off = optional: may stay empty when marking. Only for variable fields (with a source column).",
     defVal: "Default value", defValHint: "Marked when the position has no value. A field with a default is never missing. The date of marking with {yyyy} {mm} {dd} {yy} {week}, e.g. {mm}/{yyyy} → 12/2026 (offered while typing).",
     unitsLbl: "Unit(s)", unitsPh: "e.g. barg, bar, psi",
-    unitsHint: "Appended to the value after a space (300 → 300 barg). Several with commas: the first is the default, each position can choose in the column <object>_einheit. If the value already ends with a unit, nothing is appended.",
+    unitsHint: "Appended to the value after a space (300 → 300 barg). Several with commas: the first is the default, each position can choose in the column <value>_einheit. If the value already ends with a unit, nothing is appended.",
     fitLbl: "Fixed width (mm)", fitHint: "A wider text is squeezed to this width when marking (narrower letters, same height) instead of running over. Default: the object's width in the .ezd.",
     lostMapTitle: "Not taken over from v{v} – these objects are not in this version (renamed or deleted):",
     lostMapHint: "The mapping goes by object name. If an object was renamed in SIC Laser PC, enter the source column below at its new name and Save.",
@@ -1001,6 +1001,25 @@ const DE_MESSAGES = [
   [/^(\S+) is not kept in versions\\$/, "$1 ist nicht in versions\\ aufbewahrt."],
   [/^camera: load a job first.*$/, "Kamera: zuerst einen Auftrag laden (der Laser muss „Geladen“ sein oder das Rotlicht zeigen)."],
   [/^camera: works for one plate per run so far.*$/, "Kamera: geht bisher nur mit einem Teil je Lauf; dieser Lauf hat mehrere."],
+  [/^camera: only (\d+) of (\d+) markers of the calibration sheet are seen$/, "Kamera: nur $1 von $2 Marken des Messblatts zu sehen. Liegt es ganz im Bild, scharf und ohne Spiegelung?"],
+  [/^camera: the markers seen do not fit together \(([\d.]+) mm off on average\).*$/, "Kamera: die Marken passen nicht zusammen (im Mittel $1 mm daneben). Liegt das Messblatt flach?"],
+  [/^camera: calibrated from the sheet: take the empty field first.*$/, "Kamera: mit dem Messblatt eingemessen. Zuerst das leere Feld aufnehmen, ohne Messblatt."],
+  [/^camera: the sizes of template (.+)'s objects are not known.*$/, "Kamera: die Maße der Objekte von Vorlage $1 sind nicht bekannt (Vorlagen: Felder neu lesen)."],
+  [/^camera: no part was taught yet.*$/, "Kamera: es ist noch kein Teil eingelernt (Ausrichten > Teil einlernen)."],
+  [/^camera: no picture of the empty field yet.*$/, "Kamera: noch kein Bild des leeren Felds (Ausrichten > Teil einlernen, Schritt 1)."],
+  [/^camera: no handle is seen on the part.*$/, "Kamera: am Teil ist kein Griff zu erkennen. Hand oder Arm aus dem Bild?"],
+  [/^camera: template (.+) is another layout than the one its part was taught with \(its frame differs by ([\d.]+) mm\).*$/, (m) =>
+    `Kamera: Die Vorlage ${m[1]} hat ein anderes Layout als das, mit dem ihr Teil eingelernt wurde (der Rahmen weicht um ${m[2].replace(".", ",")} mm ab). Von Hand ausrichten und das Teil neu einlernen.`],
+  [/^(.+): fill in or choose (.+)$/, (m) => `${m[1]}: erst noch angeben: ${m[2]}.`],
+  [/^the template's field (.+) has no usable source: .*$/, (m) => `Feld ${m[1]} der Vorlage: Die Quelle ist nicht lesbar. Vorlage bearbeiten.`],
+  [/^this version is in use: the change is not saved$/, "Diese Version ist aktiv: Die Änderung wurde nicht gespeichert."],
+  [/^variable (.+): this name stands for the date or the order already$/, (m) => `Variable ${m[1]}: Der Name steht schon für Datum oder Auftrag.`],
+  [/^the template package has the same variable twice$/, "Das Vorlagenpaket enthält eine Variable doppelt."],
+  [/^there is a template (.+) already$/, (m) => `Es gibt schon eine Vorlage ${m[1]}.`],
+  [/^the DLL did not draw the layout as laid out: it is not used$/, "Der Laser hat das Layout nicht so gezeichnet wie vorgegeben. Die Datei wird nicht verwendet."],
+  [/^camera: the end of the part's handle is not clearly seen against the table$/, "Kamera: das Ende des Griffs hebt sich nicht klar vom Untergrund ab."],
+  [/^camera: the end of the part's handle is not in the picture$/, "Kamera: das Ende des Griffs ist nicht im Bild."],
+  [/^camera: the layout does not fit on this part's handle \(([\d.]+) mm wide\): it would stick out by ([\d.]+) mm$/, "Kamera: das Layout passt nicht auf den Griff ($1 mm breit): es stünde $2 mm über."],
   [/^camera: not calibrated yet.*$/, "Kamera: noch nicht eingemessen (Station → Kamera → Einmessen)."],
   [/^camera: the picture is (\d+) x (\d+) now but was (\d+) x (\d+) when calibrated.*$/, "Kamera: das Bild hat jetzt $1 × $2 Pixel, beim Einmessen waren es $3 × $4: neu einmessen."],
   [/^camera: another measurement is running$/, "Kamera: es läuft schon eine Messung."],
@@ -1033,6 +1052,7 @@ const DE_MESSAGES = [
   [/^camera: too many live views are open$/, "Kamera: zu viele Livebilder sind offen."],
   [/^camera: close the live view first.*$/, "Kamera: zuerst das Livebild schließen; die benutzte Kamera lässt sich nicht zweimal öffnen."],
   [/^camera: camera (\d+) cannot be opened.*$/, "Kamera $1 lässt sich nicht öffnen (nicht eingesteckt, oder ein anderes Programm benutzt sie)."],
+  [/^camera: camera (\d+) sends no pictures.*$/, "Kamera $1 sendet keine Bilder: USB-Stecker ziehen und wieder einstecken."],
   [/^camera: camera (\d+) gives no picture.*$/, "Kamera $1 liefert kein Bild (ausgesteckt?)."],
   [/^camera: the camera gave no picture within (\d+) s$/, "Kamera: kein Bild innerhalb von $1 s."],
   [/^camera: the loaded job is not one of the portal's$/, "Kamera: der geladene Auftrag stammt nicht aus dem Portal."],
@@ -1392,6 +1412,7 @@ function startEvents() {
         }).catch(() => {});
       else if (ev.state !== "Offline") released = null;
       renderAgent();
+      placeEvent();
       document.querySelectorAll(".camview").forEach(camDraw);  // a measurement shown ends when the layout moves
     }
     else if (ev.type === "button") onButton(ev);
@@ -1502,42 +1523,50 @@ const planValsHtml = (it) => {
   const needs = it.needs || [];
   if (!needs.length) return valsHtml(it);
   const miss = new Set(it.missing || []);
-  return needs.map((k) => (miss.has(k) ? `<span class="pv miss"><small>${esc(k)}</small> ${esc(t("valMissing"))}</span>`
+  return [...needs, ...[...miss].filter((k) => !needs.includes(k))].map((k) => (miss.has(k) ? `<span class="pv miss"><small>${esc(k)}</small> ${esc(t("valMissing"))}</span>`
     : `<span class="pv"><small>${esc(k)}</small> <span class="val">${esc((it.values || {})[k] || "–")}</span></span>`)).join("");
 };
 
 // A value's unit, picked inside the value's field. INFO is what /api/template-columns says of the
 // position's template: the unit column of value column C, or undefined.
 const unitColOf = (info, c) => Object.keys((info && info.unit_of) || {}).find((u) => info.unit_of[u] === c);
-// Nothing chosen = the template's default unit, shown first. A unit stored that the template does
-// not list (typed, or of another template) stays on offer, so it is seen and kept.
-const unitSelHtml = (units, cur, attrs) => {
-  const opts = [[cur === units[0] ? cur : "", units[0]], ...units.slice(1).map((u) => [u, u])];
-  if (cur && !units.includes(cur)) opts.push([cur, cur]);
-  return `<select ${attrs}>${opts.map(([v, label]) => `<option value="${esc(v)}" ${v === (cur || "") ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`;
+// The unit a position has for value column C (OLD: where it was kept up to 0.8.28).
+const unitStored = (info, u, vals) => vals[u] || vals[Object.keys((info && info.unit_old) || {}).find((o) => info.unit_old[o] === u)] || "";
+// The template's default unit is the first; what is shown is what is saved with the value, so a
+// unit never changes by itself. A unit stored that the template does not list stays on offer, marked:
+// another has to be chosen.
+const unitSelHtml = (units, cur, attrs) => `<select ${attrs}${cur && !units.includes(cur) ? ` aria-invalid="true"` : ""}>${
+  [...units, ...(cur && !units.includes(cur) ? [cur] : [])].map((u) => `<option ${u === (cur || units[0]) ? "selected" : ""}>${esc(u)}</option>`).join("")}</select>`;
+// A unit typed with the value is the unit chosen ("10 bar").
+const unitTyped = (inp) => {
+  const sel = inp.matches && inp.matches(".uval > input") ? inp.parentElement.querySelector("select") : null;
+  if (!sel) return null;
+  const u = [...sel.options].map((o) => o.value).filter((x) => x && inp.value.trim().endsWith(x)).sort((a, b) => b.length - a.length)[0];
+  if (u) sel.value = u;
+  return sel;
 };
+document.addEventListener("input", (e) => unitTyped(e.target));
 
 // Edit one position's values: the template's columns first (missing ones marked), then the others.
 // Resolves to the new values or null.
-const tplInfo = {};
 async function askValues(it) {
-  if (it.template_name && !tplInfo[it.template_name]) {
-    tplInfo[it.template_name] = await api("GET", "/api/template-columns?name=" + encodeURIComponent(it.template_name)).catch(() => ({}));
-  }
-  const info = tplInfo[it.template_name] || {}, choices = info.choices || {};
+  const info = it.template_name
+    ? await api("GET", "/api/template-columns?name=" + encodeURIComponent(it.template_name)).catch(() => ({})) : {};
+  const choices = info.choices || {}, unitOld = info.unit_old || {};
   const d = $("#dlg");
   const vals = it.values || {}, miss = new Set(it.missing || []);
   const cols = [...(it.needs || [])];
-  Object.keys(vals).forEach((k) => { if (!META_COLS.includes(k) && !cols.includes(k)) cols.push(k); });
+  Object.keys(vals).forEach((k) => { if (!META_COLS.includes(k) && !cols.includes(k) && !cols.includes(unitOld[k])) cols.push(k); });
+  miss.forEach((k) => { if (!cols.includes(k)) cols.push(k); });   // what a refusal names can be filled in here
   d.innerHTML = `<form method="dialog"><h2>${esc(tf("editValsTitle", { ref: it.ref }))}</h2>
     <p class="muted">${esc(it.template_name ? tf("editValsBody", { tpl: it.template_name }) : "")}</p>
     <div class="dlgfields">${cols.map((c, i) => {
       if (cols.includes((info.unit_of || {})[c])) return "";  // in its value's field
-      const u = cols.indexOf(unitColOf(info, c));
-      return `<label class="${miss.has(c) ? "miss" : (it.needs || []).includes(c) ? "" : "unused"}">
-      <span><b>${esc(c)}</b>${miss.has(c) ? ` · ${esc(t("valMissing"))}` : ""}</span>
+      const u = cols.indexOf(unitColOf(info, c)), lacks = miss.has(c) || (u >= 0 && miss.has(cols[u]));
+      return `<label class="${lacks ? "miss" : (it.needs || []).includes(c) ? "" : "unused"}">
+      <span><b>${esc(c)}</b>${lacks ? ` · ${esc(t("valMissing"))}` : ""}</span>
       <span class="uval"><input data-i="${i}" value="${esc(vals[c] || "")}"${choices[c] ? ` list="vch-${i}" placeholder="${esc(choices[c][0])}"` : ""}>${
-        u >= 0 ? unitSelHtml(choices[cols[u]], vals[cols[u]], `data-i="${u}" aria-label="${esc(cols[u])}"`) : ""}</span>
+        u >= 0 ? unitSelHtml(choices[cols[u]], unitStored(info, cols[u], vals), `data-i="${u}" aria-label="${esc(cols[u])}"`) : ""}</span>
       ${choices[c] ? `<datalist id="vch-${i}">${choices[c].map((x) => `<option value="${esc(x)}">`).join("")}</datalist>` : ""}</label>`;
     }).join("")}</div>
     <div class="row"><button value="" formnovalidate>${t("cancel")}</button><button value="ok" class="primary">${t("save")}</button></div></form>`;
@@ -1547,6 +1576,8 @@ async function askValues(it) {
       const out = {};
       Object.entries(vals).forEach(([k, v]) => { if (!META_COLS.includes(k)) out[k] = v; });
       cols.forEach((c, i) => (out[c] = d.querySelector(`[data-i="${i}"]`).value.trim()));
+      // A unit shown beside an empty value says nothing.
+      Object.entries(info.unit_of || {}).forEach(([u, c]) => { if (!out[c] && !vals[u] && out[u] === (choices[u] || [])[0]) out[u] = ""; });
       resolve(out);
     };
     d.returnValue = "";
@@ -1572,12 +1603,13 @@ function askSelect({ title, body = "", options, okLabel = null }) {
 /* Moving positions to another template asks every time: only for the next marking, or saved for the
    order. Missing values of the new template are asked for in the same dialog. Resolves to
    {scope, values} or null. */
-function askScope(tplName, missing) {
+function askScope(tplName, missing, choices = {}) {
   const d = $("#dlg");
   const rows = Object.entries(missing || {}).flatMap(([ref, cols]) => (cols || []).map((c) => [ref, c]));
   d.innerHTML = `<form method="dialog"><h2>${esc(tf("scopeTitle", { tpl: tplName || t("noTplGroup") }))}</h2><p>${esc(t("scopeBody"))}</p>
     ${rows.length ? `<p>${esc(t("scopeMissing"))}</p><div class="dlgfields">${rows.map(([ref, c], i) =>
-      `<label><span>${esc(ref)} · <b>${esc(c)}</b></span><input data-i="${i}" required></label>`).join("")}</div>` : ""}
+      `<label><span>${esc(ref)} · <b>${esc(c)}</b></span>${choices && choices[c]
+        ? `<select data-i="${i}" required><option value=""></option>${choices[c].map((u) => `<option>${esc(u)}</option>`).join("")}</select>` : `<input data-i="${i}" required>`}</label>`).join("")}</div>` : ""}
     <div class="row"><button value="" formnovalidate>${t("cancel")}</button><button value="once">${t("scopeOnce")}</button>
       <button value="order" class="primary">${t("scopeOrder")}</button></div></form>`;
   return new Promise((resolve) => {
@@ -1752,7 +1784,7 @@ async function viewQueue() {
     } catch (e) {
       const b = errBody(e);
       if (b.error === "scope_required" || b.error === "values_required") {
-        const ans = await askScope(full.template_name, b.missing);
+        const ans = await askScope(full.template_name, b.missing, (e.data && (e.data.choices || (e.data.detail || {}).choices)) || {});
         if (!ans) return false;
         Object.entries(ans.values).forEach(([ref, vals]) => (full.values[ref] = Object.assign({}, full.values[ref] || {}, vals)));
         full.scope = ans.scope;
@@ -2217,12 +2249,23 @@ Object.assign(T.de, {
   camCalDone: "Eingemessen: {n} Stellen, im Mittel {rms} mm genau, 1 Pixel = {px} mm.",
   camCalInfo: "Eingemessen am {at} von {by} mit Vorlage {t}: {n} Stellen, im Mittel {rms} mm (größte Abweichung {max} mm), 1 Pixel = {px} mm.",
   camCalNone: "Noch nicht eingemessen: Livebild geht, Messen und Ausrichten nicht.",
+  camSheet: "Messblatt drucken", camSheetAsk: "Test ohne Laser: das gedruckte Messblatt flach in die Mitte des Kamerabildes legen, alle Marken sichtbar. Das Lineal auf dem Blatt muss genau 100 mm lang sein. Danach das Blatt wegnehmen; die Kamera darf sich nicht mehr bewegen.",
+  camSheetDone: "Mit dem Messblatt eingemessen: {n} Marken, im Mittel {rms} mm genau, 1 Pixel = {px} mm.",
+  camSheetInfo: "Test ohne Laser: am {at} von {by} mit dem Messblatt eingemessen, {n} Marken, im Mittel {rms} mm (größte Abweichung {max} mm), 1 Pixel = {px} mm. Das Rotlicht ist ins Bild gezeichnet.",
   camForget: "Einmessung löschen", camForgetAsk: "Die Einmessung löschen? Messen und automatisches Ausrichten gehen erst nach neuem Einmessen wieder.",
   camProbe: "Kameras suchen", camProbeNone: "Keine USB-Kamera gefunden.", camProbeList: "Gefunden (Nummer für camera.device):",
   camTol: "Toleranz: {mm} mm, {deg}°",
+  camHandleNote: "Soll: wie auf dem Griff eingelernt.",
   camShapeNote: "Soll: wie mit diesem Teil eingelernt (Umriss).",
   camFocusWarn: "Achtung, nicht im Fokus: {how}. Die Lage ist gemessen, aber die Markierung würde unscharf. Erst den Fokus einstellen (Fokus prüfen), dann noch einmal ausrichten.",
   camTurnUnsure: "Das Teil sieht gedreht gleich aus: genommen wurde die Drehung, die der eingelernten Lage am nächsten ist.",
+  placeTitle: "Platzierung auf dem Teil", placeWait: "Hände aus dem Bild, die Kamera sucht das Teil …", placeGuide: "Teil wie gestrichelt einlegen, dann ausrichten.", placeUnchecked: "Berechnet aus der Ausrichtung, noch nicht mit dem Rotlicht gemessen.",
+  placeOk: "Mit Rotlicht gemessen: {mm} mm / {deg}° neben dem Soll.", placeOff: "Nicht am Soll: {mm} mm / {deg}° daneben.",
+  placeOver: "Das Layout steht {mm} mm über das Teil hinaus.", placeTurn: "Leserichtung der Texte nicht bekannt.",
+  camTeach3: "Zur Probe das Teil anders hinlegen.", camWhich: "Teil erkennen",
+  camWhichIs: "Erkannt: Teil der Vorlage {t}.", camWhichOther: "Geladen ist aber {t}.",
+  camWhichNone: "Keines der eingelernten Teile.", camWhichUnsure: "Nicht eindeutig: passt zu {a}.",
+  camAlike: "Achtung: sieht aus wie das Teil von {a}.",
   camTeachBox: "Teil einlernen (Rohre, Behälter, runde Teile …)",
   camTeachWhy: "Für Teile, die keine Platte mit bekannter Größe sind: einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Danach findet die Kamera jedes Teil dieser Vorlage an seinem Umriss. Vorher den Fokus einstellen: sitzt die Kamera am Laserkopf, ändert sich ihr Bild mit der Höhe.",
   camTeachWhyFixed: "Für Teile, die keine Platte mit bekannter Größe sind: einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Danach findet die Kamera jedes Teil dieser Vorlage an seinem Umriss. Die Kamera ist fest: das leere Feld gilt für alle Vorlagen ohne eigenes (gleiche Vorrichtung), Platten werden ebenfalls daran gefunden.",
@@ -2234,6 +2277,9 @@ Object.assign(T.de, {
   camUnteach: "Einlernen löschen", camUnteachAsk: "Das Einlernen für Vorlage {t} löschen (gemerkte Lage, Umriss, Bild des leeren Felds)?",
   camStNone: "Bisher: die Kamera sucht eine Platte von {w} × {h} mm, der Rahmen gehört mittig darauf.",
   camStPlate: "Bisher: Platte von {w} × {h} mm, Rahmen an der gemerkten Lage ({at}, {by}).",
+  camHandle: "Auf dem Griff einlernen", camHandleAsk: "Sitzt der Rotlicht-Rahmen jetzt genau richtig auf dem Griff? Gemerkt wird die Lage zum Ende des Griffs: sie gilt für runde Teile mit Griff in jeder Größe.",
+  camHandleDone: "Griff für Vorlage {t} eingelernt ({w} mm breit, Scheibe {d} mm).",
+  camStHandle: "Eingelernt am {at} von {by}: auf dem Griff, für jede Größe.",
   camStShape: "Eingelernt am {at} von {by}: Umriss aus {n} Punkten, {a} cm².",
   camStNoPlate: "Die Vorlage hat keine Plattengröße: die Kamera braucht ein eingelerntes Teil.",
   camStEmpty: "Leeres Feld: aufgenommen am {at}.", camStNoEmpty: "Leeres Feld: noch nicht aufgenommen.", camStNoJob: "Kein Auftrag geladen.",
@@ -2293,12 +2339,23 @@ Object.assign(T.en, {
   camCalDone: "Calibrated: {n} places, {rms} mm on average, 1 pixel = {px} mm.",
   camCalInfo: "Calibrated on {at} by {by} with template {t}: {n} places, {rms} mm on average (largest {max} mm), 1 pixel = {px} mm.",
   camCalNone: "Not calibrated yet: the live picture works, measuring and aligning do not.",
+  camSheet: "Print the sheet", camSheetAsk: "Test without a laser: lay the printed sheet flat in the middle of the camera picture, all markers visible. The ruler on it must be exactly 100 mm long. Take the sheet away afterwards; the camera must not move any more.",
+  camSheetDone: "Calibrated with the sheet: {n} markers, {rms} mm on average, 1 pixel = {px} mm.",
+  camSheetInfo: "Test without a laser: calibrated on {at} by {by} with the sheet, {n} markers, {rms} mm on average (largest {max} mm), 1 pixel = {px} mm. The red light is drawn into the picture.",
   camForget: "Delete calibration", camForgetAsk: "Delete the calibration? Measuring and automatic alignment work again only after a new one.",
   camProbe: "Find cameras", camProbeNone: "No USB camera found.", camProbeList: "Found (number for camera.device):",
   camTol: "Tolerance: {mm} mm, {deg}°",
+  camHandleNote: "Target: as taught on the handle.",
   camShapeNote: "Target: as taught with this part (outline).",
   camFocusWarn: "Careful, not in focus: {how}. The position is measured, but the mark would be blurred. Set the focus first (Check focus), then align again.",
   camTurnUnsure: "The part looks the same turned round: the turn nearest to the taught position was taken.",
+  placeTitle: "Placement on the part", placeWait: "Hands out of the picture, the camera is looking for the part …", placeGuide: "Lay the part as the dashed line shows, then align.", placeUnchecked: "Computed from the alignment, not yet measured with the red light.",
+  placeOk: "Measured with the red light: {mm} mm / {deg}° off target.", placeOff: "Not on target: {mm} mm / {deg}° off.",
+  placeOver: "The layout sticks out of the part by {mm} mm.", placeTurn: "Which way the texts read is not known.",
+  camTeach3: "To try it, put the part down differently.", camWhich: "Recognise the part",
+  camWhichIs: "Recognised: the part of template {t}.", camWhichOther: "But {t} is loaded.",
+  camWhichNone: "None of the taught parts.", camWhichUnsure: "Not clear: it fits {a}.",
+  camAlike: "Careful: it looks like the part of {a}.",
   camTeachBox: "Teach a part (pipes, vessels, round parts …)",
   camTeachWhy: "For parts that are no plate of a known size: show once what the part looks like and where the frame belongs. After that the camera finds every part of this template by its outline. Set the focus first: with the camera on the laser head its picture changes with the height.",
   camTeachWhyFixed: "For parts that are no plate of a known size: show once what the part looks like and where the frame belongs. After that the camera finds every part of this template by its outline. The camera is fixed: the empty field serves every template without one of its own (same jig), and plates are found against it too.",
@@ -2310,6 +2367,9 @@ Object.assign(T.en, {
   camUnteach: "Delete teaching", camUnteachAsk: "Delete what was taught for template {t} (kept position, outline, picture of the empty field)?",
   camStNone: "So far: the camera looks for a plate of {w} × {h} mm, the frame belongs centred on it.",
   camStPlate: "So far: plate of {w} × {h} mm, frame at the kept position ({at}, {by}).",
+  camHandle: "Teach on the handle", camHandleAsk: "Does the red-light frame sit exactly right on the handle now? Its place from the handle's end is kept: it holds for round parts with a handle of any size.",
+  camHandleDone: "Handle taught for template {t} ({w} mm wide, disc {d} mm).",
+  camStHandle: "Taught on {at} by {by}: on the handle, for any size.",
   camStShape: "Taught on {at} by {by}: outline of {n} points, {a} cm².",
   camStNoPlate: "The template has no plate size: the camera needs a taught part.",
   camStEmpty: "Empty field: taken on {at}.", camStNoEmpty: "Empty field: not taken yet.", camStNoJob: "No job loaded.",
@@ -2399,8 +2459,9 @@ function camDraw(el) {
     sv.innerHTML = (f.p0 ? `<path class="fx" d="M${f.p0[0] - r * 1.6},${f.p0[1]}h${r * 3.2}M${f.p0[0]},${f.p0[1] - r * 1.6}v${r * 3.2}"/>` : "")
       + (f.dots || []).map((d) => `<circle class="fd${f.ok ? " ok" : ""}" cx="${d.x}" cy="${d.y}" r="${r}"/>`).join("");
   } else sv.innerHTML = m && size ? poly(m.px.plate, "pl") + poly(m.px.target, "tg") + poly(m.px.outline, "ol") : "";
+  if (!f && size && el.closest("#alDlg") && placeHolds()) sv.innerHTML += placeShapes(place);  // the layout itself, while aligning
   const running = el.querySelector(".camimg").getAttribute("src");
-  note.textContent = !c ? "" : !c.enabled ? tf("camProblem", { e: c.problem || "" }) : c.error ? tf("camNoPicture", { e: c.error })
+  note.textContent = !c ? "" : !c.enabled ? tf("camProblem", { e: c.problem || "" }) : c.error ? tf("camNoPicture", { e: uiMsg("camera: " + c.error).replace(/^(camera|Kamera): /, "") })
     : !running ? "" : size ? tf("camStat", { w: size[0], h: size[1], fps: Math.round(c.fps) }) + (m ? " · " + t("camLegend") : "") : t("camOpening");
   note.classList.toggle("err", !!(c && c.enabled && c.error));
 }
@@ -2442,13 +2503,130 @@ function placeCamDock() {
   if (slot && dock) slot.replaceWith(dock);
 }
 
+/* The placement preview above "Mark": the loaded layout, with its values, drawn onto the camera's
+   picture where the laser will mark it now. Fetched again every two seconds and at once when the
+   alignment changes; one element, kept across the page's redraws. */
+let place = null;      // the last answer of /api/camera/placement
+let placeBusy = false;
+const sameAlign = (a, b) => ["dx", "dy", "angle"].every((k) => Math.abs(((a || {})[k] || 0) - ((b || {})[k] || 0)) < 0.002);
+// The server draws from the laser's own state, so its answer holds until an event says otherwise.
+let placeOld = false, placeSeen = 0;  // an event moved the layout since; events so far
+const placeHolds = () => !!(place && !placeOld && agent && agent.job && place.job_id === agent.job.job_id);
+function placeEvent() {
+  placeSeen++;
+  if (!place || (agent.job && place.job_id === agent.job.job_id && sameAlign(place.align, agent.job.align))) return;
+  placeOld = true;
+  if (current.placeEl) placeDraw(current.placeEl);
+  placeFetch();
+}
+function placeShapes(p) {
+  const pts = (q) => q.map((c) => c.join(",")).join(" ");
+  const len = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  return (p.part && p.over_mm > 0.3 ? `<polygon class="pl" points="${pts(p.part)}"/>` : "")
+    + (p.guide || []).map((g) => `<polygon class="gd" points="${pts(g)}"/>`).join("") + p.slots.map((s) =>
+    s.lines.map((l) => `<polyline class="ly" points="${pts(l)}"/>`).join("")
+    + s.boxes.map((b) => `<polygon class="lb" points="${pts(b)}"/>`).join("")
+    + s.texts.map((x) => {
+      const [a, b, , d] = x.q, w = len(a, b), h = len(a, d);
+      if (!x.v || w < 1 || h < 1) return `<polygon class="lb" points="${pts(x.q)}"/>`;
+      // The box's own axes: x along the text, y down the letters; the text fills the box as marked.
+      const m = [(b[0] - a[0]) / w, (b[1] - a[1]) / w, (d[0] - a[0]) / h, (d[1] - a[1]) / h, a[0], a[1]];
+      return `<text class="lt" transform="matrix(${m.map((v) => v.toFixed(5)).join(" ")})" x="0" y="${(h * 0.97).toFixed(1)}" font-size="${(h * 1.3).toFixed(1)}"
+        textLength="${w.toFixed(1)}" lengthAdjust="spacingAndGlyphs" stroke-width="${(h * 0.12).toFixed(2)}">${esc(x.v)}</text>`;
+    }).join("")).join("") + `<polygon class="lf${p.over_mm > 0.3 ? " bad" : ""}" points="${pts(p.frame)}"/>`;
+}
+function placeNote(p) {
+  if (p.over_mm > 0.3) return [tf("placeOver", { mm: fmt1(p.over_mm) }), "bad"];
+  if (!p.checked) return [t(p.guide && p.guide.length ? "placeGuide" : "placeUnchecked"), "warnish"];
+  const v = { mm: fmt2(p.checked.mm), deg: fmt2(p.checked.deg) };
+  return p.checked.ok ? [tf("placeOk", v), "good"] : [tf("placeOff", v), "warnish"];
+}
+let placeSay = null;   // [text, class, job, alignment]: what "align automatically" is doing, or why it did not work
+function placeNoteDraw(el) {
+  const note = el.querySelector(".placenote");
+  if (placeSay && placeSay.length > 2 && !(agent && agent.job && agent.job.job_id === placeSay[2] && sameAlign(agent.job.align, placeSay[3]))) placeSay = null;
+  if (!placeSay && !place) return;
+  const [txt, cls] = placeSay || placeNote(place);
+  note.textContent = txt + (!placeSay && place.slots.some((s) => s.texts.some((q) => !q.turn_known)) ? " " + t("placeTurn") : "");
+  note.className = "placenote camresult " + cls;
+}
+function placeDraw(el, err) {
+  const sv = el.querySelector("svg"), note = el.querySelector(".placenote"), ok = placeHolds() && place.jpg;
+  if (err || (!ok && !sv.innerHTML)) {
+    if (err) { sv.innerHTML = ""; sv.toggleAttribute("hidden", true); note.textContent = err; note.className = "placenote camresult warnish"; }
+    return;
+  }
+  if (!ok) { sv.classList.add("old"); return; }   // the alignment has just changed: the new one is on its way
+  const [x, y, w, h] = place.crop;
+  sv.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+  sv.innerHTML = `<image href="data:image/jpeg;base64,${place.jpg}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="none"/>${placeShapes(place)}`;
+  sv.toggleAttribute("hidden", false);   // an SVG element has no .hidden property
+  sv.classList.remove("old");
+  placeNoteDraw(el);
+}
+const placeWanted = () => !!(me && !document.hidden && agent && agent.job && ["Loaded", "Preview", "Marking"].includes(agent.state)
+  && cam && cam.calibration && (document.querySelector("#placeBox") || ($("#alDlg") && $("#alDlg").open && $("#alCam"))));
+async function placeFetch() {
+  if (placeBusy || !placeWanted()) return;
+  placeBusy = true;
+  let err = "";
+  const seen = placeSeen;
+  try {
+    place = await api("GET", "/api/camera/placement");
+    // An event during the request may be newer than the answer: then once more.
+    placeOld = seen !== placeSeen && !!(agent && agent.job) && !sameAlign(place.align, agent.job.align);
+  }
+  catch (e) { place = null; err = e.message === "401" ? "" : uiMsg(e.message); }
+  finally { placeBusy = false; }
+  const el = document.querySelector("#placeBox");
+  if (el) placeDraw(el, err);
+  document.querySelectorAll("#alDlg .camview").forEach(camDraw);
+  if (place && placeOld) placeFetch();
+}
+setInterval(placeFetch, 2000);
+function placePreview() {
+  const slot = $("#placeSlot");
+  if (!slot || !camOn()) return;
+  if (!current.placeEl) {
+    const d = document.createElement("div");
+    d.id = "placeBox";
+    d.innerHTML = `<div class="placehead"><h3>${t("placeTitle")}</h3><button type="button" class="placeauto small" hidden>${t("camAuto")}</button></div>
+      <svg role="img" aria-label="${t("placeTitle")}" hidden></svg><div class="placenote camresult" role="status"></div>`;
+    d.querySelector(".placeauto").onclick = run(async () => {
+      placeSay = [t("placeWait"), "warnish"];
+      placeNoteDraw(d);
+      try {
+        const m = await api("POST", "/api/camera/auto-align");
+        cam = { ...(cam || {}), last: m };
+        placeSay = m.ok ? null : [camResultText(m), "bad"];
+      } catch (e) { placeSay = e.message === "401" ? null : [uiMsg(e.message), "bad"]; }
+      // What came out stays under the picture, for this alignment of this job.
+      if (placeSay) placeSay.push(agent && agent.job && agent.job.job_id, { ...((agent && agent.job && agent.job.align) || {}) });
+      placeNoteDraw(d);
+      placeOld = true;   // an answer fetched while aligning is older than this
+      placeFetch();
+    });
+    current.placeEl = d;
+  }
+  const d = current.placeEl;
+  slot.replaceWith(d);
+  if (!cam) loadCam().then(placePreviewState); else placePreviewState();
+}
+function placePreviewState() {
+  const d = current.placeEl;
+  if (!d) return;
+  d.querySelector(".placeauto").hidden = !(stationOp() && camReady() && agent && ["Loaded", "Preview"].includes(agent.state));
+  if (cam && !cam.calibration) placeDraw(d, t("camNoCal"));
+  else { placeDraw(d); placeFetch(); }
+}
+
 function camResultText(m) {
   if (!m) return "";
   const v = { mm: fmt2(m.off.mm), deg: fmt2(m.off.deg), n: m.steps };
   const head = m.ok ? tf("camOk", v) : m.steps != null && m.converged === false ? tf("camNotConverged", v) : tf("camOff2", v);
   const part = tf("camPart", { x: fmtSigned(m.plate.cx, 1), y: fmtSigned(m.plate.cy, 1), a: fmtSigned(m.plate.angle, 1) });
   const bigger = m.scale ? Math.round((m.scale - 1) * 100) : 0;
-  return [head, part, m.mode === "shape" ? t("camShapeNote") : m.taught ? t("camTaughtNote") : t("camCentredNote"),
+  return [head, part, m.handle ? t("camHandleNote") : m.mode === "shape" ? t("camShapeNote") : m.taught ? t("camTaughtNote") : t("camCentredNote"),
     m.plate.others ? tf("camOthers", { n: m.plate.others }) : "", m.plate.turn_unsure ? t("camTurnUnsure") : "",
     bigger >= 3 ? tf("camScale", { p: bigger }) : "", m.plate.empty === "stale" ? t("camEmptyStale") : ""].filter(Boolean).join(" ");
 }
@@ -2459,6 +2637,13 @@ function camFocusWarnText(m) {
   if (!f || f.ok) return "";
   const mm = fmt1(Math.abs(f.mm));
   return tf("camFocusWarn", { how: !f.sure ? tf("focAbout", { mm }) : f.mm > 0 ? tf("focUp", { mm }) : tf("focDown", { mm }) });
+}
+
+// Which taught part lies there, and whether it is the loaded job's.
+function camWhichText(w) {
+  if (w.unsure) return tf("camWhichUnsure", { a: w.alike.join(", ") });
+  if (!w.template) return t("camWhichNone");
+  return tf("camWhichIs", { t: w.template }) + (w.loaded && w.loaded !== w.template ? " " + tf("camWhichOther", { t: w.loaded }) : "");
 }
 
 // The camera's part of the alignment window: live picture, and the three things it can do.
@@ -2476,7 +2661,8 @@ function camAlignHtml() {
       <p class="muted small-text">${t(cam.mount === "head" ? "camTeachWhy" : "camTeachWhyFixed")}</p>
       <p class="small-text" id="camTeachState"></p>
       <ol class="small-text"><li>${t("camTeach1")} <button type="button" id="camEmpty" class="small">${t("camEmpty")}</button></li>
-        <li>${t("camTeach2")} <button type="button" id="camShape" class="small">${t("camShape")}</button></li></ol>
+        <li>${t("camTeach2")} <button type="button" id="camShape" class="small">${t("camShape")}</button> <button type="button" id="camHandle" class="small">${t("camHandle")}</button></li>
+        <li>${t("camTeach3")} <button type="button" id="camWhich" class="small">${t("camWhich")}</button></li></ol>
       <div class="row camrow"><button type="button" id="camUnteach" class="small">${t("camUnteach")}</button></div>
       ${demoHandHtml(["part", "next_part", "next_shape"])}</details>` : ""}</div>`;
 }
@@ -2522,8 +2708,9 @@ function bindCamAlign() {
   });
   $("#camAuto").onclick = act("/api/camera/auto-align");
   $("#camMeasure").onclick = act("/api/camera/measure");
-  const taught = (r) => toast(r.target.kind === "shape" ? tf("camShapeDone", { t: r.template, n: r.target.points, a: fmt1(r.target.area_mm2 / 100) })
-    : tf("camTaught", { t: r.template, x: fmtSigned(r.target.ox, 2), y: fmtSigned(r.target.oy, 2), a: fmtSigned(r.target.angle, 2) }), 7000);
+  const taught = (r) => toast((r.alike && r.alike.length ? tf("camAlike", { a: r.alike.join(", ") }) + " " : "") + (r.target.kind === "handle" ? tf("camHandleDone", { t: r.template, w: fmt1(r.target.width_mm), d: fmt1(r.target.disc_mm) })
+    : r.target.kind === "shape" ? tf("camShapeDone", { t: r.template, n: r.target.points, a: fmt1(r.target.area_mm2 / 100) })
+    : tf("camTaught", { t: r.template, x: fmtSigned(r.target.ox, 2), y: fmtSigned(r.target.oy, 2), a: fmtSigned(r.target.angle, 2) })), 7000);
   // What was taught for the loaded job's template, under "Teach a part".
   let teaching = null;
   const teachState = async () => {
@@ -2531,11 +2718,12 @@ function bindCamAlign() {
     const el = $("#camTeachState"), g = teaching.target, p = teaching.plate, e = teaching.empty;
     if (!el) return;
     const first = !teaching.template ? t("camStNoJob")
+      : g && g.kind === "handle" ? tf("camStHandle", { at: fmtTime(g.at), by: g.by })
       : g && g.kind === "shape" ? tf("camStShape", { at: fmtTime(g.at), by: g.by, n: g.points, a: fmt1(g.area_mm2 / 100) })
       : !p ? t("camStNoPlate") : g ? tf("camStPlate", { w: p[0], h: p[1], at: fmtTime(g.at), by: g.by }) : tf("camStNone", { w: p[0], h: p[1] });
     el.textContent = first + " " + (!teaching.template ? "" : !e ? t("camStNoEmpty")
       : e.shared ? tf("camStEmptyShared", { at: fmtTime(e.at), t: e.from || "?" }) : tf("camStEmpty", { at: fmtTime(e.at) }));
-    $("#camShape").disabled = !e;
+    $("#camShape").disabled = $("#camHandle").disabled = !e;
     $("#camUnteach").disabled = !g && !e;
   };
   const after = async () => { await loadCam(); camDraw(v); await teachState(); };
@@ -2554,6 +2742,20 @@ function bindCamAlign() {
       if (!(await ask({ title: t("camShape"), body: t("camShapeAsk"), okLabel: t("camShape") }))) return;
       taught(await api("POST", "/api/camera/teach", { shape: true }));
       await after();
+    });
+    $("#camHandle").onclick = run(async () => {
+      if (!(await ask({ title: t("camHandle"), body: t("camHandleAsk"), okLabel: t("camHandle") }))) return;
+      taught(await api("POST", "/api/camera/teach", { handle: true }));
+      await after();
+    });
+    $("#camWhich").onclick = run(async () => {
+      const r = $("#camResult");
+      r.textContent = "…"; r.className = "camresult";
+      try {
+        const w = await api("POST", "/api/camera/recognise");
+        r.textContent = camWhichText(w);
+        r.className = "camresult " + (w.template && (!w.loaded || w.loaded === w.template) ? "good" : "warnish");
+      } catch (e) { r.textContent = ""; throw e; }
     });
     $("#camUnteach").onclick = run(async () => {
       if (!teaching || !teaching.template) return;
@@ -2693,7 +2895,7 @@ function camStationCard(station) {
       if (!view) { view = camViewEl(); $("#camLive").appendChild(view); camStart(view); }
       const k = cam.calibration;
       $("#camInfo").innerHTML = `<p class="${k && cam.calibration_fits !== false ? "" : "warn"}">${!k ? t("camCalNone") : cam.calibration_fits === false ? t("camCalOld")
-          : esc(tf("camCalInfo", { at: fmtTime(k.at), by: k.by, t: k.template, n: k.points_used, rms: fmt2(k.rms_mm), max: fmt2(k.max_mm), px: fmt2(k.mm_per_px) }))}</p>
+          : esc(tf(k.sheet ? "camSheetInfo" : "camCalInfo", { at: fmtTime(k.at), by: k.by, t: k.template, n: k.points_used, rms: fmt2(k.rms_mm), max: fmt2(k.max_mm), px: fmt2(k.mm_per_px) }))}</p>
         ${cam.tolerance ? `<p class="muted small-text">${tf("camTol", { mm: fmt2(cam.tolerance.mm), deg: fmt2(cam.tolerance.deg) })}</p>` : ""}
         <p class="muted small-text">${t(cam.mount === "head" ? "camMountHead" : "camMountHousing")}</p>
         ${cam.mount !== "head" && k ? `<p id="camPos" class="${cam.position && cam.position.moved ? "warn" : ""}">${esc(camPosText(cam.position))}</p>
@@ -2701,6 +2903,7 @@ function camStationCard(station) {
         <p>${esc(focusInfoText(cam.focus, cam.tolerance ? cam.tolerance.focus_mm : 0.5))}</p>
         <div class="row" style="margin-bottom:12px"><button id="camFocus">${t("focBtn")}${isAdmin() && station ? " / " + t("focTeach") : ""}</button></div>
         ${isAdmin() ? `<div class="row"><button id="camCal" class="primary" ${station ? "" : "disabled"}>${t("camCal")}</button>
+          ${cam.desk ? `<a class="btn small" href="/api/camera/sheet" target="_blank" rel="noopener">${t("camSheet")}</a>` : ""}
           ${k ? `<button id="camForget" class="small" ${station ? "" : "disabled"}>${t("camForget")}</button>` : ""}
           ${station ? "" : `<span class="muted small-text">${t("onlyStationHere")}</span>`}</div>
           <details class="camteach" id="camPics"><summary>${t("camPics")}</summary><div id="camPicList" class="small-text">…</div></details>` : ""}`;
@@ -2720,10 +2923,10 @@ function camStationCard(station) {
         : `<p class="muted">${t("camProbeNone")}</p>`;
     });
     if ($("#camCal")) $("#camCal").onclick = run(async () => {
-      if (!(await ask({ title: t("camCalTitle"), body: t("camCalAsk"), okLabel: t("camCal") }))) return;
+      if (!(await ask({ title: t("camCalTitle"), body: t(cam.desk ? "camSheetAsk" : "camCalAsk"), okLabel: t("camCal") }))) return;
       cam = { ...(await api("POST", "/api/camera/calibrate")), is_station: cam.is_station };
       const k = cam.calibration;
-      toast(tf("camCalDone", { n: k.points_used, rms: fmt2(k.rms_mm), px: fmt2(k.mm_per_px) }), 7000);
+      toast(tf(k.sheet ? "camSheetDone" : "camCalDone", { n: k.points_used, rms: fmt2(k.rms_mm), px: fmt2(k.mm_per_px) }), 7000);
       draw();
     });
     if ($("#camForget")) $("#camForget").onclick = run(async () => {
@@ -2913,15 +3116,55 @@ function flowHtml({ loadedHere, st, redSeen, markLabel, markOk, loadDisabled, ex
         ${loadedHere && agent.job && Object.keys(agent.job.pens || {}).length ? `<div class="warn">${esc(tf("pensChangedRun", { list: runPenText(agent.job.pens) }))}</div>` : ""}
         ${loadedHere && agent.job ? redExtrasHtml(ready, oneObjOk) : ""}</div></li>
     </ol>
+    ${loadedHere ? `<div id="placeSlot"></div>` : ""}
     <button id="bMark" class="mark" ${markOk ? "" : "disabled"}>${markLabel}</button>
     <button id="bStop" class="stop">${t("stop")}</button>${after}</div>`;
 }
 
 // In place of the steps once a job or run is marked in full: the back-end took it off the laser
 // (a START press cannot mark it twice). Re-marking loads it again and asks for the reason.
-function doneHtml({ title, last, next = "" }) {
+/* The photo taken after a marking: A = {run, photo: true | "pending" | false, started_at}. */
+const photoUrl = (run) => `/api/marks/${encodeURIComponent(run)}/photo.jpg`;
+const photoBtn = (a) => a.photo === true
+  ? `<button type="button" class="photobtn" data-photo="${esc(a.run)}" data-title="${esc([[a.order_no, a.position].filter(Boolean).join(" / "), fmtTime(a.started_at)].filter(Boolean).join(" · "))}">${t("photo")}</button>` : "";
+const photoBig = (a) => !a || !a.photo ? "" : a.photo === true
+  ? `<button type="button" class="photobig" data-photo="${esc(a.run)}" data-title="${esc(fmtTime(a.started_at))}"><img src="${photoUrl(a.run)}" alt="${t("photo")}"></button>`
+  : `<div class="photobig wait">${t("photoComes")}</div>`;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("[data-photo]");
+  if (!b) return;
+  const d = $("#dlg");
+  if (d.open) return;
+  d.innerHTML = `<form method="dialog" class="wide"><h2>${t("photo")} · ${esc(b.dataset.title)}</h2>
+    <a href="${photoUrl(b.dataset.photo)}" target="_blank" rel="noopener"><img class="photofull" src="${photoUrl(b.dataset.photo)}" alt="${t("photo")}"></a>
+    <div class="row"><span class="spacer"></span><button value="ok" class="primary">${t("dlgClose")}</button></div></form>`;
+  d.classList.add("wide");
+  d.onclose = () => d.classList.remove("wide");
+  d.returnValue = "";
+  d.showModal();
+});
+// The photo comes a moment after the result (while the laser marks, there is nothing to wait for):
+// READ() gets the page's data anew and returns its newest attempt. Only the photo's own place is
+// drawn again, never the page: its buttons stay where the operator's finger is.
+let photoTimer = null;
+const photoPending = (a) => !!(a && a.photo === "pending" && a.result);
+function photoWait(a, here, read) {
+  clearTimeout(photoTimer);
+  if (!photoPending(a)) return;
+  photoTimer = setTimeout(async () => {
+    if (left(here)) return;
+    const now = await read().catch(() => a);
+    if (left(here)) return;
+    const w = document.querySelector(".photobig.wait");
+    if (w && !photoPending(now)) w.outerHTML = photoBig(now) || "";
+    photoWait(now, here, read);
+  }, 800);
+}
+
+function doneHtml({ title, last, photo = null, next = "" }) {
   return `<div class="card flow donecard"><div class="bigok"><span>✓</span>${esc(title)}</div>
     ${last ? `<p class="muted">${esc(tf("doneBy", { when: fmtTime(last.started_at), who: last.operator || "" }))}</p>` : ""}
+    ${photoBig(photo)}
     <p class="hint">${t("doneUnloaded")}</p>
     ${next}<a class="btn ${next ? "" : "primary"} big" href="#/queue">${t("toList")}</a>
     <button id="bRedo" class="linkish">${t("redoLink")}</button></div>`;
@@ -2930,6 +3173,7 @@ function doneHtml({ title, last, next = "" }) {
 function bindFlow({ load, markUrl, needsReason, st, templateId, pens = [] }) {
   if ($("#bAlign")) $("#bAlign").onclick = () => openAlign(templateId);
   if ($("#bPens")) $("#bPens").onclick = () => openPens(pens);
+  placePreview();
   refreshAlign();  // the page was drawn again after an agent change: follow it in the open window
   // Stop is never held back while an earlier Stop is on its way (no event passed: run() does not disable it).
   $("#bStop").onclick = () => run(() => api("POST", "/api/stop"))();
@@ -2984,7 +3228,7 @@ async function viewBatch(id) {
     const invalid = b.jobs.some((j) => Object.keys(j.validation).length);
     const incl = redo || ($("#inclM") ? $("#inclM").checked : false);
     const done = station && allDone && !loadedHere && !redo;
-    const flow = done ? doneHtml({ title: t("doneRunMarked"), last: null,
+    const flow = done ? doneHtml({ title: t("doneRunMarked"), last: null, photo: b.last,
       next: b.next_batch_id ? `<a id="bNext" class="btn primary big" href="#/batch/${b.next_batch_id}">${t("nextRun")} →</a>` : "" })
     : station ? flowHtml({
       loadedHere, st, redSeen, markOk: loadedHere && ["Loaded", "Preview"].includes(st),
@@ -3020,6 +3264,9 @@ async function viewBatch(id) {
         <div id="camSlot"></div>
       </div>${flow}</div>`;
     placeCamDock();
+    photoWait(b.last, here, async () => {
+      return (await api("GET", "/api/batches/" + b.id)).last;   // b stays: other changes are drawn by onData
+    });
     if (done) {
       if ($("#bNext")) $("#bNext").focus();
       $("#bRedo").onclick = run(async () => {
@@ -3131,13 +3378,13 @@ async function viewOrders() {
   const listAttr = (c) => (choiceOf[c] ? ` list="och-${cols.indexOf(c)}" placeholder="${esc(choiceOf[c][0])}"` : "");
   // Column C is a unit that a position marked with template TPL picks inside its value's field. It
   // gets a field of its own only if another of the POSITIONS reads or holds it without its value.
-  const inValue = (tpl, c) => !!((infoOf[tpl] || {}).unit_of || {})[c];
+  const inValue = (tpl, c) => !!(((infoOf[tpl] || {}).unit_of || {})[c] || ((infoOf[tpl] || {}).unit_old || {})[c]);
   const shownCols = (all, positions) => all.filter((c) => !positions.some((p) => inValue(p.tpl, c))
     || positions.some((p) => !inValue(p.tpl, c) && ((colCache[p.tpl] || []).includes(c) || String(p.values[c] || "").trim())));
   // The unit to pick inside value column C's field, for a position with these VALUES; "" without one.
   const unitHtml = (tpl, c, values, attrs) => {
     const u = unitColOf(infoOf[tpl], c);
-    return u ? unitSelHtml(infoOf[tpl].choices[u], values[u], attrs(u)) : "";
+    return u ? unitSelHtml(infoOf[tpl].choices[u], unitStored(infoOf[tpl], u, values), attrs(u)) : "";
   };
   let cols = [];
   const tplOptsRow = (cur) => `<option value="">${t("tplOfOrder")}</option>`
@@ -3150,6 +3397,8 @@ async function viewOrders() {
     if (!r) return;
     if (i.dataset.c === "__pos") r.pos = i.value;
     else if (i.dataset.c === "__tpl") r.tpl = i.value;
+    // The default unit beside an empty value says nothing.
+    else if (i.tagName === "SELECT" && !i.selectedIndex && !i.parentElement.querySelector("input").value.trim()) delete r.values[i.dataset.c];
     else r.values[i.dataset.c] = i.value;
   });
   // The template a row is marked with (its own, or the order's), and whether it reads column C:
@@ -3309,8 +3558,12 @@ async function viewOrders() {
       o.items.forEach((x) => Object.keys(x.values).forEach((c) => { if (!needed.includes(c) && !extra.includes(c)) extra.push(c); }));
       return { needed, cols: shownCols([...needed, ...extra], o.items.map((x) => ({ tpl: tplOf(x), values: x.values }))) };
     };
-    // A unit not chosen is the template's default, never missing.
-    const cellCls = (x, c) => (needOf(x).has(c) ? (String(x.values[c] || "").trim() || inValue(tplOf(x), c) ? "need" : "need miss") : "unused");
+    // Red: empty, unless the template has a default for it; a unit that is none of the template's.
+    const cellCls = (x, c) => {
+      const info = infoOf[tplOf(x)] || {}, v = String(x.values[c] || "").trim(), units = (info.units || {})[c];
+      if (v && units && !units.includes(v)) return "need miss";
+      return needOf(x).has(c) ? (v || inValue(tplOf(x), c) || (info.defaults || []).includes(c) ? "need" : "need miss") : "unused";
+    };
     const tplOpts = (cur) => `<option value="">${t("noneOpt")}</option>` + [...new Set([...tplNames, ...(cur ? [cur] : [])])]
       .map((n) => `<option value="${esc(n)}" ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("");
     const byRef = new Map(items.map((x) => [x.ref, x]));
@@ -3388,8 +3641,11 @@ async function viewOrders() {
       const key = inp.dataset.ref + "\u0000" + inp.dataset.col;
       let out;
       try {
-        // Only this field: what others changed meanwhile in the same position stays.
-        out = await api("PATCH", "/api/source/items/values", { ref: x.ref, values: { [inp.dataset.col]: inp.value } });
+        // Only this field (and the unit shown beside it): what others changed meanwhile in the same
+        // position stays.
+        const sel = inp.value.trim() ? unitTyped(inp) : null;
+        out = await api("PATCH", "/api/source/items/values", { ref: x.ref, values: { [inp.dataset.col]: inp.value,
+          ...(sel && sel.value !== x.values[sel.dataset.col] ? { [sel.dataset.col]: sel.value } : {}) } });
       } catch (e) {
         // Only while the position is being marked: afterwards it is sent again. Any other refusal
         // (e.g. marked meanwhile: its values are fixed now) puts the stored value back.
@@ -3500,17 +3756,23 @@ async function viewManual() {
     <div class="row"><select id="tpl">${active.map((x) => `<option value="${x.id}">${esc(x.name)} v${x.version}</option>`).join("")}</select>
     <input id="ord" placeholder="${t("order")}"></div><div id="flds" style="margin-top:12px"></div>
     <button class="primary" id="mk" style="margin-top:12px">${t("create_job")}</button></div>`;
+  const unitsOf = (f) => String(f.units || "").split(",").map((u) => u.trim()).filter(Boolean);
   const drawFields = () => {
     const tpl = active.find((x) => String(x.id) === $("#tpl").value);
     $("#flds").innerHTML = tpl ? `<table>${tpl.fields.filter((f) => f.source_column).map((f) => `<tr><th>${esc(f.object_name)}${f.required ? " *" : ""}</th>
-      <td><input data-f="${esc(f.object_name)}" maxlength="${f.max_length || ""}" placeholder="${esc(f.example || "")}" style="width:100%"></td></tr>`).join("")}</table>` : "";
+      <td><span class="uval"><input data-f="${esc(f.object_name)}" maxlength="${f.max_length || ""}" placeholder="${esc(f.default_value || f.example || "")}">${
+        unitsOf(f).length ? unitSelHtml(unitsOf(f), "", `data-fu="${esc(f.object_name)}" aria-label="${esc(f.object_name)}"`) : ""}</span></td></tr>`).join("")}</table>` : "";
   };
   $("#tpl").onchange = drawFields;
   drawFields();
   $("#mk").onclick = run(async () => {
-    const values = {};
-    document.querySelectorAll("[data-f]").forEach((i) => (values[i.dataset.f] = i.value));
-    const job = await api("POST", "/api/jobs/manual", { template_id: Number($("#tpl").value), values, order_no: $("#ord").value });
+    const values = {}, units = {};
+    document.querySelectorAll("[data-fu]").forEach((s) => (units[s.dataset.fu] = s.value));
+    document.querySelectorAll("[data-f]").forEach((i) => {
+      const v = i.value.trim(), u = v && unitTyped(i);
+      values[i.dataset.f] = u && !v.endsWith(u.value) ? `${v} ${u.value}` : i.value;
+    });
+    const job = await api("POST", "/api/jobs/manual", { template_id: Number($("#tpl").value), values, units, order_no: $("#ord").value });
     location.hash = "#/job/" + job.id;
   });
 }
@@ -3536,6 +3798,7 @@ async function viewJob(id) {
     const cancel = isOperator() && ["Open", "Failed"].includes(job.status) ? `<button id="bCancel" class="small">${t("cancelJob")}</button>` : "";
     const done = station && job.status === "Marked" && !loadedHere && !redo;
     const flow = done ? doneHtml({ title: t("doneMarked"), last: job.attempts.find((a) => a.result === "marked"),
+      photo: job.attempts.find((a) => a.result === "marked"),
       next: job.next_ref ? `<button id="bNext" class="primary big">${t("nextPos")} →</button>` : "" })
     : station ? flowHtml({
       loadedHere, st, redSeen,
@@ -3563,11 +3826,17 @@ async function viewJob(id) {
             ${(job.validation[f.object_name] || []).map((e) => `<div class="err">${esc(e)}</div>`).join("")}</td></tr>`).join("")}</table>
         </div>
         <div id="camSlot"></div>
-        <div class="card"><h2>${t("attempts")}</h2>${attemptsTable(job.attempts)}</div>
+        <div class="card"><h2>${t("attempts")}</h2><div id="attempts">${attemptsTable(job.attempts)}</div></div>
         ${job.order_no && !job.manual ? `<div class="card"><h2>${t("orderChanges")} ${esc(job.order_no)}</h2>${changes == null ? `<p class="muted">…</p>` : changesTable(changes)}</div>` : ""}
       </div>${flow}</div>`;
 
     placeCamDock();
+    photoWait(job.attempts.find(photoPending), here, async () => {
+      const now = (await api("GET", "/api/jobs/" + job.id)).attempts;   // job stays: other changes are drawn by onData
+      const tab = $("#attempts");
+      if (tab && !left(here)) tab.innerHTML = attemptsTable(now);
+      return now.find(photoPending) || now.find((a) => a.result === "marked");
+    });
     if ($("#bReload")) $("#bReload").onclick = run(() => loadOnLaser(`/api/jobs/${job.id}/load`));
     if (done) {
       if ($("#bNext")) { $("#bNext").onclick = run(() => openRef(job.next_ref)); $("#bNext").focus(); }
@@ -3644,7 +3913,7 @@ function attemptsTable(rows) {
     ${rows.map((a) => `<tr><td>${fmtTime(a.started_at)}</td><td>${esc(a.order_no || "")} ${esc(a.position || "")}</td><td>${esc(a.operator)}</td>
       <td>${!a.result ? `<span class="badge b-Unknown">${t("open")}</span>`
         : a.result === "failed" && /^not fired/.test(a.note || "") ? `<span class="badge b-Open">${esc(jsLabel("not_fired"))}</span>`  // the laser never reached it
-        : chip(a.result)}</td>
+        : chip(a.result)} ${photoBtn(a)}</td>
       <td><span class="val">${esc(Object.values(a.values_marked).join(" | "))}</span></td><td>${a.duration_ms != null ? (a.duration_ms / 1000).toFixed(1) + " s" : ""}</td>
       <td>${esc([a.remark_reason, noteShown(a.note), noteShown(a.agent_error)].filter(Boolean).join("; "))}</td></tr>`).join("")}</tbody></table>`;
 }
@@ -3863,7 +4132,8 @@ function bindVarsCard(main, reload) {
 
 async function viewTemplates() {
   const here = current;
-  const [data, vars, src] = await Promise.all([api("GET", "/api/templates"), api("GET", "/api/variables"), api("GET", "/api/source")]);
+  const [data, vars, src, shipped] = await Promise.all([api("GET", "/api/templates"), api("GET", "/api/variables"), api("GET", "/api/source"),
+    isAdmin() ? api("GET", "/api/templates/shipped") : []]);
   if (left(here)) return;
   const main = $("#main");
   const groups = {};
@@ -3889,7 +4159,8 @@ async function viewTemplates() {
           <input type="file" name="file" accept=".ezd,.zip" required aria-label="${t("file")}">
           <label class="row" style="gap:8px"><input type="checkbox" name="assign_part_types" value="true">${t("takePartTypes")}</label>
           <button class="primary">${t("upload")}</button></form>
-        <p class="muted small-text">${esc(t("placeholderHint"))}</p></div>
+        <p class="muted small-text">${esc(t("placeholderHint"))}</p>
+        ${shipped.filter((s) => !s.exists).map((s) => `<button type="button" data-shipped="${esc(s.name)}">${esc(tf("shippedMake", { n: s.name }))}</button>`).join(" ")}</div>
       <details class="card more"><summary><h2>${t("more")}</h2></summary>
         <h3>${t("testTpl")}</h3><p class="muted">${t("testTplHint")}</p><button id="testTpl">${t("testTpl")}</button>
         ${names.length ? `<h3>${t("dxfTitle")}</h3><p class="muted">${t("dxfHint")}</p><a class="btn" href="#/templates/dxf">${t("dxfCard")} …</a>` : ""}</details>
@@ -3899,6 +4170,11 @@ async function viewTemplates() {
   }));
   bindVarsCard(main, viewTemplates);
   $("#uf").onsubmit = run(async (e) => { e.preventDefault(); await uploadTemplate(new FormData(e.target)); });
+  main.querySelectorAll("[data-shipped]").forEach((b) => (b.onclick = run(async () => {
+    await ensureConnected();
+    const out = await api("POST", "/api/templates/shipped/" + encodeURIComponent(b.dataset.shipped));
+    location.hash = "#/templates/" + out.id;
+  })));
   $("#testTpl").onclick = run(async () => {
     await ensureConnected();
     const out = await api("POST", "/api/templates/test");

@@ -303,9 +303,11 @@ def test_move_to_other_template_needs_scope(env):
     r = order(c, "S1", 2)
     body = {"refs": [r[0]], "template_name": "mat_plate", "run_index": 0}
     resp = c.post("/api/plan/move", json=body)
-    assert resp.status_code == 409 and resp.json() == {"error": "scope_required", "missing": {r[0]: ["material"]}}
+    assert resp.status_code == 409 and resp.json() == {"error": "scope_required", "missing": {r[0]: ["material"]},
+                                                        "choices": {}}
     resp = c.post("/api/plan/move", json=dict(body, scope="order"))
-    assert resp.status_code == 409 and resp.json() == {"error": "values_required", "missing": {r[0]: ["material"]}}
+    assert resp.status_code == 409 and resp.json() == {"error": "values_required", "missing": {r[0]: ["material"]},
+                                                        "choices": {}}
     assert refs(c.get("/api/plan").json()) == r  # nothing changed
     assert c.post("/api/plan/move", json=dict(body, scope="maybe")).status_code == 422
 

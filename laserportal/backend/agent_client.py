@@ -98,6 +98,9 @@ class AgentClient:
     def edit_template(self, base_file: str, out_file: str, ops: List[Dict]) -> Dict:
         return self._json("POST", "/templates/%s/edit" % base_file, timeout=90, json={"out": out_file, "ops": ops})
 
+    def lay_template(self, template_file: str, texts: List[Dict]) -> Dict:
+        return self._json("POST", "/templates/%s/lay" % template_file, timeout=90, json={"texts": texts})
+
     def make_test_template(self, template_file: str) -> Dict:
         return self._json("POST", "/templates/%s/test" % template_file)
 

@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 import zipfile
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .. import __version__
 from ..common import ezd_edit
@@ -33,6 +33,7 @@ from . import plan as P
 from .agent_client import AgentClient, AgentRefused, AgentUnavailable
 from .changelog import csv_cell, log_change, query_changes
 from .db import Database
+from .photos import MarkPhotos
 from .source import LocalSource, SourceAdapter, SourceUnavailable
 
 log = logging.getLogger("laserportal.backend")
@@ -57,6 +58,20 @@ ORDER_IN_QUEUE = ("ready", "progress")
 # every open order is in the queue, and new orders start "ready". The status is still stored and kept up
 # to date by marking, so turning this on again (here and ORDER_STATUS_ON in static/app.js) brings it back.
 ORDER_STATUS_ON = False
+
+
+def text_turn(box: List[float], curves: List) -> tuple:
+    """Which way a text reads in its box: (0, 90, 180 or 270 degrees, whether that is known). A text's
+    lines come letter by letter: from the first to the last is the way it reads. Without lines a wide
+    box is taken as upright, a tall one as turned clockwise."""
+    w, h = box[2] - box[0], box[3] - box[1]
+    wide = w >= h
+    if len(curves) > 1:
+        k = 0 if wide else 1
+        first, last = ((min(p[k] for p in c) + max(p[k] for p in c)) / 2 for c in (curves[0], curves[-1]))
+        if abs(last - first) > 0.4 * max(w, h):
+            return ((0 if last > first else 180) if wide else (90 if last > first else 270)), True
+    return (0, True) if wide else (270, False)
 
 
 class PortalError(Exception):
@@ -126,6 +141,9 @@ class Portal:
         self.source = source
         self.template_dir = os.path.abspath(template_dir)
         os.makedirs(self.template_dir, exist_ok=True)
+        # A photo after each marking, in the data folder (next to the templates). The camera station
+        # gives it its camera; without one the photos there are still shown.
+        self.photos = MarkPhotos(os.path.join(os.path.dirname(self.template_dir), "photos"))
         self._watching = set()
         self._watch_lock = threading.Lock()
         self._stop_bg = threading.Event()
@@ -212,6 +230,8 @@ class Portal:
         name = str(name or "").strip()
         if not re.fullmatch(fill_rules.VAR_NAME_RE, name):
             raise PortalError(422, "variable name: a letter, then letters, digits or _ (at most 40 characters)")
+        if create:
+            self._check_var_name(name)
         sets = {}
         for k in VAR_KEYS:
             if k not in data:
@@ -247,6 +267,11 @@ class Portal:
                 log_change(conn, _uname(user), "variable", name, "create", None,
                            {k: new[k] for k in VAR_KEYS if new[k] is not None})
         return next(v for v in self.list_variables() if v["name"].lower() == name.lower())
+
+    @staticmethod
+    def _check_var_name(name: str) -> None:
+        if name.lower() in fill_rules.DATE_KEYS + BASE_KEYS:
+            raise PortalError(422, "variable %s: this name stands for the date or the order already" % name)
 
     def delete_variable(self, name: str, user: Optional[Dict] = None) -> Dict:
         """Refused while the active or the newest version of a template is linked to it; older
@@ -490,6 +515,78 @@ class Portal:
                 raise PortalError(e.status_code, agent_msg or str(e))
             raise PortalError(502, "the test file could not be created", str(e))
         return self._register_template(name, version, filename, prev, user, objects)
+
+    # Layouts that come with the program (shipped/<name>.json): their texts, which the laser's DLL
+    # writes as an .ezd at the machine, and where they belong on the part (for the camera).
+    SHIPPED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shipped")
+
+    def shipped_templates(self) -> List[Dict]:
+        """The layouts that come with the program: [{"name", "exists"}]."""
+        try:
+            names = sorted(n[:-5] for n in os.listdir(self.SHIPPED_DIR) if n.endswith(".json"))
+        except OSError:
+            return []
+        with self.db.connect() as conn:
+            have = {r["name"].lower() for r in conn.execute("SELECT DISTINCT name FROM template")}
+        return [{"name": n, "exists": n.lower() in have} for n in names]
+
+    def create_shipped(self, name: str, user: Dict) -> Dict:
+        """A template from a layout that comes with the program: the DLL writes its .ezd now (laser
+        connected and Idle). Only while there is none of that name: a later version of one's own is
+        never covered by it. Inactive until activated, like any upload."""
+        known = {s["name"]: s for s in self.shipped_templates()}
+        if name not in known:
+            raise PortalError(404, "no such layout comes with the program")
+        with open(os.path.join(self.SHIPPED_DIR, name + ".json"), encoding="utf-8") as f:
+            layout = json.load(f)
+        with self._template_lock:  # see upload_template
+            name_, prev, version, filename = self._next_version(name)
+            if prev or known[name]["exists"]:
+                raise PortalError(409, "there is a template %s already" % name)
+            if os.path.exists(os.path.join(self.template_dir, filename)):
+                log.warning("removing %s, left behind by a failed try", filename)
+                self._remove_quietly(os.path.join(self.template_dir, filename))
+            try:
+                found = self.agent.lay_template(filename, layout["texts"])
+            except AgentUnavailable as e:
+                raise PortalError(503, "the agent is not running", str(e))
+            except AgentRefused as e:
+                msg = e.body.get("error") if isinstance(e.body, dict) else None
+                if e.status_code == 409 and "not allowed in state" in (msg or ""):
+                    raise PortalError(409, "the laser must be connected and Idle (Station → Verbinden): "
+                                           "the DLL writes the template", msg)
+                raise PortalError(e.status_code if e.status_code < 500 else 502, msg or str(e),
+                                  e.body.get("detail") if isinstance(e.body, dict) else None)
+            self._keep_lines(filename, found)
+            out = self._register_template(name_, version, filename, None, user, found["objects"], found,
+                                          action="shipped", note="layout that comes with the program")
+            target = layout.get("camera")
+            if target:
+                value = dict(target, objects=self.object_boxes(out), at=time.time(), by=_uname(user))
+                with self.db.connect() as conn:  # never over what somebody taught
+                    conn.execute("INSERT OR IGNORE INTO camera_data (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)",
+                                 ("target:" + name_, json.dumps(value), time.time(), _uname(user)))
+        return out
+
+    @staticmethod
+    def object_boxes(t: Dict) -> Dict[str, List[float]]:
+        """The named objects of a template's file and where they are in it, as designed (mm)."""
+        return {e["name"]: [round(float(v), 3) for v in e["box"]]
+                for e in (t.get("inspection") or {}).get("entities") or [] if e.get("box") and e.get("name")}
+
+    @staticmethod
+    def _measured(st: Dict, t: Dict) -> List[Dict]:
+        """The template's objects with a size; the texts of a single plate as long as they really are
+        with its values (the agent measures them when it loads the job)."""
+        job = st.get("job") or {}
+        real = (job.get("boxes") or {}) if len(job.get("slots") or []) == 1 else {}
+        return [dict(e, box=real.get(e.get("name")) if e.get("text") and real.get(e.get("name")) else e["box"])
+                for e in (t.get("inspection") or {}).get("entities") or [] if e.get("box")]
+
+    def loaded_box(self, st: Dict, t: Dict) -> Optional[List[float]]:
+        """The whole layout of the loaded job in the template's mm: what the red light goes round."""
+        ents = self._measured(st, t)
+        return [f(e["box"][i] for e in ents) for i, f in enumerate((min, min, max, max))] if ents else None
 
     def _register_template(self, name: str, version: int, filename: str, prev: Optional[Dict], user: Dict,
                            objects: Optional[List[Dict]], found: Optional[Dict] = None,
@@ -785,6 +882,10 @@ class Portal:
         for v in pkg_vars:  # checked before anything is stored, as the rest
             if not re.fullmatch(fill_rules.VAR_NAME_RE, v["name"].strip()):
                 raise PortalError(422, "the template package's variable %r is not valid" % v["name"])
+            self._check_var_name(v["name"].strip())
+            self._check_field("variable " + v["name"], {k: v.get(k) for k in VAR_TYPE_KEYS})
+        if len({v["name"].strip().lower() for v in pkg_vars}) < len(pkg_vars):
+            raise PortalError(422, "the template package has the same variable twice")
         if meta.get("format") != self.PACKAGE_FORMAT:
             raise PortalError(422, "not a SickShitServer template package")
         if meta.get("ezd_sha256") and hashlib.sha256(ezd).hexdigest() != meta["ezd_sha256"]:
@@ -884,6 +985,7 @@ class Portal:
             # As stored: a field linked to a variable keeps "@name" (not the variable's source) here.
             by_name = {f["object_name"]: {k: self._stored(f, k) for k in f} for f in t["fields"]}
             subject = "%s v%d" % (t["name"], t["version"])
+            before = t["problems"]
             for f in fields:
                 if f.get("object_name") not in by_name:
                     raise PortalError(422, "no text object %r in this template" % f.get("object_name"))
@@ -901,7 +1003,13 @@ class Portal:
                     if old.get(k) != v:
                         log_change(conn, _uname(user), "template", subject, "%s.%s" % (f["object_name"], k),
                                    old.get(k), v)
-            return self._template(conn, template_id)
+            t = self._template(conn, template_id)
+            if t["active"]:   # marked with at once: a source that cannot be filled is not stored
+                given = {f["object_name"] for f in fields if f.get("source_column")}
+                bad = {k: v for k, v in t["problems"].items() if k in given and k not in before}
+                if bad:
+                    raise PortalError(422, "this version is in use: the change is not saved", bad)
+            return t
 
     @staticmethod
     def _check_field(name: str, sets: Dict) -> None:
@@ -1188,68 +1296,145 @@ class Portal:
         return [u.strip() for u in str(f.get("units") or "").split(",") if u.strip()]
 
     @staticmethod
-    def unit_column(f: Dict) -> str:
-        """The column in which a position chooses another of the field's units (a field linked to a
-        variable: the variable's, so a position chooses once for every template that uses it)."""
-        return "%s_einheit" % (f.get("var_name") or f["object_name"])
+    def _reads(f: Dict) -> List[str]:
+        """The value columns a field reads (no date names, not the order number and the like)."""
+        if f.get("var_missing"):
+            return []  # "@name" is no column; activation refuses the field
+        src = f.get("source_column")
+        dates = fill_rules.date_names(src)
+        return [n for n in fill_rules.names_used(src) if n not in dates and n not in BASE_KEYS]
+
+    @classmethod
+    def unit_columns(cls, fields: List[Dict]) -> Dict[str, str]:
+        """Object name -> the column in which a position says the unit of that field's value.
+
+        Named after the value's column ("druck_einheit" for the value druck): the unit belongs to the
+        value and stays with it when the template or the field's name changes. After the text object
+        only where no single value is read, or another field reads the same value in other units."""
+        out: Dict[str, str] = {}
+        units_by: Dict[str, frozenset] = {}
+        for f in cls.filled(fields):
+            units = frozenset(cls.units_of(f))
+            if not units or f.get("var_missing"):
+                continue
+            read = cls._reads(f)
+            base = read[0] if len(read) == 1 and units_by.setdefault(read[0], units) == units else f["object_name"]
+            out[f["object_name"]] = "%s_einheit" % base
+        return out
+
+    @classmethod
+    def _unit_chosen(cls, f: Dict, column: str, record: Dict[str, str]) -> str:
+        """The unit a position has for a field: in its own column, under the text object's name (up to
+        0.8.28), or the one given with the value for another field. One this field does not have is
+        asked for (missing_of)."""
+        read = cls._reads(f)
+        names = [column, "%s_einheit" % f["object_name"]] + (["%s_einheit" % read[0]] if len(read) == 1 else [])
+        return next((v for v in (str(record.get(n) or "").strip() for n in names) if v), "")
+
+    @classmethod
+    def _unit_written(cls, f: Dict, text: str) -> str:
+        """The field's unit a text ends with already ("300 barg"), or ""."""
+        return max((u for u in cls.units_of(f) if text.rstrip().endswith(u)), key=len, default="")
+
+    @classmethod
+    def _record(cls, fields: List[Dict], record: Dict[str, str]) -> Dict[str, str]:
+        """The record with the values of variables under the variable's own spelling: their names are
+        not case-sensitive, columns are (an order imported with "Druck" for the variable druck). A
+        column of the right spelling that is there but empty stays empty: missing_of asks."""
+        out = record
+        for f in fields:
+            name = None if f.get("var_missing") else f.get("var_name")
+            for key in (name, name + "_einheit") if name else ():
+                other = None if key in record else cls._respelled(record, key)
+                if other is not None:
+                    out = dict(out, **{key: record[other]})
+        return out
+
+    @staticmethod
+    def _respelled(record: Dict[str, str], key: str) -> Optional[str]:
+        """The column that is KEY in other capitals and has a value."""
+        return next((k for k in record if k != key and k.lower() == key.lower() and str(record[k] or "").strip()), None)
+
+    @classmethod
+    def _text(cls, f: Dict, record: Dict[str, str]) -> Tuple[str, bool]:
+        """A field's text without its unit, and whether all it reads has a value. The default value
+        stands in when none has."""
+        read = cls._reads(f)
+        empty = [c for c in read if not str(record.get(c) or "").strip()]
+        text = fill_rules.fill(f["source_column"], record)[0]
+        if str(f.get("default_value") or "").strip() and (not text.strip() or (read and len(empty) == len(read))):
+            return fill_rules.fill_default(f["default_value"], record), True
+        return text, not empty
+
+    @classmethod
+    def missing_of(cls, fields: List[Dict], record: Dict[str, str], unclear_only: bool = False) -> List[str]:
+        """The columns a position still has to fill in: required values without a value, the rest of a
+        text of several values of which some are there, and a unit that is not one of the field's (any
+        more) or not the one written with the value: it is asked for, never replaced by another.
+
+        UNCLEAR_ONLY: only what the finished text does not show (a required text that is empty
+        altogether is refused by the field check anyway)."""
+        out: List[str] = []
+        given, record, cols = record, cls._record(fields, record), cls.unit_columns(fields)
+        for f in cls.filled(fields):
+            if f.get("var_missing"):
+                continue
+            read = cls._reads(f)
+            empty = [c for c in read if not str(record.get(c) or "").strip()]
+            default = bool(str(f.get("default_value") or "").strip())
+            text, col = cls._text(f, record)[0], cols.get(f["object_name"])
+            shown = bool(text.strip())
+            if not empty:
+                ask = False
+            elif default:
+                ask = len(empty) < len(read)
+            elif f.get("required"):
+                ask = shown or not unclear_only
+            else:
+                ask = shown and bool(col)   # a text with a unit, which is not added to half a text
+            if ask:
+                out += [c for c in empty if c not in out]
+            name = f.get("var_name")
+            if name and name in given and not str(given[name] or "").strip() and cls._respelled(given, name) and name not in out:
+                out.append(name)   # empty on purpose, or is it the value in the other spelling?
+            chosen = cls._unit_chosen(f, col, record) if text.strip() else ""
+            written = cls._unit_written(f, text) if chosen else ""
+            if chosen and (chosen not in cls.units_of(f) or (written and written != chosen)) and col not in out:
+                out.append(col)
+        return out
+
+    @classmethod
+    def _refuse_unclear(cls, fields: List[Dict], record: Dict[str, str], what: str) -> None:
+        """Nothing is loaded or marked with a text somebody still has to decide about."""
+        for f in cls.filled(fields):
+            broken = "no variable %s" % f["var_name"] if f.get("var_missing") else fill_rules.check(f["source_column"])
+            if broken:
+                raise PortalError(422, "the template's field %s has no usable source: %s" % (f["object_name"], broken))
+        cols = cls.missing_of(fields, record, unclear_only=True)
+        if cols:
+            raise PortalError(422, "%s: fill in or choose %s" % (what, ", ".join(cols)))
 
     @classmethod
     def _columns_of(cls, fields: List[Dict], required_only: bool = False) -> List[str]:
-        cols = []
+        cols, units = [], cls.unit_columns(fields)
         for f in fields:
             if not f.get("source_column"):
                 continue
             # A field with a default value is never missing: the default fills it.
             if required_only and (not f.get("required") or str(f.get("default_value") or "").strip()):
                 continue
-            if f.get("var_missing"):
-                continue  # "@name" is no column; activation refuses the field
-            for n in fill_rules.names_used(f["source_column"]):
-                if n not in cols and n not in fill_rules.DATE_KEYS and n not in BASE_KEYS:
-                    cols.append(n)
-            if not required_only and len(cls.units_of(f)) > 1 and cls.unit_column(f) not in cols:
-                cols.append(cls.unit_column(f))
+            cols += [n for n in cls._reads(f) if n not in cols]
+            col = units.get(f["object_name"])
+            if not required_only and len(cls.units_of(f)) > 1 and col and col not in cols:
+                cols.append(col)
         return cols
 
-    def template_unit_of(self, name: str) -> Dict[str, str]:
-        """Unit column -> the value column it belongs to, so both are asked for in one field. Left
-        out: a unit of a text composed of several columns, and a second unit for the same column."""
-        with self.db.connect() as conn:
-            t = self._active_template(conn, name)
-            if t is None:
-                r = conn.execute("SELECT id FROM template WHERE name = ? ORDER BY version DESC LIMIT 1",
-                                 (name,)).fetchone()
-                if r is None:
-                    return {}
-                t = self._template(conn, r["id"])
-        return self._unit_of(t["fields"])
-
-    @classmethod
-    def _unit_of(cls, fields: List[Dict]) -> Dict[str, str]:
-        cols, units = cls._columns_of(fields), {cls.unit_column(f) for f in fields if len(cls.units_of(f)) > 1}
-        out: Dict[str, str] = {}
-        for f in cls.filled(fields):
-            if len(cls.units_of(f)) < 2 or f.get("var_missing") or cls.unit_column(f) in out:
-                continue
-            read = fill_rules.names_used(f["source_column"])
-            if len(read) == 1 and read[0] in cols and read[0] not in units and read[0] not in out.values():
-                out[cls.unit_column(f)] = read[0]
-        return out
-
-    def template_choices(self, name: str) -> Dict[str, List[str]]:
-        """Unit columns of the active (else newest) version of a template, with their units."""
-        with self.db.connect() as conn:
-            t = self._active_template(conn, name)
-            if t is None:
-                r = conn.execute("SELECT id FROM template WHERE name = ? ORDER BY version DESC LIMIT 1",
-                                 (name,)).fetchone()
-                if r is None:
-                    return {}
-                t = self._template(conn, r["id"])
-        return {self.unit_column(f): self.units_of(f) for f in self.filled(t["fields"]) if len(self.units_of(f)) > 1}
-
-    def template_columns(self, name: str) -> List[str]:
-        """Columns the active version of a template reads (the fields to ask for with an order)."""
+    def template_info(self, name: str) -> Dict:
+        """What to ask for with a position of this template (active, else newest version): "columns",
+        "choices" (unit column -> its units), "unit_of" (unit column -> the value it belongs to, so
+        both are asked for in one field), "unit_old" (the name a unit column had up to 0.8.28 -> its
+        name now), "units" (every unit column, also with one unit only), "defaults" (values that may
+        be left empty: the default is marked)."""
         with self.db.connect() as conn:
             t = self._active_template(conn, name)
             if t is None:
@@ -1258,7 +1443,39 @@ class Portal:
                 if r is None:
                     raise PortalError(404, "no template named %r" % name)
                 t = self._template(conn, r["id"])
-        return self._columns_of(t["fields"])
+        fields, unit_of = t["fields"], self._unit_of(t["fields"])
+        names, cols = self.unit_columns(fields), self._columns_of(fields)
+        strict = {c for f in self.filled(fields) if not str(f.get("default_value") or "").strip()
+                  or len(self._reads(f)) > 1 for c in self._reads(f)}
+        return {"columns": cols, "choices": self._choices(fields), "unit_of": unit_of,
+                "unit_old": {"%s_einheit" % o: c for o, c in names.items()
+                             if c in unit_of and c != "%s_einheit" % o and "%s_einheit" % o not in cols},
+                "units": self._choices(fields, 1),
+                "defaults": [c for c in cols if c not in strict and c not in names.values()]}
+
+    @classmethod
+    def _choices(cls, fields: List[Dict], least: int = 2) -> Dict[str, List[str]]:
+        """Unit column -> the units to choose from, of the fields with at least LEAST units."""
+        names, out = cls.unit_columns(fields), {}
+        for f in cls.filled(fields):
+            if f["object_name"] in names and len(cls.units_of(f)) >= least:
+                out.setdefault(names[f["object_name"]], cls.units_of(f))
+        return out
+
+    @classmethod
+    def _unit_of(cls, fields: List[Dict]) -> Dict[str, str]:
+        """Unit column -> the value column it belongs to. Left out: a unit of a text composed of
+        several columns, and a second unit for the same column."""
+        names = cls.unit_columns(fields)
+        units = {names[f["object_name"]] for f in cls.filled(fields) if f["object_name"] in names and len(cls.units_of(f)) > 1}
+        out: Dict[str, str] = {}
+        for f in cls.filled(fields):
+            col, read = names.get(f["object_name"]), cls._reads(f)
+            if col not in units or col in out or len(cls.units_of(f)) < 2:
+                continue
+            if len(read) == 1 and read[0] not in units and read[0] not in out.values():
+                out[col] = read[0]
+        return out
 
     def parts(self) -> List[Dict]:
         """Known part types with their templates (pairs, plus parts used on orders)."""
@@ -1284,17 +1501,34 @@ class Portal:
     def fill_values(cls, fields: List[Dict], record: Dict[str, str]) -> Dict[str, str]:
         """Template field values from one source record (common/fill.py: column or =composed); an
         empty one takes the field's default value; then the unit (the position's choice in the
-        unit column, else the first) after a space, unless the value ends with one already."""
+        unit column, else the first) after a space, unless the value ends with one already or a part
+        of the text has no value yet. What is not clear is not decided here: missing_of."""
         out = {}
+        record, cols = cls._record(fields, record), cls.unit_columns(fields)
         for f in cls.filled(fields):
-            v = fill_rules.fill(f["source_column"], record)[0]
-            if not v.strip() and str(f.get("default_value") or "").strip():
-                v = fill_rules.fill_default(f["default_value"], record)
+            v, whole = cls._text(f, record)
             units = cls.units_of(f)
-            if units and v.strip() and not any(v.rstrip().endswith(u) for u in units):
-                chosen = str(record.get(cls.unit_column(f)) or "").strip()
-                v = "%s %s" % (v.rstrip(), chosen or units[0])
+            if units and whole and v.strip() and not cls._unit_written(f, v):
+                v = "%s %s" % (v.rstrip(), cls._unit_chosen(f, cols.get(f["object_name"], ""), record) or units[0])
             out[f["object_name"]] = v
+        return out
+
+    @classmethod
+    def typed_values(cls, fields: List[Dict], values: Dict[str, str], units: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+        """Texts typed by hand (object name -> text), completed as a position's are: an empty one
+        takes the default value, one without a unit the one chosen in UNITS, else the field's first."""
+        out = dict(values)
+        for f in cls.filled(fields):
+            v = str(values.get(f["object_name"]) or "")
+            if not v.strip() and str(f.get("default_value") or "").strip():
+                v = fill_rules.fill_default(f["default_value"], {})
+            if v.strip() and cls.units_of(f) and not cls._unit_written(f, v):
+                unit = str((units or {}).get(f["object_name"]) or "").strip() or cls.units_of(f)[0]
+                if unit not in cls.units_of(f):
+                    raise PortalError(422, "field validation failed", {f["object_name"]: ["no unit %s" % unit]})
+                v = "%s %s" % (v.rstrip(), unit)
+            if v.strip() or f["object_name"] in out:
+                out[f["object_name"]] = v
         return out
 
     @classmethod
@@ -1370,11 +1604,13 @@ class Portal:
                 ).lastrowid
         return self.get_job(job_id)
 
-    def manual_job(self, template_id: int, values: Dict[str, str], order_no: str, user: Dict) -> Dict:
+    def manual_job(self, template_id: int, values: Dict[str, str], order_no: str, user: Dict,
+                   units: Optional[Dict[str, str]] = None) -> Dict:
         with self.db.connect() as conn:
             t = self._template(conn, template_id)
             if not t["active"]:
                 raise PortalError(409, "template version is not active")
+            values = self.typed_values(t["fields"], values, units)
             check = validate_fields(values, self._specs(t["fields"]))
             if not check.ok:
                 raise PortalError(422, "field validation failed", check.errors)
@@ -1530,6 +1766,7 @@ class Portal:
             return job
         if rec is None:
             return job
+        self._refuse_unclear(job["fields"], rec.values, rec.ref)
         values = self.fill_values(job["fields"], rec.values)
         if values == job["values"]:
             return job
@@ -1905,6 +2142,32 @@ class Portal:
                 picture = {"png": found[0], "box": box}
         return self._boxes_svg(t, ents, layout, samples, caption, de, picture=picture, lines=lines,
                                plate_values=plate_values)
+
+    def loaded_shapes(self, st: Dict, t: Dict) -> Optional[Dict]:
+        """What the loaded job marks, as shapes in the template's mm, for drawing it onto a camera
+        picture: {"box": the whole layout, "slots": [{"dx", "dy", "texts", "lines", "boxes"}]}; None
+        when the template's objects were not measured. Texts carry the value on the laser."""
+        ents = self._measured(st, t)
+        if not ents:
+            return None
+        lines = None if t.get("file_missing") or t.get("changed_on_disk") else self._lines(t)
+        curves = [i[1] for i in lines or [] if len(i) > 1 and len(i[1]) > 1]
+        examples = {f["object_name"]: f.get("example") or "" for f in t["fields"]}
+
+        def within(pts, b, tol=0.05):
+            return all(b[0] - tol <= x <= b[2] + tol and b[1] - tol <= y <= b[3] + tol for x, y in pts)
+
+        texts, others = [e for e in ents if e.get("text")], [e for e in ents if not e.get("text")]
+        turns = {e["index"]: text_turn(e["box"], [c for c in curves if within(c, e["box"])]) for e in texts}
+        free = [c for c in curves if not any(within(c, e["box"]) for e in texts)]
+        bare = [e["box"] for e in others if not any(within(c, e["box"]) for c in free)]
+        slots = []
+        for sl in st["job"].get("slots") or []:
+            values = dict(examples, **(sl.get("values") or {}))
+            slots.append({"dx": sl["dx"], "dy": sl["dy"], "lines": free, "boxes": bare, "texts": [
+                {"box": e["box"], "value": str(values.get(e.get("name")) or ""), "turn": turns[e["index"]][0],
+                 "turn_known": turns[e["index"]][1]} for e in texts]})
+        return {"box": [f(e["box"][i] for e in ents) for i, f in enumerate((min, min, max, max))], "slots": slots}
 
     def job_preview(self, job_id: int, lang: str = "de") -> tuple:
         """One job drawn on its template, with the values it marks: those on the laser while it is
@@ -2317,9 +2580,12 @@ class Portal:
             t = self._template(conn, b["template_id"])
         layout = {"cols": b["cols"], "rows": b["rows"], "pitch_x": b["pitch_x"], "pitch_y": b["pitch_y"],
                   "plate": {"w": t.get("plate_width_mm"), "h": t.get("plate_height_mm")}}
-        jobs = []
+        jobs, last = [], None
         for jid in ids:
             j = self.get_job(jid)
+            for a in j["attempts"][:1]:  # the newest first
+                if last is None or a["started_at"] > last["started_at"]:
+                    last = a
             dx, dy = self._slot_offset(layout, j["slot"])
             jobs.append({"id": j["id"], "slot": j["slot"], "dx": dx, "dy": dy, "order_no": j["order_no"],
                          "position": j["position"], "source_ref": j["source_ref"], "status": j["status"],
@@ -2327,6 +2593,7 @@ class Portal:
         return {"id": batch_id, "group_id": b["group_id"], "next_batch_id": nxt["id"] if nxt else None,
                 "template": {k: t[k] for k in ("id", "name", "version", "active", "ezd_file", "changed_on_disk", "pen_adjust")},
                 "fields": t["fields"], "layout": layout, "jobs": jobs,
+                "last": last and {k: last[k] for k in ("run", "photo", "started_at", "operator", "result")},
                 "created_by": b["created_by"], "created_at": b["created_at"]}
 
     def load_batch(self, batch_id: int, include_marked: bool = False, user: Optional[Dict] = None,
@@ -2530,9 +2797,11 @@ class Portal:
         threading.Thread(target=self._watch_loop, args=(run_id,), name="watch-" + run_id[:8], daemon=True).start()
 
     def _watch_loop(self, run_id: str) -> None:
+        taken = False
         try:
             deadline = time.time() + 1800  # a run of many plates may take long
             while time.time() < deadline and not self._stop_bg.is_set():
+                self.photos.expect(run_id)
                 try:
                     att = self.agent.attempt(run_id, wait=20)
                 except AgentUnavailable:
@@ -2547,12 +2816,16 @@ class Portal:
                     time.sleep(2)
                     continue
                 if att.get("finished"):
+                    self.photos.take(run_id, att)  # at once: the operator takes the part out next
+                    taken = True
                     try:
                         self._settle(att)
                     except Exception:  # noqa: BLE001 - recovery retries in 30 s
                         log.exception("settling run %s", run_id)
                     return
         finally:
+            if not taken:
+                self.photos.forget(run_id)
             with self._watch_lock:
                 self._watching.discard(run_id)
 
@@ -2980,8 +3253,7 @@ class Portal:
             log_change(conn, _uname(user), "order", ref, "cancel_jobs", None, cancelled,
                        note="template %s instead" % effective)
         t = self._active_template(conn, effective)
-        cols = self._columns_of(t["fields"], required_only=True) if t else []
-        return [c for c in cols if not str(rec.values.get(c) or "").strip()]
+        return self.missing_of(t["fields"], rec.values) if t else []
 
     def set_item_template(self, ref: str, template_name: Optional[str], user: Dict) -> Dict:
         """Aufträge screen: a position's own template (empty = the order's)."""
@@ -3199,12 +3471,10 @@ class Portal:
                 name = it["template_name"]
                 if name not in cols_cache:
                     t = self._active_template(conn, name) if name else None
-                    cols_cache[name] = ((self._columns_of(t["fields"]), self._columns_of(t["fields"], required_only=True))
-                                        if t else ([], []))
-                needs, required = cols_cache[name]
-                vals = recs[it["ref"]].values
+                    cols_cache[name] = (self._columns_of(t["fields"]), t["fields"]) if t else ([], [])
+                needs, fields = cols_cache[name]
                 it["needs"] = needs
-                it["missing"] = [c for c in required if not str(vals.get(c) or "").strip()]
+                it["missing"] = self.missing_of(fields, recs[it["ref"]].values)
             groups = P.build_groups(items, lambda name: self._group_info(conn, name, cache))
         return groups, recs, base
 
@@ -3264,10 +3534,11 @@ class Portal:
                 t = self._active_template(conn, target)
             if t is None:
                 raise PortalError(409, "template %r has no active version" % target)
-            cols = self._columns_of(t["fields"], required_only=True)
-            missing = {r: [c for c in cols if not str(recs[r].values.get(c) or "").strip()] for r in change}
+            missing = {r: self.missing_of(t["fields"], recs[r].values) for r in change}
+            choices = self._choices(t["fields"], 1)
             if scope is None:
-                raise PortalError(409, "scope_required", body={"error": "scope_required", "missing": missing})
+                raise PortalError(409, "scope_required", body={"error": "scope_required", "missing": missing,
+                                                               "choices": choices})
             need = {r: m for r, m in missing.items() if m}
             fixed = [r for r in need if where[r][2]["source"] != "local"]
             if fixed:
@@ -3278,7 +3549,8 @@ class Portal:
                 if left:
                     still[r] = left
             if still:
-                raise PortalError(409, "values_required", body={"error": "values_required", "missing": still})
+                raise PortalError(409, "values_required", body={"error": "values_required", "missing": still,
+                                                                "choices": choices})
         everything = P.global_order(groups)
         try:
             b, a = before, after
@@ -3429,8 +3701,17 @@ class Portal:
         for r in rows:
             d = dict(r)
             d["values_marked"] = json.loads(d["values_marked"])
+            d["run"] = self._run_id(d["attempt_id"])
+            d["photo"] = self.photos.state(d["run"])  # true, "pending" or false
             out.append(d)
         return out
+
+    def photo_file(self, run_id: str) -> str:
+        """The photo taken after this marking."""
+        p = self.photos.path(run_id)
+        if p is None:
+            raise PortalError(404, "no photo of this marking")
+        return p
 
     def history(self, date_from: Optional[float] = None, date_to: Optional[float] = None,
                 order_no: Optional[str] = None, operator: Optional[str] = None,

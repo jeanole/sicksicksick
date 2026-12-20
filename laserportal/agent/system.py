@@ -142,6 +142,7 @@ class LoggingDriver(Driver):
     def entities(self): return self._wrap("entities")
     def curves(self): return self._wrap("curves")
     def save_ezd(self, path): return self._wrap("save_ezd", path)
+    def new_file(self): return self._wrap("new_file")
     def add_file(self, path, name, x, y, align, ratio, pen, hatch):
         return self._wrap("add_file", path, name, x, y, align, ratio, pen, hatch)
     def move_entity(self, name, dx, dy): return self._wrap("move_entity", name, dx, dy)

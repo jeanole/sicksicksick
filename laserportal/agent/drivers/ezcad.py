@@ -537,6 +537,11 @@ class EzCadDriver(Driver):
             return None
         return [x.value for x in v[:4]]
 
+    def new_file(self) -> None:
+        self._need("lmc1_ClearEntLib")
+        self._moved = None
+        self._call("lmc1_ClearEntLib")
+
     def delete_entity(self, name: str) -> None:
         self._put_back()  # the objects as the file has them
         self._need("lmc1_DeleteEnt")

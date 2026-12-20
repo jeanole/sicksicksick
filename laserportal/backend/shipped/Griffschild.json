@@ -1,0 +1,16 @@
+{
+ "about": "Handle plate (orifice plate with a handle): order number and data along the handle, read from the disc to the end. Measured on a real part, in mm; x runs along the handle towards its end. A logo belongs between x 17.75 and 22.85, y -11.8 and 10.3: add it at the machine.",
+ "texts": [
+  {"name": "PLUS", "text": "+", "sample": "+", "x": 10.35, "y": 8.7, "length": 3.9, "height": 3.8, "angle": -90},
+  {"name": "AUFTRAG", "text": "{order_no}-{position}", "sample": "V26-0412-002A", "x": -0.85, "y": 10.1, "length": 20.6, "height": 3.2, "angle": -90},
+  {"name": "DN", "text": "DN {dn}", "sample": "DN 15", "x": -5.0, "y": 10.1, "length": 10.9, "height": 2.9, "angle": -90},
+  {"name": "PN", "text": "PN {pn}", "sample": "PN 100", "x": -9.0, "y": 10.1, "length": 12.4, "height": 2.9, "angle": -90},
+  {"name": "D", "text": "D {d_rohr}", "sample": "D 13,84", "x": -12.9, "y": 10.1, "length": 13.9, "height": 2.9, "angle": -90},
+  {"name": "BOHRUNG", "text": "d {d_bohrung}", "sample": "d 8,30", "x": -16.9, "y": 10.1, "length": 11.1, "height": 3.1, "angle": -90},
+  {"name": "MAT", "text": "{material}", "sample": "1.4401/1.4404/316/316L", "x": -21.3, "y": 10.1, "length": 20.6, "height": 3.1, "angle": -90}
+ ],
+ "camera": {
+  "kind": "handle", "a": 0.0, "f": [-25.15, -0.75], "box": [-22.85, -11.8, 22.85, 10.3],
+  "hole": {"from_end": 15.1, "across": 0.1, "d": 6.0}, "width_mm": 24.6, "disc_mm": 78.4, "reach": 158.4
+ }
+}

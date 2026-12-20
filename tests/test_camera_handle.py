@@ -1,0 +1,434 @@
+"""Round parts with a handle (orifice plates and the like), of any size: found by colour as well as by
+brightness, the handle measured, and a layout taught on one size put on another."""
+
+import json
+import math
+import time
+
+import pytest
+
+cv2 = pytest.importorskip("cv2")
+np = pytest.importorskip("numpy")
+
+from laserportal.backend import vision as V  # noqa: E402
+from laserportal.backend.camera_scene import Scene, _round, frame_corners, shape_flange, shape_pipe, shape_ring  # noqa: E402
+
+from test_camera import BOX, FIELD, fixed_env, load_first, login  # noqa: E402,F401
+
+
+def paddle(r, width, reach):
+    """A disc of radius R with a handle WIDTH wide whose end is REACH from the disc's middle."""
+    half = math.degrees(math.asin(width / 2 / r))
+    return _round(r, 60, half, 360 - half) + [[reach, -width / 2], [reach, width / 2]]
+
+
+def look(shape, cx, cy, angle, seed=3, holes=()):
+    sc = Scene(lambda: {"job": None}, field=FIELD, seed=seed)
+    sc.focus_lights = False
+    sc.place_part(shape, cx, cy, angle, holes)
+    sc.part_in = False
+    empty = sc.render()
+    sc.part_in = True
+    return V.part_outline(sc.render(), empty, np.linalg.inv(sc.m), FIELD)
+
+
+@pytest.mark.parametrize("r,width,reach", [(15, 10, 40), (25, 16, 60), (30, 24, 70), (12, 6, 30)])
+@pytest.mark.parametrize("cx,cy,angle", [(0, 0, 0), (-20, 8, -28), (5, -3, 140)])
+def test_the_handle_is_measured_whatever_its_size(r, width, reach, cx, cy, angle):
+    g = V.handle_of(look(paddle(r, width, reach), cx, cy, angle))
+    ex, ey = V.rotate(reach, 0, angle)
+    assert math.hypot(g["x"] - cx - ex, g["y"] - cy - ey) < 0.6, g
+    assert abs((g["angle"] - angle + 180) % 360 - 180) < 0.7, g
+    assert abs(g["width"] - width) < 0.8 and abs(g["disc_mm"] - 2 * r) < 1.5, g
+
+
+@pytest.mark.parametrize("shape", [shape_pipe(), shape_ring(), [[-20, -10], [20, -10], [20, 10], [-20, 10]]])
+def test_a_part_without_a_handle_is_refused(shape):
+    with pytest.raises(V.VisionError) as e:
+        V.handle_of(look(shape, 3, 2, 20))
+    assert e.value.code == "no_handle"
+
+
+def test_the_bore_hole_near_the_end_is_found_and_not_the_one_in_the_disc():
+    g = V.handle_of(look(paddle(25, 16, 60), -10, 4, -28, holes=[(0, 0, 9), (49, 0, 5)]))
+    assert g["hole"]["d"] == pytest.approx(5, abs=0.6) and g["hole"]["from_end"] == pytest.approx(11, abs=0.5), g
+    assert abs(g["hole"]["across"]) < 0.4
+    assert V.handle_of(look(paddle(25, 16, 60), -10, 4, -28, holes=[(0, 0, 9)]))["hole"] is None
+
+
+def coloured(part_bgr, table_bgr, shadow=0):
+    """Straight from above, 5 px/mm: a paddle on a table, with a shadow beside it."""
+    h = np.array([[0.2, 0, -100], [0, -0.2, 80], [0, 0, 1]])
+    rng = np.random.default_rng(2)
+    table = np.clip(np.full((800, 1000, 3), table_bgr, np.float64) + rng.normal(0, 12, (800, 1000, 1)), 0, 255)
+    pts = V.to_px(h, [V.rotate(x, y, -30) for x, y in paddle(25, 16, 60)]).astype(np.int32)
+    out = table.copy()
+    if shadow:
+        dark = np.zeros((800, 1000), np.uint8)
+        cv2.fillPoly(dark, [pts + (9, -9)], 1)
+        out[dark > 0] *= 1 - shadow
+    own = np.zeros((800, 1000), np.uint8)
+    cv2.fillPoly(own, [pts], 1)
+    out[own > 0] = part_bgr
+    noisy = lambda i: cv2.GaussianBlur(np.clip(i + rng.normal(0, 3, i.shape), 0, 255).astype(np.uint8), (5, 5), 0)  # noqa: E731
+    return noisy(out), noisy(table), h
+
+
+def test_steel_as_bright_as_the_wood_is_found_by_its_colour_without_its_shadow():
+    steel, wood = (150, 140, 135), (105, 135, 155)
+    assert abs(cv2.cvtColor(np.uint8([[steel, wood]]), cv2.COLOR_BGR2GRAY).astype(int)[0] @ [1, -1]) < V.PART_DIFF_LEVEL / 2
+    img, empty, h = coloured(steel, wood, shadow=0.45)
+    part = V.part_outline(img, empty, h, (100.0, 100.0))
+    g = V.handle_of(part)
+    ex, ey = V.rotate(60, 0, -30)
+    assert math.hypot(g["x"] - ex, g["y"] - ey) < 0.3 and abs(g["angle"] + 30) < 0.3 and abs(g["width"] - 16) < 0.5, g
+
+
+def test_a_disc_partly_out_of_the_picture_still_gives_the_handle_but_not_one_cut_off():
+    img, empty, h = coloured((190, 190, 190), (60, 60, 60))
+    left = 420   # the disc's left third is out of the picture
+    cut = h @ np.array([[1, 0, left], [0, 1, 0], [0, 0, 1.0]])
+    g = V.handle_of(V.part_outline(img[:, left:].copy(), empty[:, left:].copy(), cut, (100.0, 100.0)))
+    assert abs(g["angle"] + 30) < 0.4 and abs(g["disc_mm"] - 50) < 1, g
+    with pytest.raises(V.VisionError) as e:   # ... the handle's end is
+        V.handle_of(V.part_outline(img[:, :720].copy(), empty[:, :720].copy(), h, (100.0, 100.0)))
+    assert e.value.code in ("handle_cut", "no_handle")
+
+
+def where_on_handle(env, reach):
+    """The layout's frame in the handle's own axes, from the truth: (from its end, across, turn)."""
+    p, a = env["scene"].plate, env["ctl"].status()["job"]["align"]
+    f = np.array(frame_corners(BOX, a)).mean(axis=0)
+    ex, ey = V.rotate(reach, 0, p["angle"])
+    x, y = V.rotate(f[0] - p["cx"] - ex, f[1] - p["cy"] - ey, -p["angle"])
+    return x, y, a["angle"] - p["angle"]
+
+
+def test_taught_on_one_size_and_put_on_another(fixed_env):
+    env, sc = fixed_env, fixed_env["scene"]
+    c = login(env["client"])
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    sc.place_part(paddle(14, 18, 52), -27, 2, 5)     # the frame is 40 x 14 mm
+    c.post("/api/align", json={"dx": 1.0, "dy": 4.0, "angle": 5.0})
+    r = c.post("/api/camera/teach", json={"handle": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["target"]["kind"] == "handle" and abs(r.json()["target"]["width_mm"] - 18) < 0.8
+    want = where_on_handle(env, 52)
+    sc.place_part(paddle(22, 24, 64), -36, -3, -14)  # larger in every measure, lying elsewhere
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    assert r.json()["handle"]["width"] == pytest.approx(24, abs=0.8)
+    got = where_on_handle(env, 64)
+    assert math.hypot(got[0] - want[0], got[1] - want[1]) < 0.7 and abs(got[2] - want[2]) < 0.8, (want, got)
+    # A handle narrower than the layout: refused, and the alignment is as it was.
+    before = env["ctl"].status()["job"]["align"]
+    sc.place_part(paddle(14, 11, 52), -27, 2, 5)
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 409 and "does not fit on this part's handle" in r.text
+    assert env["ctl"].status()["job"]["align"] == before
+
+
+def test_the_layout_goes_with_the_bore_hole_and_does_without_one(fixed_env):
+    env, sc = fixed_env, fixed_env["scene"]
+    c = login(env["client"])
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    part = paddle(14, 18, 58)
+    sc.place_part(part, -27, 2, 5, holes=[(52, 0, 4)])      # 6 mm from the end
+    c.post("/api/align", json={"dx": 1.0, "dy": 4.0, "angle": 5.0})
+    r = c.post("/api/camera/teach", json={"handle": True})
+    assert r.status_code == 200 and r.json()["target"]["hole"]["from_end"] == pytest.approx(6, abs=0.5), r.text
+    want = where_on_handle(env, 58)
+    for holes, farther in (([(48, 0, 4)], 4.0), ([], 0.0)):  # the hole 4 mm farther from the end; none at all
+        sc.place_part(part, -30, -2, -8, holes=holes)
+        r = c.post("/api/camera/auto-align")
+        assert r.status_code == 200 and r.json()["ok"], r.text
+        assert bool(r.json()["handle"]["hole"]) == bool(holes)
+        got = where_on_handle(env, 58)
+        assert abs(got[0] - (want[0] - farther)) < 0.8 and abs(got[1] - want[1]) < 0.7, (holes, want, got)
+
+
+def test_teaching_the_handle_needs_one(fixed_env):
+    env, sc = fixed_env, fixed_env["scene"]
+    c = login(env["client"])
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    sc.place_part(shape_pipe(), 0, 0, 5)
+    r = c.post("/api/camera/teach", json={"handle": True})
+    assert r.status_code == 409 and "no handle" in r.text
+    sc.place_part(shape_flange(), 0, 0, 5)           # the demo's own part with a handle
+    assert c.post("/api/camera/teach", json={"handle": True}).status_code == 200
+
+
+def test_which_of_the_taught_parts_lies_there(fixed_env):
+    """Three parts, each taught once with its own template; then recognised however they lie."""
+    env, sc = fixed_env, fixed_env["scene"]
+    c = login(env["client"])
+    admin = {"username": "admin", "role": "admin"}
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    assert c.post("/api/camera/recognise").status_code == 409          # nothing was taught
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    from test_camera import EZD
+    parts = {"tag": (paddle(14, 18, 52), {"handle": True}), "pipe": (shape_pipe(), {"shape": True}),
+             "flange": (shape_flange(), {"shape": True})}
+    for name, (part, how) in parts.items():
+        if name != "tag":
+            t = env["portal"].upload_template(name, EZD, admin)
+            env["portal"].activate_template(t["id"], admin)
+            r = c.post("/api/jobs/from-source", json={"ref": "V1/10", "template_id": t["id"]})
+            assert r.status_code == 200, r.text
+            assert c.post("/api/jobs/%d/load" % r.json()["id"]).status_code == 200
+        sc.place_part(part, -20 if name == "tag" else 0, 2, 5)
+        c.post("/api/align", json={"dx": 1.0, "dy": 4.0, "angle": 5.0})
+        r = c.post("/api/camera/teach", json=how)
+        assert r.status_code == 200 and r.json()["alike"] == [], r.text
+    for name, cx, cy, angle in (("pipe", 6, -5, -20), ("flange", -4, 6, 70), ("tag", -10, 5, -30)):
+        sc.place_part(parts[name][0], cx, cy, angle)
+        r = c.post("/api/camera/recognise")
+        assert r.status_code == 200 and r.json()["template"] == name and r.json()["loaded"] == "flange", (name, r.text)
+    sc.place_part([[-20, -20], [20, -20], [20, 20], [-20, 20]], 0, 0, 10)   # a square: none of them
+    r = c.post("/api/camera/recognise").json()
+    assert r["template"] is None and not r["unsure"], r
+    sc.part_in = False
+    assert "no part is seen" in c.post("/api/camera/recognise").text
+    # The same part taught for a second template: said when teaching, and not guessed afterwards.
+    sc.place_part(shape_pipe(), 0, 2, 5)
+    r = c.post("/api/camera/teach", json={"shape": True})                   # flange is loaded: now taught as the pipe
+    assert r.status_code == 200 and r.json()["alike"] == ["pipe"], r.text
+    r = c.post("/api/camera/recognise").json()
+    assert r["template"] is None and r["unsure"] and sorted(r["alike"]) == ["flange", "pipe"], r
+
+
+# ---------------------------------------------------------------- metal that hardly differs from the table
+
+def pale_plate(end_colour, noise=2.5):
+    """A plate with a handle whose colour fades towards its end, as bare metal mirrors the room: at the
+    disc clearly bluer than the table, at the end by END_COLOUR only; as bright as the table all over."""
+    rng = np.random.default_rng(3)
+    size, mm = (1100, 1300), 0.1                      # 0.1 mm per pixel, the field's middle in the picture's
+    h = np.array([[mm, 0, -65.0], [0, -mm, 55.0], [0, 0, 1.0]])
+    grain = cv2.GaussianBlur(rng.normal(0, 30, size), (0, 0), 3)[..., None]
+    empty = np.array([112.0, 124.0, 134.0]) + grain
+    part = np.zeros(size, np.uint8)
+    cv2.circle(part, (330, 550), 200, 1, -1)
+    cv2.rectangle(part, (330, 450), (1050, 650), 1, -1)
+    cv2.circle(part, (930, 550), 28, 0, -1)
+    fade = np.clip((np.arange(size[1]) - 500) / 450.0, 0, 1)[None, :, None]
+    blue = (19.0 * (1 - fade) + end_colour * fade)
+    metal = np.array([112.0, 124.0, 134.0]) + blue * np.array([1.0, 0.0, -1.0])
+    frame = np.where(part[..., None] > 0, metal, empty)
+    pic = lambda i: np.clip(cv2.GaussianBlur(i, (0, 0), 1.2) + rng.normal(0, noise, i.shape), 0, 255).astype(np.uint8)  # noqa: E731
+    return pic(frame), pic(empty), h
+
+
+def test_a_handle_paler_towards_its_end_is_followed_to_the_end():
+    frame, empty, h = pale_plate(9.0)
+    g = V.handle_of(V.part_outline(frame, empty, h, (100.0, 80.0)))
+    assert g["x"] == pytest.approx(40.0, abs=0.4) and abs(g["y"]) < 0.3 and abs(g["angle"]) < 0.3
+    assert g["hole"] and g["hole"]["from_end"] == pytest.approx(12.0, abs=0.5)
+
+
+def test_an_end_that_melts_into_the_table_is_refused_not_guessed():
+    for seen in (1.0, 3.0, 5.0, 6.0, 7.0):
+        frame, empty, h = pale_plate(seen)
+        try:
+            g = V.handle_of(V.part_outline(frame, empty, h, (100.0, 80.0)))
+        except V.VisionError as e:
+            assert e.code in ("handle_unclear", "no_handle")
+        else:
+            assert g["x"] == pytest.approx(40.0, abs=0.5), seen
+
+
+def test_a_layout_turned_about_another_point_than_its_middle_aligns_at_once(tmp_path, monkeypatch):
+    import test_camera
+
+    monkeypatch.setattr(test_camera, "BOX", [-20.0, -12.0, 20.0, 2.0])
+    monkeypatch.setattr(test_camera, "EZD", json.dumps({"objects": [
+        {"name": "TAG", "text": "FT-000", "box": [-20, -4, 20, 2], "pen": 1},
+        {"name": "RATING", "text": "DN50", "box": [-20, -12, 20, -7], "pen": 1}]}).encode())
+    env, close = test_camera.make_env(tmp_path, "housing")
+    try:
+        monkeypatch.setattr(env["ctl"].driver, "layout_center", lambda: (0.0, 0.0))
+        c = login(env["client"])
+        env["scene"].place_plate(50.0, 20.0, cx=8, cy=-2, angle=28)
+        load_first(env, c)
+        assert c.post("/api/camera/calibrate").status_code == 200
+        r = c.post("/api/camera/auto-align").json()
+        assert r["ok"] and r["steps"] <= 2 and r["scale"] == pytest.approx(1.0, abs=0.02), r
+    finally:
+        close()
+
+
+def test_the_outline_shown_for_loading_is_where_the_part_then_lies(fixed_env):
+    env, sc = fixed_env, fixed_env["scene"]
+    c = login(env["client"])
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    sc.place_part(paddle(14, 18, 52), -27, 2, 5)
+    c.post("/api/align", json={"dx": 1.0, "dy": 4.0, "angle": 5.0})
+    assert c.post("/api/camera/teach", json={"handle": True}).status_code == 200
+    c.post("/api/align", json={"dx": 4.0, "dy": 0.0, "angle": -8.0})
+    guide = np.array(c.get("/api/camera/placement").json()["guide"][0])
+    c.post("/api/align", json={"dx": 1.0, "dy": 4.0, "angle": 5.0})     # back where the part was taught
+    taught = np.array(c.get("/api/camera/placement").json()["guide"][0])
+    off, h = env["cam"].fresh(1)[0], np.array(env["station"].calibration()["h"])
+    part = V.part_outline(off, env["station"]._empty_picture("tag")[0], h, FIELD)
+    line = V.to_px(h, part["contour"]).astype(np.float32).reshape(-1, 1, 2)
+    d = [abs(cv2.pointPolygonTest(line, (float(x), float(y)), True)) for x, y in taught]
+    assert max(d) < 12 and np.median(d) < 4, d
+    assert np.abs(guide - taught).max() > 20                            # it goes with the alignment
+
+
+def test_another_hole_than_the_taught_one_moves_nothing(fixed_env):
+    """A reflection or an old marking further in, beside the middle: the handle's end counts."""
+    env, sc = fixed_env, fixed_env["scene"]
+    c = login(env["client"])
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    part = paddle(14, 18, 58)
+    sc.place_part(part, -27, 2, 5, holes=[(52, 0, 6)])
+    c.post("/api/align", json={"dx": 1.0, "dy": 4.0, "angle": 5.0})
+    assert c.post("/api/camera/teach", json={"handle": True}).status_code == 200
+    want = where_on_handle(env, 58)
+    for holes in ([(40, 5, 3)], [(52, 0, 6), (55.5, 5, 3)]):   # only a wrong one; a wrong one nearer to the end
+        sc.place_part(part, -30, -2, -8, holes=holes)
+        r = c.post("/api/camera/auto-align")
+        assert r.status_code == 200 and r.json()["ok"], r.text
+        got = where_on_handle(env, 58)
+        assert math.hypot(got[0] - want[0], got[1] - want[1]) < 0.8, (holes, want, got)
+    # A handle of quite another width is not called this part; no job of the portal's need be loaded.
+    t = env["station"].target("tag")
+    assert c.post("/api/camera/recognise").json()["template"] == "tag"
+    env["station"]._put("target:tag", dict(t, width_mm=30.0), None)
+    assert c.post("/api/camera/recognise").json()["template"] is None
+
+
+def taught_paddle(env, c):
+    """A paddle taught by its handle, as the tests above do it. Returns where the layout is on it."""
+    sc = env["scene"]
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    sc.place_part(paddle(14, 18, 52), -27, 2, 5)
+    c.post("/api/align", json={"dx": 1.0, "dy": 4.0, "angle": 5.0})
+    assert c.post("/api/camera/teach", json={"handle": True}).status_code == 200
+    return where_on_handle(env, 52)
+
+
+@pytest.mark.parametrize("cx,cy,angle", [(22, -20, 135), (25, 4, 180), (0, 27, -100)])
+def test_a_handle_may_point_any_way(fixed_env, cx, cy, angle):
+    c = login(fixed_env["client"])
+    want = taught_paddle(fixed_env, c)
+    fixed_env["scene"].place_part(paddle(14, 18, 52), cx, cy, angle)
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    got = where_on_handle(fixed_env, 52)
+    turn = (got[2] - want[2] + 180) % 360 - 180
+    assert math.hypot(got[0] - want[0], got[1] - want[1]) < 0.8 and abs(turn) < 0.8, (want, got)
+
+
+def test_a_plate_is_still_not_turned_further_than_45_degrees(fixed_env):
+    c = login(fixed_env["client"])
+    load_first(fixed_env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    fixed_env["scene"].place_plate(50.0, 20.0, cx=0, cy=0, angle=70)
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 409 and "45 degrees" in r.text, r.text
+
+
+def with_arm(env, monkeypatch, gone_after_s):
+    """An arm across the part and the picture's edge, gone that long after the first picture."""
+    sc, first = env["scene"], []
+    render = type(sc).render   # the class's own: a second call starts anew
+
+    def seen():
+        first.append(time.monotonic())
+        img = render(sc).copy()
+        if time.monotonic() - first[0] < gone_after_s:
+            h, w = img.shape[:2]
+            cv2.fillPoly(img, [np.array([[0, 0], [w // 2, 0], [w // 3, h // 2], [w // 4, h], [0, h]])], (90, 45, 20))
+        return img
+    monkeypatch.setattr(sc, "render", seen)
+
+
+def test_an_arm_in_the_picture_is_waited_for(fixed_env, monkeypatch):
+    env = fixed_env
+    c = login(env["client"])
+    want = taught_paddle(env, c)
+    env["scene"].place_part(paddle(14, 18, 52), -20, -6, 20)
+    with_arm(env, monkeypatch, 1e9)
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 409, r.text            # without waiting: the arm is all it sees
+    env["station"]._hands_wait_s = 60.0            # ends as soon as the arm is gone, however slow this computer is
+    with_arm(env, monkeypatch, 1.5)
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    got = where_on_handle(env, 52)
+    assert math.hypot(got[0] - want[0], got[1] - want[1]) < 0.8, (want, got)
+
+
+@pytest.mark.parametrize("cx,cy,angle", [(22, -20, 135), (0, 10, 180)])
+def test_an_outline_that_fits_one_way_only_may_lie_any_way(fixed_env, cx, cy, angle):
+    env, sc = fixed_env, fixed_env["scene"]
+    c = login(env["client"])
+    load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    odd = [[-26, -12], [26, -12], [26, 4], [0, 12], [-26, 12]]
+    sc.place_part(odd, -5, 2, 5)
+    c.post("/api/align", json={"dx": -5.0, "dy": 1.0, "angle": 5.0})
+    assert c.post("/api/camera/teach", json={"shape": True}).status_code == 200
+    want = where_on_handle(env, 0)
+    sc.place_part(odd, cx, cy, angle)
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    got = where_on_handle(env, 0)
+    assert math.hypot(got[0] - want[0], got[1] - want[1]) < 0.8 and abs((got[2] - want[2] + 180) % 360 - 180) < 0.8, (want, got)
+
+
+def grained(light, arm, seed=4):
+    """A handle part on wood, straight from above (5 px/mm), and the empty table. LIGHT: the colour and slope
+    of the light changed since; ARM: something dark across the disc and the picture's edge."""
+    h = np.array([[0.2, 0, -100], [0, -0.2, 80], [0, 0, 1]])
+    rng = np.random.default_rng(seed)
+    wood = np.full((800, 1000, 3), (110, 140, 165), np.float64)
+    wood += cv2.GaussianBlur(rng.normal(0, 60, (800, 1000)), (0, 0), sigmaX=12, sigmaY=1.2)[:, :, None]
+    out = wood.copy()
+    pts = V.to_px(h, [[x - 15, y - 5] for x, y in (V.rotate(x, y, 35) for x, y in paddle(25, 16, 85))]).astype(np.int32)
+    cv2.fillPoly(out, [pts], (190, 180, 170))
+    out[cv2.circle(np.zeros((800, 1000), np.uint8), tuple(int(q) for q in V.to_px(h, [[V.rotate(75, 0, 35)[0] - 15, V.rotate(75, 0, 35)[1] - 5]])[0]), 13, 1, -1) > 0] *= 0.6
+    if arm:
+        cv2.fillPoly(out, [np.array([[0, 250], [330, 330], [420, 480], [300, 800], [0, 800]])], (90, 50, 30))
+    if light:
+        slope = np.linspace(0.75, 1.15, 1000)[None, :, None]
+        out = out * slope * np.array([0.85, 1.0, 1.2])
+    noisy = lambda i: np.clip(i + rng.normal(0, 2, i.shape), 0, 255).astype(np.uint8)  # noqa: E731
+    return noisy(out), noisy(wood), h
+
+
+@pytest.mark.parametrize("light,arm", [(False, False), (False, True), (True, True)])
+def test_a_handle_is_found_by_the_table_s_grain_beside_an_arm(light, arm):
+    seen, empty, h = grained(light, arm)
+    g = V.handle_like(seen, empty, h, (120.0, 80.0), 16.0, 60.0, 50.0)
+    ex, ey = V.rotate(85, 0, 35)
+    assert math.hypot(g["x"] - ex + 15, g["y"] - ey + 5) < 0.6 and abs(g["angle"] - 35) < 0.6, g
+    assert abs(g["width"] - 16) < 0.7
+    with pytest.raises(V.VisionError):
+        V.handle_like(empty, empty, h, (120.0, 80.0), 16.0, 60.0, 50.0)          # nothing there
+    with pytest.raises(V.VisionError):
+        V.handle_like(seen, empty, h, (120.0, 80.0), 30.0, 60.0, 50.0)           # another width

@@ -37,7 +37,7 @@ Answered on 2026-12-05:
 
 - X, Y and angle of a layout can already be moved without touching the template: the alignment of
   the loaded job (`Controller.set_align` → `lmc1_SetRotateMoveParam`), shown by the red light.
-  Limits: ±50 mm, ±45°.
+  Limits: ±50 mm, ±45° (±180° for a handle, or an outline that fits one way only).
 - The red light draws the frame around the layout (or its shapes). It is the only thing the laser
   can show without burning.
 - No motorised axis on the laser board. The XL-BOX column moves with its own buttons.

@@ -136,17 +136,20 @@ DEFAULTS: Dict = {
                           "went wrong or did not reach the tolerance, and of a moved camera; all = of every action "
                           "(for tuning); off = none. Admins can open them from any PC (Station → Kamera → "
                           "Diagnosebilder). The log (portal.log) has the numbers of every action either way.",
+        "photo_after_mark": True,
+        "_photo_after_mark": "A photo of the part right after each marking, kept with the marking (job page and "
+                             "history) in the data folder's photos. About 1 MB each, never deleted by the program.",
         "mount": "housing",
         "_mount": "Where the camera is fixed. housing = to the housing, still (recommended): one picture of the empty "
                   "field serves every part, plates are found against it, and a camera that was knocked is noticed "
                   "before it aligns wrongly; the focus check finds the direction from the column's movement. head = "
                   "on the laser head, moving with the column: the empty field is per template and taken at focus "
                   "height, no check for a moved camera. A change needs a new calibration.",
-        "width": 1280,
-        "height": 720,
+        "width": 3264,
+        "height": 2448,
         "fps": 15,
-        "_size": "Picture size and pictures per second asked of the camera; it gives the nearest it has. A change "
-                 "of size needs a new calibration.",
+        "_size": "Picture size and pictures per second asked of the camera; it gives the nearest it has. The default "
+                 "is the full picture of the 8 megapixel camera. A change of size needs a new calibration.",
         "rotate": 0,
         "_rotate": "Turn the picture: 0, 90, 180 or 270 degrees clockwise, so that it shows the table as the "
                    "operator stands in front of it. A change needs a new calibration.",

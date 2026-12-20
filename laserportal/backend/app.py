@@ -152,6 +152,7 @@ class ManualBody(BaseModel):
     template_id: int
     values: Dict[str, str]
     order_no: str = ""
+    units: Dict[str, str] = {}
 
 
 class ButtonSeenBody(BaseModel):
@@ -453,10 +454,8 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     @app.get("/api/template-columns")
     def template_columns(name: str, _u: Dict = Depends(current_user)):
-        """The columns to ask for with an order, the choices of a unit column, and the value column
-        a unit column belongs to."""
-        return {"columns": portal.template_columns(name), "choices": portal.template_choices(name),
-                "unit_of": portal.template_unit_of(name)}
+        """What to ask for with a position: see Portal.template_info."""
+        return portal.template_info(name)
 
     @app.get("/api/parts")
     def parts(_u: Dict = Depends(current_user)):
@@ -565,7 +564,7 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
     @app.post("/api/jobs/manual")
     def manual(body: ManualBody, user: Dict = Depends(role("operator"))):
-        return portal.manual_job(body.template_id, body.values, body.order_no, user)
+        return portal.manual_job(body.template_id, body.values, body.order_no, user, body.units)
 
     @app.get("/api/jobs")
     def jobs(status: str = "Open", _u: Dict = Depends(current_user)):
@@ -754,6 +753,16 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def template_edit(template_id: int, body: EditBody, user: Dict = Depends(role("admin"))):
         """New template version with the editor's changes (laser connected and Idle)."""
         return portal.edit_template(template_id, body.ops, user)
+
+    @app.get("/api/templates/shipped")
+    def templates_shipped(_u: Dict = Depends(role("admin"))):
+        """The layouts that come with the program, and whether a template of that name is there."""
+        return portal.shipped_templates()
+
+    @app.post("/api/templates/shipped/{name}")
+    def template_shipped(name: str, user: Dict = Depends(role("admin"))):
+        """Make a template from a layout that comes with the program (laser connected and Idle)."""
+        return portal.create_shipped(name, user)
 
     @app.post("/api/templates/test")
     def template_test(user: Dict = Depends(role("admin"))):
@@ -1005,6 +1014,16 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         """Shows the red-light frame of the loaded job at nine places and learns pixel -> mm from it."""
         return cam_station().calibrate(user)
 
+    @app.get("/api/camera/sheet")
+    def camera_sheet(_u: Dict = Depends(current_user)):
+        """Testing with the simulated laser: the sheet of markers to print and calibrate with."""
+        st = cam_station()
+        if not st.desk:
+            raise HTTPException(409, "camera: the calibration sheet is only for testing with the simulated laser")
+        from .camera_desk import sheet_html
+
+        return Response(sheet_html((portal.field_width_mm, portal.field_height_mm)), media_type="text/html")
+
     @app.delete("/api/camera/calibration")
     def camera_forget(user: Dict = Depends(station_admin)):
         return cam_station().forget_calibration(user)
@@ -1019,6 +1038,16 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         """Where the part lies and how far the red-light frame is from its place on it. Moves nothing."""
         return cam_station().measure()
 
+    @app.get("/api/camera/placement")
+    def camera_placement(picture: bool = True, _u: Dict = Depends(current_user)):
+        """The loaded job's layout drawn where it will be marked, in the camera's picture."""
+        return cam_station().placement(picture)
+
+    @app.post("/api/camera/recognise")
+    def camera_recognise(_u: Dict = Depends(station_operator)):
+        """Which taught part lies in the field, by its outline; no job needs to be loaded. Moves nothing."""
+        return cam_station().recognise()
+
     @app.post("/api/camera/auto-align")
     def camera_auto_align(user: Dict = Depends(station_operator)):
         """Moves the layout onto the part (the alignment of the loaded job), checked with the red light."""
@@ -1028,9 +1057,10 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def camera_teach(body: Optional[Dict] = Body(None), user: Dict = Depends(station_operator)):
         """Keeps where the red-light frame sits on the part now as the template's target. Body
         {"shape": true}: with the part's outline (a part of any shape); false: a plate of the
-        template's size; left out: as this template was taught before."""
+        template's size; left out: as this template was taught before. {"handle": true}: against the
+        part's handle (round plates with a handle, of any size)."""
         shape = (body or {}).get("shape")
-        return cam_station().teach(user, None if shape is None else bool(shape))
+        return cam_station().teach(user, None if shape is None else bool(shape), bool((body or {}).get("handle")))
 
     @app.delete("/api/camera/target")
     def camera_untarget(template: str, user: Dict = Depends(station_operator)):
@@ -1047,6 +1077,12 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def camera_empty(user: Dict = Depends(station_operator)):
         """Takes the picture of the field without the part, for the loaded job's template."""
         return cam_station().take_empty(user)
+
+    @app.get("/api/marks/{run_id}/photo.jpg")
+    def mark_photo(run_id: str, _u: Dict = Depends(current_user)):
+        """The photo taken after this marking."""
+        return FileResponse(portal.photo_file(run_id), media_type="image/jpeg",
+                            headers={"Cache-Control": "private, max-age=86400"})
 
     # The pictures of camera actions that failed (or of all, camera.keep_pictures), with their
     # numbers: for looking into a refusal later, from any PC.

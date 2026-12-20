@@ -97,6 +97,11 @@ class EditModel(BaseModel):
     ops: List[Dict[str, Any]]
 
 
+class LayModel(BaseModel):
+    """The texts of a layout shipped with the program (drivers.base.LaidText)."""
+    texts: List[Dict[str, Any]]
+
+
 def create_app(controller: Controller, api_key: str) -> FastAPI:
     app = FastAPI(title="Laser agent", version=__version__)
     app.state.controller = controller
@@ -189,6 +194,11 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     def make_test_template(template: str):
         """Create a test .ezd of that name with named text objects (through the DLL)."""
         return c.make_test_template(template)
+
+    @app.post("/templates/{template}/lay", dependencies=auth)
+    def lay_template(template: str, body: LayModel):
+        """Write a layout shipped with the program as a new .ezd (through the DLL)."""
+        return c.lay_template(template, body.texts)
 
     @app.post("/job", dependencies=auth)
     def load_job(job: JobModel):

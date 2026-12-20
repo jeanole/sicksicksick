@@ -17,7 +17,7 @@ Needs OpenCV and numpy (pip install "laserportal[camera]").
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -365,27 +365,147 @@ def correction(outline: Dict, plate: Dict, commanded_angle: float, target: Optio
 # Its outline is laid over the outline taught once with a part aligned by hand; the turn and shift
 # that make them fit say where this part lies against the taught one.
 
+PART_COLOUR_LOW = 5.0     # ... and from this colour difference on where it touches what clearly is the part
+BEYOND_LEVEL = 3.0        # behind the end of a handle the colour differs from the empty table's by less than this
+LOCAL_MM = 5.0            # the part's own colour is taken from about this far around
 PART_DIFF_LEVEL = 28      # a pixel belongs to the part when it differs from the empty field by this (0..255)
+PART_COLOUR_LEVEL = 10    # ... or its colour does (Lab a/b, 0..255): steel on wood is about as bright as the wood
+PART_AROUND_MM = 100.0    # a part is followed this far outside the laser field: long ones stick out of it
 PART_MIN_MM2 = 25.0       # smaller than this is dirt, not a part
 PART_MAX_POINTS = 300     # outline points kept (about one per mm for a 100 mm part)
 ROUND_BELOW = 1.2         # long axis / short axis below this: the outline has no direction of its own
 
 
-def difference_mask(flat: np.ndarray, flat_empty: np.ndarray) -> np.ndarray:
-    """255 where the picture differs from the one of the empty field (both laid flat), else 0."""
+def seen_area(frame: np.ndarray, h: np.ndarray, flat: np.ndarray, back: np.ndarray) -> np.ndarray:
+    """1 where a flattened picture shows something the camera saw, 0 beyond the picture's edge."""
+    hh, ww = flat.shape[:2]
+    to_pic = np.linalg.inv(np.asarray(h, dtype=np.float64)) @ back
+    seen = cv2.warpPerspective(np.ones(frame.shape[:2], np.uint8), np.linalg.inv(to_pic), (ww, hh), flags=cv2.INTER_NEAREST)
+    # Beyond the camera's horizon the sum turns over and would show the picture a second time.
+    xs, ys = np.meshgrid(np.arange(ww), np.arange(hh))
+    w = to_pic[2, 0] * xs + to_pic[2, 1] * ys + to_pic[2, 2]
+    seen[w * w[hh // 2, ww // 2] <= 0] = 0
+    return seen
+
+
+def differences(flat: np.ndarray, flat_empty: np.ndarray, here: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict]:
+    """How much brighter (signed) and how differently coloured each pixel is than in the picture of the
+    empty field (both laid flat), in which direction the colour differs (Lab a, b), and both
+    brightnesses for the log. HERE: the pixels to level by."""
     g = cv2.GaussianBlur(cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32)
     g0 = cv2.GaussianBlur(cv2.cvtColor(flat_empty, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32)
     # The same scene a little brighter or darker (exposure, door): level it before comparing.
-    g0 *= float(np.clip(np.median(g) / max(float(np.median(g0)), 1.0), 0.6, 1.6))
-    mask = (np.abs(g - g0) >= PART_DIFF_LEVEL).astype(np.uint8)
-    share = float(mask.mean())
+    g0 *= float(np.clip(np.median(g[here]) / max(float(np.median(g0[here])), 1.0), 0.6, 1.6))
+    lab, lab0 = (cv2.GaussianBlur(cv2.cvtColor(f, cv2.COLOR_BGR2LAB), (5, 5), 0)[:, :, 1:].astype(np.float32)
+                 for f in (flat, flat_empty))
+    d = lab - lab0
+    d -= np.median(d[here], axis=0)   # the camera's white balance drifted: the whole picture, not the part
+    return g - g0, np.hypot(d[:, :, 0], d[:, :, 1]), d, {"brightness": round(float(np.median(g[here])), 1),
+                                                      "brightness_empty": round(float(np.median(g0[here])), 1)}
+
+
+def _changed(bright: np.ndarray, colour: np.ndarray, here: np.ndarray, about: Dict) -> np.ndarray:
+    mask = (here & ((np.abs(bright) >= PART_DIFF_LEVEL) | (colour >= PART_COLOUR_LEVEL))).astype(np.uint8)
+    share = float(mask[here].mean())
     if share > 0.6:
         raise VisionError("light_changed", "nearly the whole picture differs from the empty field: the light changed, "
                                            "or the camera was moved (a camera on the laser head: is the head at "
                                            "focus height? Check the focus first). Else take the empty field again",
-                          {"changed_share": round(share, 3), "limit": 0.6,
-                           "brightness": round(float(np.median(g)), 1), "brightness_empty": round(float(np.median(g0)), 1)})
-    return mask * 255
+                          {"changed_share": round(share, 3), "limit": 0.6, **about})
+    return _grown(mask, bright, colour, here)
+
+
+def _shadow(bright: np.ndarray, colour: np.ndarray) -> np.ndarray:
+    """Clearly darker than the empty table, but hardly of another colour."""
+    return (bright < -0.5 * PART_DIFF_LEVEL) & (colour < PART_COLOUR_LEVEL)
+
+
+def _grown(mask: np.ndarray, bright: np.ndarray, colour: np.ndarray, here: np.ndarray) -> np.ndarray:
+    """The mask with the paler rest of the part. Bare metal mirrors its surroundings: one end of a part
+    may differ clearly from the table and the other hardly. What touches the clear part counts from
+    a difference on that the table itself, away from the part, does not show. Not where it is only
+    darker: that is the part's shadow, beside it or in its bore hole."""
+    table = here & (cv2.dilate(cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)), np.ones((31, 31), np.uint8)) == 0)
+    if table.sum() < 2000:
+        return mask
+    # By the median: the pale end itself still counts as table here and must not raise the limit.
+    low = max(PART_COLOUR_LOW, 3.5 * float(np.median(colour[table])))
+    if low >= PART_COLOUR_LEVEL:
+        return mask
+    wide = (here & ((mask > 0) | ((colour >= low) & ~_shadow(bright, colour)))).astype(np.uint8)
+    labels = cv2.connectedComponents(cv2.morphologyEx(wide, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)))[1]
+    clear = np.bincount(labels[mask > 0], minlength=labels.max() + 1)
+    whole = np.bincount(labels.ravel(), minlength=labels.max() + 1)
+    keep = clear > 0.2 * whole
+    keep[0] = False
+    return ((mask > 0) | keep[labels]).astype(np.uint8)
+
+
+def difference_mask(flat: np.ndarray, flat_empty: np.ndarray) -> np.ndarray:
+    """255 where the picture differs from the one of the empty field (both laid flat) in brightness or
+    in colour, else 0."""
+    here = np.ones(flat.shape[:2], bool)
+    bright, colour, _way, about = differences(flat, flat_empty, here)
+    return _changed(bright, colour, here, about) * 255
+
+
+def _own_colour(part: np.ndarray, colour: np.ndarray, way: np.ndarray) -> np.ndarray:
+    """COLOUR counted only in the direction the part itself differs in. Metal throws light on the table
+    beside it, and that differs too, but the other way (a bluish part, an orange glow). Unchanged for
+    a part of no colour of its own, or of several."""
+    inner = cv2.erode(part, np.ones((9, 9), np.uint8)) > 0
+    if not inner.any():
+        return colour
+    u = np.median(way[inner], axis=0)
+    size = float(np.hypot(*u))
+    if size < PART_COLOUR_LOW:
+        return colour
+    own = np.clip(way @ (u / size), 0, None).astype(np.float32)
+    return own if float((own[inner] >= 0.6 * colour[inner]).mean()) > 0.7 else colour
+
+
+def _sharpened(part: np.ndarray, bright: np.ndarray, colour: np.ndarray) -> np.ndarray:
+    """The part's mask with its edge half-way between part and table, not where the first difference
+    shows: that is off by the blur and takes the part's shadow in. By colour where the part has another
+    colour than the table (a shadow has none), else by brightness; unchanged where neither shows it whole."""
+    inner = cv2.erode(part, np.ones((9, 9), np.uint8)) > 0
+    if not inner.any():
+        return part
+    around = cv2.dilate(part, np.ones((5, 5), np.uint8)) > 0
+    level = float(np.median(bright[inner]))
+    # How coloured the part is hereabouts: metal mirrors, one end may be much paler than the other.
+    size = (0, 0)
+    near = cv2.GaussianBlur(inner.astype(np.float32), size, LOCAL_MM * PLATE_PX_PER_MM)
+    local = cv2.GaussianBlur(np.where(inner, colour, 0).astype(np.float32), size, LOCAL_MM * PLATE_PX_PER_MM) / np.maximum(near, 1e-3)
+    tint = float(np.median(colour[inner]))
+    local = np.clip(np.where(near > 0.02, local, tint), 0.4 * tint, None)
+    plain = np.where(_shadow(bright, colour), 0, colour)
+    for values, half, full, least in ((plain, local / 2, tint, PART_COLOUR_LEVEL),
+                                      (bright * np.sign(level), abs(level) / 2, abs(level), 2.0 * PART_DIFF_LEVEL)):
+        if full < least:
+            continue
+        mask = (around & (values >= half)).astype(np.uint8)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+        if n < 2:
+            continue
+        k = 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
+        if stats[k, cv2.CC_STAT_AREA] >= 0.8 * int(part.sum()):
+            return (labels == k).astype(np.uint8)
+    return part
+
+
+def _round_hole(contour: np.ndarray, back: np.ndarray) -> Optional[Dict]:
+    """A hole of the part's mask as a circle in mm, or None when it is too small or not round."""
+    area = cv2.contourArea(contour)
+    (_x, _y), r = cv2.minEnclosingCircle(contour)
+    d = 2 * math.sqrt(area / math.pi) / PLATE_PX_PER_MM
+    if d < HOLE_MIN_MM or area < 0.65 * math.pi * r * r:
+        return None
+    m = cv2.moments(contour)
+    x, y = to_mm(back, [[m["m10"] / m["m00"], m["m01"] / m["m00"]]])[0]
+    return {"x": float(x), "y": float(y), "d": float(d)}
 
 
 def part_outline(frame: np.ndarray, empty: np.ndarray, h: np.ndarray, field: Tuple[float, float]) -> Dict:
@@ -397,21 +517,36 @@ def part_outline(frame: np.ndarray, empty: np.ndarray, h: np.ndarray, field: Tup
     """
     if frame.shape != empty.shape:
         raise VisionError("size", "the picture of the empty field has another size: take it again")
-    flat, back = flatten(frame, h, field)
-    mask = difference_mask(flat, flatten(empty, h, field)[0]) // 255
+    wide = (field[0] + 2 * PART_AROUND_MM, field[1] + 2 * PART_AROUND_MM)
+    flat, back = flatten(frame, h, wide, margin=0.0)
+    seen = seen_area(frame, h, flat, back)
+    bright, colour, way, about = differences(flat, flatten(empty, h, wide, margin=0.0)[0], seen > 0)
+    mask = _changed(bright, colour, seen > 0, about)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if not contours:
         raise VisionError("no_part", "no part is seen in the field", {"changed_share": round(float(mask.mean()), 4)})
-    c = max(contours, key=cv2.contourArea)
+    # What differs most inside the laser field is the part, not something that moved beside it.
+    edge = int(PART_AROUND_MM * PLATE_PX_PER_MM)
+    labels = cv2.connectedComponents(mask)[1]
+    sizes = np.bincount(labels[edge:-edge, edge:-edge].ravel())
+    sizes[0] = 0
+    if sizes.max() == 0:
+        raise VisionError("no_part", "no part is seen in the field", {"changed_share": round(float(mask.mean()), 4)})
+    own = (labels == int(sizes.argmax())).astype(np.uint8)
+    colour = _own_colour(own, colour, way)
+    own = _sharpened(own, bright, colour)
+    found, tree = cv2.findContours(own, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    c = max((k for k, t in zip(found, tree[0]) if t[3] < 0), key=cv2.contourArea)
+    holes = [g for g in (_round_hole(k, back) for k, t in zip(found, tree[0]) if t[3] >= 0) if g]
     area = cv2.contourArea(c) / PLATE_PX_PER_MM ** 2
     if area < PART_MIN_MM2:
         raise VisionError("no_part", "no part is seen in the field",
                           {"largest_mm2": round(float(area), 1), "needed_mm2": PART_MIN_MM2})
     pts = c.reshape(-1, 2).astype(np.float64)
-    hh, ww = mask.shape
-    at_edge = (pts[:, 0] <= 1) | (pts[:, 1] <= 1) | (pts[:, 0] >= ww - 2) | (pts[:, 1] >= hh - 2)
+    inside = cv2.erode(cv2.copyMakeBorder(seen, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0), np.ones((7, 7), np.uint8))[1:-1, 1:-1]
+    at_edge = inside[pts[:, 1].astype(int), pts[:, 0].astype(int)] == 0
     m = cv2.moments(c)
     centre = to_mm(back, [[m["m10"] / m["m00"], m["m01"] / m["m00"]]])[0]
     # Second moments in flat pixels (y down); the axis is turned over for mm (y up).
@@ -426,7 +561,367 @@ def part_outline(frame: np.ndarray, empty: np.ndarray, h: np.ndarray, field: Tup
     step = max(1, int(math.ceil(len(keep) / PART_MAX_POINTS)))
     return {"points": to_mm(back, keep[::step]), "cx": float(centre[0]), "cy": float(centre[1]), "axis": float(axis),
             "long": float(math.sqrt(l1 / l2)), "area_mm2": float(area), "clipped": bool(at_edge.any()),
+            "tint": (np.where(_shadow(bright, colour), 0, colour), back), "holes": holes,   # round holes the table is seen through: {"x", "y", "d"} in mm
+            "contour": to_mm(back, pts), "cut": at_edge,   # every outline point, and where the picture's edge cut it
             "pieces": len(contours)}   # more than one: something else lies in the field too (only the largest is taken)
+
+
+HOLE_MIN_MM = 2.0         # smaller gaps in a part are noise or old marking, not a bore hole
+DISC_OFF_MM = 0.7         # a point counts for the disc's circle when it lies this near to it
+DISC_ARC_MIN = 120        # ... and the points must go round at least this many degrees of it
+DISC_ARC_CUT = 70         # ... of one that the edge of the picture cuts: the handle is what counts
+SIDE_OFF_MM = 0.6         # the handle's sides are straight: their points lie this near to a line (median)
+END_OFF_MM = 0.5          # ... and its end by this much from a clean edge
+
+
+def _disc(pts: np.ndarray, r_in: float, r_most: float = 2.0) -> Optional[Tuple[np.ndarray, float, int]]:
+    """The circle most outline points lie on (centre, radius, degrees of it seen), also when part of it
+    is outside the picture. R_IN: the radius of the largest circle inside the outline, as a guide; the
+    disc's is at most R_MOST times that."""
+    rng = np.random.default_rng(0)   # the same answer for the same picture
+    best, best_n = None, 0
+    for _ in range(400):
+        a, b, c = pts[rng.choice(len(pts), 3, replace=False)]
+        m = 2 * np.array([b - a, c - a])
+        if abs(np.linalg.det(m)) < 1e-6:
+            continue
+        at = np.linalg.solve(m, [b @ b - a @ a, c @ c - a @ a])
+        r = float(np.linalg.norm(a - at))
+        if not 0.85 * r_in <= r <= r_most * r_in:
+            continue
+        n = int((np.abs(np.linalg.norm(pts - at, axis=1) - r) < DISC_OFF_MM).sum())
+        if n > best_n:
+            best, best_n = (at, r), n
+    if best is None:
+        return None
+    for _ in range(3):   # all points on it, by least squares
+        on = pts[np.abs(np.linalg.norm(pts - best[0], axis=1) - best[1]) < DISC_OFF_MM]
+        if len(on) < 10:
+            return None
+        x, y, q = np.linalg.lstsq(np.column_stack([2 * on, np.ones(len(on))]), (on ** 2).sum(axis=1), rcond=None)[0]
+        best = (np.array([x, y]), math.sqrt(max(q + x * x + y * y, 0.0)))
+    turn = np.degrees(np.arctan2(on[:, 1] - best[0][1], on[:, 0] - best[0][0]))
+    return best[0], best[1], 10 * len(np.unique((turn // 10).astype(int)))
+
+
+def _line(x: np.ndarray, y: np.ndarray) -> Tuple[float, float, float]:
+    """y = k x + c through most of the points, and how far their median is from it."""
+    k, c = np.polyfit(x, y, 1)
+    for _ in range(4):
+        off = np.abs(y - k * x - c)
+        use = off <= max(2.0 * float(np.median(off)), 0.1)
+        k, c = np.polyfit(x[use], y[use], 1)
+    return float(k), float(c), float(np.median(np.abs(y - k * x - c)))
+
+
+def handle_of(part: Dict) -> Dict:
+    """The handle of a round part (an orifice plate, a blank: any disc with a strip on it), whatever
+    the size of either: {"x", "y": middle of the handle's end (mm), "angle": direction from the disc
+    to that end (degrees), "width", "length", "reach": from the disc's middle to that end, "disc_mm": the disc's diameter, "hole": the bore hole
+    nearest that end as {"from_end", "across", "d"}, None when there is none, "holes": all of them}. PART: from part_outline().
+
+    The disc is the circle most of the outline lies on; what sticks out of it is the handle.
+    Its two long sides give the direction, its end the place: a mark placed against them sits alike on
+    plates of every size."""
+    pts, cut = np.asarray(part["contour"], dtype=np.float64), np.asarray(part["cut"], dtype=bool)
+    s = PLATE_PX_PER_MM
+    low = pts.min(axis=0) - 2.0
+    size = np.ceil((pts.max(axis=0) + 2.0 - low) * s).astype(int)
+    mask = np.zeros((size[1], size[0]), np.uint8)
+    cv2.fillPoly(mask, [np.round((pts - low) * s).astype(np.int32)], 1)
+    r = cv2.minMaxLoc(cv2.distanceTransform(mask, cv2.DIST_L2, 5))[1] / s
+
+    def no(why: str, **detail) -> VisionError:
+        return VisionError("no_handle", "no handle is seen on the part (%s)" % why,
+                           {"disc_mm": round(2 * r, 1), **{k: round(float(v), 1) for k, v in detail.items()}})
+
+    if (~cut).sum() < 50:
+        raise no("its outline is not in the picture")
+    # Of a disc that is mostly outside the picture the largest circle inside is much too small.
+    disc = _disc(pts[~cut], r, 4.0 if cut.any() else 2.0)
+    if disc is None or disc[2] < (DISC_ARC_CUT if cut.any() else DISC_ARC_MIN):
+        raise no("no disc", arc_deg=0 if disc is None else disc[2])
+    centre, r = disc[0], disc[1]
+    ys, xs = np.mgrid[0:size[1], 0:size[0]]
+    outside = np.hypot(xs / s + low[0] - centre[0], ys / s + low[1] - centre[1]) > 1.05 * r + 1.0
+    n, labels, stats, middles = cv2.connectedComponentsWithStats(((mask > 0) & outside).astype(np.uint8))
+    order = sorted(range(1, n), key=lambda i: -stats[i, cv2.CC_STAT_AREA])
+    if not order:
+        raise no("nothing sticks out of the disc")
+    if len(order) > 1 and stats[order[1], cv2.CC_STAT_AREA] > 0.5 * stats[order[0], cv2.CC_STAT_AREA]:
+        raise no("two pieces stick out alike")
+    px = np.clip(np.round((pts - low) * s).astype(int), 0, size - 1)
+    near = cv2.dilate((labels == order[0]).astype(np.uint8), np.ones((3, 3), np.uint8))
+    mine = near[px[:, 1], px[:, 0]] > 0
+    rim, rim_cut = pts[mine], cut[mine]
+    u = low + middles[order[0]] / s - centre
+    return _strip(part, rim, rim_cut, centre, u / np.linalg.norm(u), r, no)
+
+
+def _strip(part: Dict, rim: np.ndarray, rim_cut: np.ndarray, centre: np.ndarray, u: np.ndarray, r: float, no) -> Dict:
+    """What handle_of() returns, from the outline points RIM of the strip itself. U points to its end as
+    seen from CENTRE; R is the disc's radius; NO makes the refusal."""
+    for _ in range(3):   # the sides say the direction better than the middle does
+        along, across = (rim - centre) @ u, (rim - centre) @ np.array([-u[1], u[0]])
+        a, b = along.min(), along.max()
+        body = (along > a + 0.1 * (b - a)) & (along < b - 0.2 * (b - a)) & ~rim_cut
+        mid = float(np.median(across[body])) if body.any() else 0.0
+        left, right = body & (across > mid), body & (across < mid)
+        if left.sum() < 10 or right.sum() < 10:
+            raise no("its sides are not seen")
+        (k1, c1, e1), (k2, c2, e2) = _line(along[left], across[left]), _line(along[right], across[right])
+        turn = math.atan((k1 + k2) / 2)
+        u = np.array([u[0] * math.cos(turn) - u[1] * math.sin(turn), u[0] * math.sin(turn) + u[1] * math.cos(turn)])
+    v = np.array([-u[1], u[0]])
+    along, across = (rim - centre) @ u, (rim - centre) @ v
+    at_mid = (along.min() + along.max()) / 2
+    width, mid = (k1 - k2) * at_mid + c1 - c2, ((k1 + k2) * at_mid + c1 + c2) / 2
+    if abs(k1 - k2) > 0.1 or width > 1.6 * r or max(e1, e2) > SIDE_OFF_MM:
+        raise no("what sticks out is no straight strip", width_mm=width, sides_off_mm=max(e1, e2), taper=k1 - k2)
+    tip = (np.abs(across - mid) < 0.3 * width) & (along > at_mid)
+    if not tip.any() or rim_cut[tip].mean() > 0.1:
+        raise VisionError("handle_cut", "the end of the part's handle is not in the picture")
+    # The end is a clean edge, straight or round. A ragged one is where the part stopped showing
+    # against the table, not where it ends: marking by that would be centimetres off.
+    ragged = 0.0
+    if tip.sum() > 8:
+        x, y = across[tip] - mid, along[tip]
+        keep = np.ones(len(x), bool)
+        for _ in range(3):   # a crumb at the edge does not count
+            off = np.abs(np.polyval(np.polyfit(x[keep], y[keep], 2), x) - y)
+            keep = off <= max(float(np.percentile(off, 80)), 0.1)
+        ragged = float(np.percentile(off, 75))
+    if ragged > END_OFF_MM:
+        raise VisionError("handle_unclear", "the end of the part's handle is not clearly seen against the table",
+                          {"ragged_mm": round(ragged, 2), "limit_mm": END_OFF_MM})
+    end = float(np.median(along[tip]))
+    length = end - float(along.min())
+    if length < 0.8 * width:
+        raise no("what sticks out is too short", length_mm=length, width_mm=width)
+    if "tint" in part:
+        # At its end the colour drops to the table's. A part that only fades there goes on, unseen.
+        colour, back = part["tint"]
+
+        def tint(a: float, b: float) -> float:
+            to, w = np.meshgrid(np.linspace(a, b, 12), np.linspace(-0.3, 0.3, 15) * width)
+            at = to_px(back, centre + (end + to.ravel())[:, None] * u + (mid + w.ravel())[:, None] * v).astype(int)
+            ok = (at >= 0).all(axis=1) & (at[:, 0] < colour.shape[1]) & (at[:, 1] < colour.shape[0])
+            return float(np.median(colour[at[ok, 1], at[ok, 0]])) if ok.any() else 0.0
+
+        inside, beyond = tint(-4.0, -1.0), tint(1.5, 5.0)
+        if beyond > max(BEYOND_LEVEL, 0.6 * inside):
+            raise VisionError("handle_unclear", "the end of the part's handle is not clearly seen against the table",
+                              {"colour_inside": round(inside, 1), "colour_beyond": round(beyond, 1)})
+    x, y = centre + end * u + mid * v
+    holes = []
+    for q in part.get("holes", ()):
+        at = np.array([q["x"] - x, q["y"] - y])
+        back_, side = float(-at @ u), float(at @ v)
+        if 0 < back_ < length / 2 and abs(side) + q["d"] / 2 < width / 2:
+            holes.append({"from_end": back_, "across": side, "d": q["d"]})
+    holes.sort(key=lambda q: q["from_end"])
+    return {"x": float(x), "y": float(y), "angle": math.degrees(math.atan2(u[1], u[0])), "width": float(width),
+            "length": length, "reach": end, "disc_mm": 2 * r, "hole": holes[0] if holes else None, "holes": holes}
+
+
+GRAIN_MM = 5.0            # the table's grain is compared over patches of this size
+GRAIN_LEAST = 1.0         # a table smoother than this (percent of its brightness) has no grain to go by
+GRAIN_TABLE = 0.25        # left, right and beyond the end the grain must agree at least this well on average ...
+GRAIN_STEP = 0.2          # ... and this much better than on the handle
+STRIP_WIDTH = 0.12        # a handle looked for by its width has it within this share
+
+
+def _grain(flat: np.ndarray, flat_empty: np.ndarray) -> Optional[np.ndarray]:
+    """How well the fine structure of each place agrees with the empty field's (0..1): high where the
+    table is seen, whatever the light does, low where anything lies on it. None: a table too smooth."""
+    s, fine = PLATE_PX_PER_MM, []
+    for f in (flat, flat_empty):
+        g = cv2.GaussianBlur(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (0, 0), 0.12 * s).astype(np.float32)
+        g = 100.0 * cv2.log(g + 8.0)
+        fine.append(g - cv2.GaussianBlur(g, (0, 0), 3.0 * s))
+    k = int(GRAIN_MM * s) | 1
+    mean = lambda x: cv2.boxFilter(x, -1, (k, k))  # noqa: E731
+    (a, b), (ma, mb) = fine, (mean(fine[0]), mean(fine[1]))
+    va, vb = (np.maximum(mean(x * x) - m * m, 1.0) for x, m in ((a, ma), (b, mb)))
+    if float(np.sqrt(np.median(vb))) <= GRAIN_LEAST:
+        return None
+    return np.clip((mean(a * b) - ma * mb) / np.sqrt(va * vb), 0.0, 1.0)
+
+
+def _strip_ends(table: np.ndarray, seen: np.ndarray, width: float, length: float) -> List[Tuple]:
+    """Where the end of a strip WIDTH mm wide may lie in TABLE (1 px per mm, 1 = table seen), best first:
+    (score, x, y, direction in degrees of the picture)."""
+    yy, xx = np.nonzero(seen)
+    if not len(yy):
+        return []
+    y0, x0 = int(yy.min()), int(xx.min())
+    table, seen = (m[y0:int(yy.max()) + 1, x0:int(xx.max()) + 1] for m in (table, seen))
+    reach = int(math.ceil(length + width / 2 + 8))
+    ys, xs = np.mgrid[-reach:reach + 1, -reach:reach + 1].astype(np.float32)
+    value, weight, half, found = (table * seen).astype(np.float32), seen.astype(np.float32), width / 2, []
+
+    def look(deg: float) -> None:
+        t = math.radians(deg)
+        along, across = xs * math.cos(t) + ys * math.sin(t), -xs * math.sin(t) + ys * math.cos(t)
+        body = (along > -length) & (along < 0)
+        zones = (body & (along < -1) & (np.abs(across) < half - 1), body & (across > half + 1.5) & (across < half + 6),
+                 body & (across < -half - 1.5) & (across > -half - 6), (along > 1.5) & (along < 6) & (np.abs(across) < half))
+        got = []
+        for z in zones:
+            z = z.astype(np.float32)
+            w = cv2.filter2D(weight, -1, z, borderType=cv2.BORDER_CONSTANT)
+            v = cv2.filter2D(value, -1, z, borderType=cv2.BORDER_CONSTANT)
+            got.append(np.where(w > 0.7 * z.sum(), v / np.maximum(w, 1.0), np.nan))
+        around = np.minimum(np.minimum(got[1], got[2]), got[3])
+        score = np.where((around >= GRAIN_TABLE) & (around - got[0] >= GRAIN_STEP), around - got[0], 0.0)
+        score = np.nan_to_num(score)
+        _, best, _, at = cv2.minMaxLoc(score.astype(np.float32))
+        if best > 0:
+            found.append((best, float(at[0] + x0), float(at[1] + y0), deg))
+
+    for k in range(24):
+        look(15.0 * k)
+    for _best, _x, _y, deg in _places(found)[:4]:
+        look(deg - 5.0)
+        look(deg + 5.0)
+    return _places(found)
+
+
+def _places(found: List[Tuple]) -> List[Tuple]:
+    """The best of each place and rough direction, best first."""
+    out: List[Tuple] = []
+    for q in sorted(found, reverse=True):
+        if all(math.hypot(q[1] - p[1], q[2] - p[2]) > 12 or abs((q[3] - p[3] + 180) % 360 - 180) > 25 for p in out):
+            out.append(q)
+    return out
+
+
+def _relit(flat: np.ndarray, flat_empty: np.ndarray, table: np.ndarray) -> np.ndarray:
+    """The empty field in the light FLAT was taken in: brightness and colour levelled, as a slope over the
+    cut-out, by what is TABLE in both."""
+    ys, xs = np.nonzero(table)
+    pick = slice(None, None, max(1, len(xs) // 4000))
+    hh, ww = table.shape
+    base = lambda x, y: np.stack([np.ones_like(x), x / ww - 0.5, y / hh - 0.5], axis=-1)  # noqa: E731
+    a = base(xs[pick].astype(np.float64), ys[pick].astype(np.float64))
+    small = [cv2.GaussianBlur(f, (0, 0), 1.0 * PLATE_PX_PER_MM).astype(np.float64) + 4.0 for f in (flat, flat_empty)]
+    gy, gx = np.mgrid[0:hh, 0:ww].astype(np.float64)
+    every, out = base(gx, gy), flat_empty.astype(np.float64)
+    for c in range(3):
+        v = np.log(small[0][ys, xs, c] / small[1][ys, xs, c])[pick]
+        keep = np.ones(len(v), bool)
+        for _ in range(4):
+            k = np.linalg.lstsq(a[keep], v[keep], rcond=None)[0]
+            off = np.abs(a @ k - v)
+            keep = off <= max(2.5 * float(np.median(off)), 1e-3)
+        out[:, :, c] *= np.exp(every @ k)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def handle_like(frame: np.ndarray, empty: np.ndarray, h: np.ndarray, field: Tuple[float, float], width: float,
+                length: float, disc_mm: float) -> Dict:
+    """The end of a handle of known WIDTH in a picture in which more than the part is new: an arm, its
+    shadow, the light it changes. Returns what handle_of() does (the disc's size as given, not measured), and
+    "part": the strip's own outline.
+
+    The table is told from what lies on it by its grain, the handle is the strip of that width with table
+    to both sides and beyond its end; the strip alone is then measured against the table beside it."""
+    def no(why: str, **detail) -> VisionError:
+        return VisionError("no_handle", "no handle is seen on the part (%s)" % why,
+                           {k: round(float(v), 1) for k, v in detail.items()})
+
+    wide = (field[0] + 2 * PART_AROUND_MM, field[1] + 2 * PART_AROUND_MM)
+    flat, back = flatten(frame, h, wide, margin=0.0)
+    flat0, s = flatten(empty, h, wide, margin=0.0)[0], PLATE_PX_PER_MM
+    seen, table = seen_area(frame, h, flat, back), _grain(flat, flat0)
+    if table is None:
+        raise no("the table is too smooth to tell it from a part")
+    size = (int(flat.shape[1] / s), int(flat.shape[0] / s))
+    small = cv2.resize(table, size, interpolation=cv2.INTER_AREA)
+    whole, length = 0.85 * length, max(1.5 * width, min(2.5 * width, 0.7 * length))
+    ends = _strip_ends(small, (cv2.resize(seen.astype(np.float32), size, interpolation=cv2.INTER_AREA) > 0.95), width, length)
+    if not ends:
+        raise no("no strip %.0f mm wide with table around it" % width)
+    last = None
+    for _score, x, y, deg in ends[:5]:
+        try:
+            g = _strip_at(flat, flat0, back, seen, table, ((x + 0.5) * s, (y + 0.5) * s), deg, width, length, disc_mm, no)
+        except VisionError as e:
+            last = last or e
+            continue
+        # Now that it is known where it lies: once more over as much of its length as is free.
+        end = to_px(back, [[g["x"], g["y"]]])[0]
+        for far in (whole, length):
+            try:
+                return _strip_at(flat, flat0, back, seen, table, end, -g["angle"], width, far, disc_mm, no)
+            except VisionError:
+                pass
+        return g
+    raise last
+
+
+def _strip_at(flat, flat0, back, seen, table, end, deg: float, width: float, length: float, disc_mm: float, no) -> Dict:
+    s, t = PLATE_PX_PER_MM, math.radians(deg)
+    r = int((length + width / 2 + 10) * s)
+    x0, y0 = max(0, int(end[0]) - r), max(0, int(end[1]) - r)
+    cut = np.s_[y0:int(end[1]) + r, x0:int(end[0]) + r]
+    f, e, ok, grain = flat[cut], flat0[cut], seen[cut] > 0, table[cut]
+    ys, xs = np.mgrid[0:f.shape[0], 0:f.shape[1]].astype(np.float32)
+    dx, dy = (xs + x0 - end[0]) / s, (ys + y0 - end[1]) / s
+    along, across = dx * math.cos(t) + dy * math.sin(t), np.abs(-dx * math.sin(t) + dy * math.cos(t))
+    here = ok & (along > -length) & (along < 7) & (across < width / 2 + 7)
+    beside = here & ((across > width / 2 + 3) | (along > 3))
+    if (beside & (grain > GRAIN_TABLE)).sum() < 500:
+        raise no("the table beside it is not seen")
+    e = _relit(f, e, beside & (grain > GRAIN_TABLE))
+    bright = (cv2.GaussianBlur(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32)
+              - cv2.GaussianBlur(cv2.cvtColor(e, cv2.COLOR_BGR2GRAY), (5, 5), 0).astype(np.float32))
+    lab = [cv2.GaussianBlur(cv2.cvtColor(q, cv2.COLOR_BGR2LAB), (5, 5), 0)[:, :, 1:].astype(np.float32) for q in (f, e)]
+    way = lab[0] - lab[1]
+    colour = np.hypot(way[:, :, 0], way[:, :, 1])
+    core = here & (along < -1.5) & (across < width / 2 - 1.5)
+    u = np.median(way[core], axis=0)
+    size = float(np.hypot(*u))
+    level = float(np.median(bright[core]))
+    # By colour when the strip has one of its own (a shadow has none), else by brightness.
+    if size >= PART_COLOUR_LOW:
+        value, full = np.clip(way @ (u / size), 0, None).astype(np.float32), size
+    elif abs(level) >= PART_DIFF_LEVEL:
+        value, full = bright * np.sign(level), abs(level)
+    else:
+        raise no("it hardly differs from the table", colour=size, brightness=level)
+    # How much of it there is hereabouts: metal mirrors, one end may be paler than the other.
+    w = cv2.GaussianBlur(core.astype(np.float32), (0, 0), LOCAL_MM * s)
+    local = cv2.GaussianBlur(np.where(core, value, 0).astype(np.float32), (0, 0), LOCAL_MM * s) / np.maximum(w, 1e-3)
+    local = np.clip(np.where(w > 0.02, local, full), 0.4 * full, None)
+    mask = (here & (value >= local / 2)).astype(np.uint8)
+    mask = cv2.morphologyEx(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    _n, labels = cv2.connectedComponents(mask)
+    counts = np.bincount(labels[core], minlength=2)
+    counts[0] = 0
+    if counts.max() < 0.6 * core.sum():
+        raise no("it is not seen in one piece")
+    own = (labels == int(counts.argmax())).astype(np.uint8)
+    found, tree = cv2.findContours(own, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    c = max((k for k, q in zip(found, tree[0]) if q[3] < 0), key=cv2.contourArea)
+    move = np.array([[1, 0, x0], [0, 1, y0], [0, 0, 1]], dtype=np.float64)
+    here_back = back @ move   # the cut-out's pixels to mm
+    holes = [q for q in (_round_hole(k, here_back) for k, q in zip(found, tree[0]) if q[3] >= 0) if q]
+    px = c.reshape(-1, 2)
+    inner = cv2.erode(here.astype(np.uint8), np.ones((5, 5), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0) > 0
+    base = to_mm(here_back, [[end[0] - x0 - length * s * math.cos(t), end[1] - y0 - length * s * math.sin(t)]])[0]
+    tip = to_mm(here_back, [[end[0] - x0, end[1] - y0]])[0]
+    part = {"holes": holes, "tint": (np.where(here, value, 0), here_back)}
+    line = to_mm(here_back, px)
+    g = _strip(part, line, ~inner[px[:, 1], px[:, 0]], base, (tip - base) / np.linalg.norm(tip - base),
+               max(disc_mm / 2, width), no)
+    if abs(g["width"] - width) > STRIP_WIDTH * width:
+        raise no("the strip has another width", width_mm=g["width"], wanted_mm=width)
+    mid = line.mean(axis=0)
+    g.update(disc_mm=float(disc_mm), part={
+        "points": line[::max(1, len(line) // PART_MAX_POINTS)], "cx": float(mid[0]), "cy": float(mid[1]), "clipped": True,
+        "area_mm2": float(cv2.contourArea(c)) / s ** 2})
+    return g
 
 
 def _rigid(p: np.ndarray, q: np.ndarray) -> Tuple[float, np.ndarray]:
@@ -436,6 +931,43 @@ def _rigid(p: np.ndarray, q: np.ndarray) -> Tuple[float, np.ndarray]:
     theta = math.atan2(float((a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum()), float((a * b).sum()))
     c, s = math.cos(theta), math.sin(theta)
     return math.degrees(theta), qc - np.array([c * pc[0] - s * pc[1], s * pc[0] + c * pc[1]])
+
+
+def similarity(own, seen, max_off: float = 1.5) -> Optional[Callable]:
+    """Lays the rectangle OWN (4 corners, mm) onto the one SEEN, whichever corner SEEN starts with:
+    a function moving points along with it (turn, shift, size), or None when they do not agree.
+
+    The red line has a width and glows: the rectangle seen is larger by the same amount both ways.
+    The difference of its sides is free of that and tells the size; a nearly square one cannot."""
+    p, q = np.asarray(own, dtype=np.float64), np.asarray(seen, dtype=np.float64)
+    z, best = p[:, 0] + 1j * p[:, 1], None
+    for way in (q, q[::-1]):
+        for n in range(4):
+            c = np.roll(way, n, axis=0)
+            w = c[:, 0] + 1j * c[:, 1]
+            k = np.vdot(z - z.mean(), w - w.mean()) / max(float((abs(z - z.mean()) ** 2).sum()), 1e-9)
+            off = float(abs(k * (z - z.mean()) + w.mean() - w).max())
+            # A rectangle fits turned by half as well: the one nearest to where it was sent.
+            if off <= max_off and 0.7 < abs(k) < 1.4 and (best is None or abs(np.angle(k)) < abs(np.angle(best[0]))):
+                best = (k, w.mean())
+    if best is None:
+        return None
+    sides = lambda c: sorted(float(np.hypot(*(c[i] - c[i + 1]))) for i in (0, 1))  # noqa: E731
+    (s0, l0), (s1, l1) = sides(p), sides(q)
+    size = (l1 - s1) / (l0 - s0) if l0 - s0 > 0.3 * l0 else 1.0
+    best = (best[0] / abs(best[0]) * float(np.clip(size, 0.7, 1.4)), best[1])
+
+    def onto(pts):
+        a = np.asarray(pts, dtype=np.float64)
+        w = best[0] * (a[:, 0] + 1j * a[:, 1] - z.mean()) + best[1]
+        return np.column_stack([w.real, w.imag])
+    return onto
+
+
+def sticks_out(pts, part) -> float:
+    """How far (mm) the farthest of PTS lies outside the PART's outline; 0: all on it."""
+    c = np.asarray(part, dtype=np.float32).reshape(-1, 1, 2)
+    return max(0.0, max(-cv2.pointPolygonTest(c, (float(x), float(y)), True) for x, y in np.asarray(pts)))
 
 
 def _turned(pts: np.ndarray, deg: float, shift) -> np.ndarray:
