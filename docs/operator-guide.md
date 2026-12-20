@@ -78,7 +78,8 @@ Vorlagen ohne eigenes, solange die Vorrichtung dieselbe ist; auch Platten findet
 Liegt ein Teil höher (auf einem Klotz, ein hoher Behälter), erscheint es größer; das Ausrichten gleicht
 das aus. Wird die Kamera angestoßen (Teile, Tür), gleicht die Software das vor jeder Messung von selbst aus;
 neu einmessen ist dafür nicht nötig. *Lage der Kamera prüfen* auf der Karte *Kamera* zeigt, um wie viel sie
-verschoben ist.
+verschoben ist. Ist auf dem Tisch zu wenig zu erkennen, zeigt es das Rotlicht: der rote Rahmen springt dann
+beim Ausrichten kurz an einige Stellen im Feld.
 *Kamera am Laserkopf*: **erst Fokus, dann ausrichten** (ihr Bild ändert sich, solange die Säule fährt),
 das leere Feld je Vorlage in Fokushöhe aufnehmen.
 
@@ -435,6 +436,8 @@ template without one of its own, as long as the jig is the same; plates are foun
 part lying higher (on a block, a tall vessel) looks larger; aligning allows for it. When the camera is
 knocked (parts, the door), the software allows for it before every measurement; there is no need to
 calibrate again. *Check the camera's position* on the *Camera* card shows by how much it has moved.
+When there is too little to recognise on the table, the red light shows it: the red frame then jumps to
+a few places in the field while aligning.
 *Camera on the laser head*: **focus first, then align** (its picture changes while the column moves),
 and take the empty field per template at focus height.
 

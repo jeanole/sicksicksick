@@ -1125,6 +1125,40 @@ def _move(m: np.ndarray, frame: np.ndarray) -> Dict:
             "turn": math.degrees(math.atan2(m[1, 0], m[0, 0]))}
 
 
+def move_from(at: Sequence, seen: Sequence, frame: np.ndarray, tol: float) -> Dict:
+    """view_moved from a few points known to lie AT (px) when nothing has moved, and SEEN in FRAME: a shift,
+    a turn and a little scale that at least three, and half of them, follow to within TOL px. Those on a raised part
+    are seen elsewhere and do not agree with the rest."""
+    none = {**_move(np.eye(3), frame), "points": 0, "of": len(at), "sure": False}
+    if len(at) < 3:
+        return none
+    a, b = np.float64(at), np.float64(seen)
+    best = None
+    for i in range(len(a)):
+        for j in range(i + 1, len(a)):
+            agree = np.zeros(len(a), bool)
+            agree[[i, j]] = True
+            for _ in range(3):   # from two of them, then from all that agree
+                za, zb = a[agree] @ [1, 1j], b[agree] @ [1, 1j]
+                ca, cb = za.mean(), zb.mean()
+                size = float((abs(za - ca) ** 2).sum())
+                if size < 1.0:
+                    break
+                k = complex((np.conj(za - ca) * (zb - cb)).sum() / size)
+                off = abs(k * (a @ [1, 1j] - ca) + cb - b @ [1, 1j])
+                agree = off <= tol
+                if agree.sum() < 3:
+                    break
+            else:
+                if abs(abs(k) - 1) <= SPOTS_SCALE and (best is None or (agree.sum(), -off[agree].max()) > best[0]):
+                    best = ((agree.sum(), -off[agree].max()), k, cb - k * ca)
+    if best is None:
+        return none
+    (n, _), k, t = best
+    m = np.array([[k.real, -k.imag, t.real], [k.imag, k.real, t.imag], [0.0, 0.0, 1.0]])
+    return {**_move(m, frame), "points": int(n), "of": len(a), "sure": bool(2 * n >= len(a))}
+
+
 def moved_px(m: np.ndarray, frame: np.ndarray) -> float:
     """How far M moves the picture's middle or a corner at most."""
     return _move(m, frame)["px"]
@@ -1157,6 +1191,7 @@ LAID_POINTS = 40          # at least this many points agree on one move, ...
 LAID_AGREE = 0.5          # ... this share of all that match, ...
 LAID_CELLS = 5            # ... spread over this many of 4 x 3 cells of the picture (a moved part fills few)
 LAID_STILL = 0.2          # and no more than this share of them say that nothing moved
+SPOTS_SCALE = 0.06        # move_from: the spots may all lie on a part a little higher than the table
 LAID_SCALE = 0.03         # larger or smaller than this: another height, not a knock
 
 

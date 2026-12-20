@@ -974,6 +974,81 @@ def test_a_knocked_camera_is_allowed_for(fixed_env, env, bump, turn):
     assert h.post("/api/camera/measure").status_code == 200
 
 
+@pytest.mark.parametrize("bump,turn,slow,raised", [((45.0, -30.0), 2.0, False, 0.0), ((-23.0, 14.0), 0.4, True, 0.0),
+                                                  ((60.0, 20.0), -2.5, False, 25.0), ((0.0, 0.0), 0.0, False, 0.0)])
+def test_on_a_plain_table_the_red_light_shows_how_the_camera_was_knocked(fixed_env, caplog, bump, turn, slow, raised):
+    """Nothing to recognise on the table: the laser draws its frame at places it knows. SLOW: each picture
+    catches one side of it only."""
+    c, sc, st = login(fixed_env["client"]), fixed_env["scene"], fixed_env["station"]
+    sc.plain, sc.part_in = True, False
+    sc.place_plate(PLATE[0], PLATE[1], cx=5, cy=3, angle=2)
+    sc.part_in = False
+    load_first(fixed_env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    assert c.post("/api/camera/empty").status_code == 200
+    sc.part_in, sc.part_z = True, raised
+    if slow:
+        slow_red_light(fixed_env, 0.4)
+    sc.bump_px, sc.bump_deg = bump, turn
+    assert c.post("/api/camera/check-position").json()["sure"] is False
+    caplog.set_level("INFO")
+    caplog.clear()
+    places = lambda: sum("red light at" in x for x in camera_lines(caplog))  # noqa: E731
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200 and r.json()["converged"], r.text
+    a, p = fixed_env["ctl"].status()["job"]["align"], c.get("/api/camera").json()["position"]
+    assert math.hypot(a["dx"] - 5, a["dy"] - 3) < 0.8 and abs(a["angle"] - 2) < 0.7
+    assert p["sure"] and p["red"] and p["moved"] is any(bump)
+    if not raised:
+        assert math.hypot(p["dx"] - bump[0], p["dy"] - bump[1]) < 2.0 and abs(p["turn"] + turn) < 0.3, p
+    assert (places() == 1) if not any(bump) else places() >= 5
+    caplog.clear()
+    assert c.post("/api/camera/auto-align").json()["converged"]
+    if not raised:
+        assert places() == 1                    # seen where it is expected: one look is enough from now on
+    assert st._red_due is False
+    c.post("/api/camera/placement")
+    assert c.get("/api/camera").json()["position"]["red"]
+
+
+def test_red_places_that_do_not_agree_leave_all_as_it_was(fixed_env, monkeypatch):
+    c, sc, st = login(fixed_env["client"]), fixed_env["scene"], fixed_env["station"]
+    sc.plain = True
+    sc.place_plate(PLATE[0], PLATE[1], cx=5, cy=3, angle=2)
+    load_first(fixed_env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    start = fixed_env["ctl"].status()["job"]["align"]
+    sc.bump_px = (45.0, -30.0)
+    real, n = V.find_outline, [0]
+
+    def jumpy(on, off, h=None):
+        o = real(on, off, h)
+        n[0] += 1
+        o["cx"] += 40 * (n[0] % 3) * (-1) ** n[0] if h is None else 0
+        return o
+    monkeypatch.setattr(V, "find_outline", jumpy)
+    r = c.post("/api/camera/auto-align")
+    assert not (st.position or {}).get("red")
+    if r.status_code != 200:
+        a = fixed_env["ctl"].status()["job"]["align"]
+        assert [a[k] for k in ("dx", "dy", "angle")] == [start[k] for k in ("dx", "dy", "angle")]
+    assert st._red_due is False
+
+
+def test_move_from_takes_the_places_that_agree():
+    frame = np.zeros((720, 960, 3), np.uint8)
+    at = [[200, 150], [760, 150], [760, 570], [200, 570], [480, 150]]
+    k = math.radians(1.5)
+    seen = [[x * math.cos(k) - y * math.sin(k) + 30, x * math.sin(k) + y * math.cos(k) - 12] for x, y in at]
+    s = V.move_from(at, seen, frame, 5)
+    assert s["sure"] and s["points"] == 5 and abs(s["turn"] - 1.5) < 0.01
+    seen[1][1] -= 40                                                  # one on a raised part
+    s = V.move_from(at, seen, frame, 5)
+    assert s["sure"] and s["points"] == 4 and abs(s["turn"] - 1.5) < 0.01
+    assert not V.move_from(at[:2], seen[:2], frame, 5)["sure"]
+    assert not V.move_from(at, [[300, 300], [500, 90], [120, 480], [800, 400], [60, 60]], frame, 5)["sure"]
+
+
 def test_fixed_camera_focus_gives_the_direction_from_the_columns_movement(fixed_env):
     c = login(fixed_env["client"])
     sc = fixed_env["scene"]
@@ -1185,9 +1260,36 @@ def test_calibration_waits_for_the_red_light_at_each_place_not_a_fixed_time(fixe
     places = [x for x in camera_lines(caplog) if " place " in x and "frame seen" in x]
     assert len(places) == 9 and all("red light at its place after" in x for x in places)
     per_place = [int(re.search(r"(\d+) pictures \(", x).group(1)) for x in places]
-    assert all(n <= fixed_env["station"].frames for n in per_place)
-    end = [x for x in camera_lines(caplog) if x.startswith("camera #") and " calibrate: ok in " in x][-1]
-    assert int(end.split("(")[1].split(" pictures")[0]) <= 3 + 9 * fixed_env["station"].frames
+    # A pass takes 15 pictures here: until the frame was drawn to its end, and no second time.
+    assert all(n <= 15 + 8 for n in per_place)
+
+
+def slow_red_light(env, seconds):
+    """The laser needs SECONDS for the frame: each picture catches the side it is drawing just then."""
+    driver, began = env["ctl"].driver, [0.0]
+    once = driver.red_light_once
+
+    def timed(*a, **k):
+        began[0] = time.monotonic()
+        return once(*a, **k)
+    driver.red_light_once, driver.red_light_seconds = timed, seconds
+    env["scene"].red_partial = True
+    env["scene"].red_side = lambda: min(3, int((time.monotonic() - began[0]) / seconds * 4))
+
+
+def test_a_slow_red_light_is_gathered_until_the_laser_has_drawn_it_to_the_end(fixed_env):
+    """Half a second for one frame: many pictures in a row show the same side and look alike."""
+    c, sc, st = login(fixed_env["client"]), fixed_env["scene"], fixed_env["station"]
+    sc.place_plate(PLATE[0], PLATE[1], cx=5, cy=3, angle=2)
+    load_first(fixed_env, c)
+    slow_red_light(fixed_env, 0.5)
+    r = c.post("/api/camera/calibrate")
+    assert r.status_code == 200 and r.json()["calibration"]["points_used"] == 9, r.text
+    assert r.json()["calibration"]["rms_mm"] < 0.4
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200 and r.json()["converged"], r.text
+    a = fixed_env["ctl"].status()["job"]["align"]
+    assert math.hypot(a["dx"] - 5, a["dy"] - 3) < 0.6 and st.gathered["whole"]
 
 
 def test_calibration_with_an_agent_that_does_not_tell_its_passes_waits_the_fixed_time(fixed_env, caplog, monkeypatch):

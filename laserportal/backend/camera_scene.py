@@ -50,6 +50,7 @@ class Scene:
         self.m = camera_matrix(size, field)       # mm -> px (the truth, on the table)
         self.camera_at = (-30.0, -240.0, 380.0)   # a fixed camera: x, y over the table and its height (mm)
         self.part_z = 0.0                         # top of the part above the table (fixed camera only)
+        self.plain = False                        # True: a bare metal table, nothing on it to recognise
         self.bump_px = (0.0, 0.0)                 # the camera was knocked: the whole picture moved ...
         self.bump_deg = 0.0                       # ... and turned about its middle
         self.rng = random.Random(seed)
@@ -63,6 +64,7 @@ class Scene:
         # (unequal, as a camera on the laser head, looking at an angle, sees them).
         self.red_partial = False                  # True: each picture catches one side of the frame in turn (a galvo
                                                   # slower than the exposure), not the whole outline
+        self.red_side: Optional[Callable] = None  # with it: which side the laser draws just now (0..3), for tests
         self.focus_lights = True
         self._turn_no = 0                         # the demo's next part: how many since the shape changed
         self.height_mm = 0.0                      # set by the column (the head too low = surface too high)
@@ -198,7 +200,7 @@ class Scene:
                 fw, fh = self.field
                 self.plate = {"w": pw, "h": ph, "cx": self.rng.uniform(-0.12, 0.12) * fw,
                               "cy": self.rng.uniform(-0.12, 0.12) * fh, "angle": self.rng.uniform(-12, 12)}
-            img = self._table.copy()
+            img = np.full_like(self._table, 52) if self.plain else self._table.copy()
             z = self.part_z if self.part_in else 0.0   # the red light lands on the part, or on the table
             if self.plate is not None and self.part_in:
                 poly = self._px(self._plate_corners(), z).astype(np.int32)
@@ -220,7 +222,7 @@ class Scene:
                 glow = np.zeros_like(img)
                 lines = frames_px
                 if self.red_partial and not st.get("marking"):
-                    k = self._n % 4
+                    k = self.red_side() if self.red_side else self._n % 4
                     lines = [np.array([f[k], f[(k + 1) % len(f)]]) for f in frames_px]
                 for f in lines:
                     cv2.polylines(glow, [f], not self.red_partial, (40, 40, 255), 3, cv2.LINE_AA)

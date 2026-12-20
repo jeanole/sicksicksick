@@ -87,6 +87,7 @@ CAL_MIN_POINTS = 6
 # A picture with fewer than GATHER_LIT_PX red pixels falls between two passes and is not counted.
 RED_POLL_S = 0.02
 RED_DRAWN_TIMEOUT_S = 3.0
+GATHER_MAX_S = 10.0        # ... for one place at most, however slow the red light is
 GATHER_QUIET = 2
 GATHER_ADDS = 0.02
 GATHER_LIT_PX = 20
@@ -119,7 +120,7 @@ CHECK_STEPS = {"any": ("shift", "turn", "round"),   # shows which way round it l
                "some": ("shift", "turn"),           # looks the same turned half way (a pipe)
                "none": ("shift", "again")}          # round: turning it shows nothing
 ONE_WAY_CLEAR_MM = 0.8   # outlines this far apart when turned by 180 degrees: surely no even shape
-NOT_STORED_IN_LOG = ("h", "points", "ref", "jpg", "objects")   # too long for the change log
+NOT_STORED_IN_LOG = ("h", "points", "ref", "jpg", "objects", "view")   # too long for the change log
 MOUNTS = ("housing", "head")
 MOVED_PX = 2.0             # the picture moved further than this since calibrating: the camera was moved (shown, allowed for)
 MOVED_MM = 0.3             # ... and further than this: 2 pixels of a fine picture are less than a mount gives
@@ -131,6 +132,9 @@ SHARED_EMPTY = "*"         # the empty field of a fixed camera, for every templa
 KEEP_PICTURES = ("failures", "all", "off")
 PICTURES_SENT_BYTES = 150 * 1024 * 1024   # of them in the zip to send, the newest first
 PICTURES_KEPT = 400        # files in the picture folder at most (the oldest go): about 60 actions
+RED_PLACES = ((-1, 1), (1, 1), (1, -1), (-1, -1), (0, 1), (1, 0), (0, -1), (-1, 0))   # see _view_by_red
+RED_NEAR_MM = 1.5          # the red frame seen this near to where it is expected: the camera stands as last seen
+RED_ROOM_MM = 5.0          # less room than this to move the frame tells nothing about a turn
 KNOCK_PX = 0.7             # the camera moved by more than this in the middle of a measurement: it is done again ...
 KNOCKS_MAX = 5             # ... this often
 WATCH_GREY = 5.0           # the part is looked for without a button once the picture is still: fewer than this
@@ -178,6 +182,7 @@ class CameraStation:
         self.last: Optional[Dict] = None   # the last measurement, for the overlay of the live view
         self._seen: Optional[Tuple] = None   # see _remember
         self._viewed: Optional[Dict] = None   # see _view
+        self._red_due = False   # aligning: the red light is to show where the camera stands (see _view_by_red)
         self._watching = threading.Lock()
         self._watch: Optional[Dict] = None   # see _watched
         self._watch_last: Optional[Tuple] = None   # the part it found last: middle (px), template, number
@@ -384,7 +389,8 @@ class CameraStation:
             for which in ("drawing", "shown"):
                 p = pv.get(which) or {}
                 if p.get("align") == want and p.get("mode") == "frame" and not p.get("entity"):
-                    return {"how": "drawn", "s": time.monotonic() - t0, "polls": polls, "pass": p.get("pass")}
+                    return {"how": "drawn", "s": time.monotonic() - t0, "polls": polls, "pass": p.get("pass"),
+                            "ends": (p.get("pass") or 0) + (which == "shown")}   # the pass the pictures begin in
             if st.get("state") != S.PREVIEW:
                 raise PortalError(409, "camera: the red light went off while the camera waited for it (%s)" % st.get("state"))
             if time.monotonic() >= end:
@@ -398,8 +404,9 @@ class CameraStation:
         """Pictures of the red light's frame, once it is drawn at its place: taken one by one until
         the outline they add up to stops growing (GATHER_QUIET pictures in a row add less than
         GATHER_ADDS of it, or one adds less and shows GATHER_WHOLE of it alone), at most SELF.FRAMES
-        that show red light. LIGHT: switch it on first (it
-        stays on between the places of a calibration)."""
+        that show red light. A slow red light takes many pictures for one side, and two of them look
+        alike: so never before the laser has drawn the frame once from end to end, however long that
+        takes (GATHER_MAX_S). LIGHT: switch it on first (it stays on between the places of a calibration)."""
         import numpy as np
 
         V = self._vision()
@@ -408,20 +415,49 @@ class CameraStation:
         drawn = self._red_drawn()
         gather = V.RedGathering(off)
         frames: List = []
-        lit = quiet = 0
-        stream = self.camera.from_now()
-        while lit < self.frames and len(frames) < 2 * self.frames + 2 and quiet < GATHER_QUIET:
+        lit = quiet = taken = 0
+        ended = -1   # passes drawn to their end since the first picture, as far as asked
+
+        def drawn_through(passes: int) -> bool:
+            nonlocal ended
+            if drawn["how"] != "drawn":
+                return True
+            if ended < passes:
+                st = self._agent(self.portal.agent.status)
+                shown = (st.get("preview") or {}).get("shown") or {}
+                ended = (shown.get("pass") or 0) - drawn["ends"] if st.get("state") == S.PREVIEW else passes
+            return ended >= passes
+
+        stream, t0, slow = self.camera.from_now(), time.monotonic(), False
+        while True:
             f = self._next_picture(stream)
+            taken += 1
             frames.append(f)
+            if len(frames) > max(4, self.frames):   # a slow pass: the ones in the middle in one picture (memory)
+                if len(frames) == taken:
+                    frames[1] = frames[1].copy()
+                np.maximum(frames[1], frames.pop(-2), out=frames[1])
             own, added = gather.add(f)
             if own >= GATHER_LIT_PX:   # a picture between two passes shows no red light: not counted
                 lit += 1
                 quiet = quiet + 1 if lit > 1 and added < GATHER_ADDS else 0
                 if quiet and own >= GATHER_WHOLE * gather.lit:
                     quiet = GATHER_QUIET   # this one alone shows (nearly) the whole outline, as the last
-        self.gathered = dict(drawn, pictures=len(frames), lit=lit, whole=quiet >= GATHER_QUIET)
+            if quiet >= GATHER_QUIET or slow:
+                if not drawn_through(0):
+                    slow, quiet = True, 0
+                elif slow:
+                    slow, quiet = False, 0   # what the first picture came too late for is drawn again now
+                else:
+                    break
+            if (lit >= self.frames or taken >= 2 * self.frames + 2) and drawn_through(1):
+                break
+            if time.monotonic() - t0 > GATHER_MAX_S:
+                self._log("the red light did not draw the frame to its end within %s s", _f(GATHER_MAX_S, 0), level=logging.WARNING)
+                break
+        self.gathered = dict(drawn, pictures=taken, lit=lit, whole=quiet >= GATHER_QUIET)
         if self._act is not None:
-            self._act["shots"] += len(frames)
+            self._act["shots"] += taken
             if self.keep_pictures != "off":
                 on = frames[0].copy()
                 for f in frames[1:]:
@@ -527,15 +563,104 @@ class CameraStation:
                       _f(s["px"]), _xy(s["dx"], s["dy"]), _f(s["turn"]), s["points"], s["of"],
                       "no verdict (too little to recognise): as last seen" if not s["sure"] else
                       "MOVED, allowed for" if moved else "not moved")
-        self.position = {"px": round(s["px"], 2), "dx": round(s["dx"], 2), "dy": round(s["dy"], 2),
-                         "turn": round(s["turn"], 3), "mm": round(s["px"] * per, 2), "sure": s["sure"],
-                         "moved": moved, "at": time.time()}
+        if s["sure"] or not (self.position or {}).get("red"):   # what the red light showed stays until better is known
+            self._set_position(s, per, moved)
         m = v["m"]
         # Less than half a pixel from what was used before is noise.
         if s["sure"] and V.moved_px(s["m"] @ np.linalg.inv(m), frame) > 0.5:
             m = s["m"] if s["px"] > 0.5 else np.eye(3)
-        self._viewed = {**v, "m": m, "small": small}
+        self._viewed = {**v, "m": m, "small": small, "sure": s["sure"]}
         return m
+
+    def _set_position(self, s: Dict, per: float, moved: bool, **more) -> None:
+        self.position = {"px": round(s["px"], 2), "dx": round(s["dx"], 2), "dy": round(s["dy"], 2),
+                         "turn": round(s["turn"], 3), "mm": round(s["px"] * per, 2), "sure": s["sure"],
+                         "moved": moved, "at": time.time(), **more}
+
+    def _view_by_red(self, st: Dict, t: Dict, off) -> None:
+        """Where too little is to be recognised in the picture, the red light shows how the camera stands:
+        the laser draws its frame where it is told to, the picture shows where that is seen. First where the
+        frame is anyway; only when that is not where it is expected, at places around the field. The
+        alignment is put back; the red light is left as the last picture needs it."""
+        import numpy as np
+
+        from .camera_scene import frame_corners
+
+        cal, V = self.calibration(), self._vision()
+        if not self._red_due or not self.fixed or cal.get("sheet") or not self._viewed or self._viewed.get("sure"):
+            return
+        shapes = self.portal.loaded_shapes(st, t)
+        if not shapes:
+            self._log("camera position by the red light: the layout's size is not known: as last seen")
+            return
+        a0 = {k: st["job"]["align"].get(k) or 0.0 for k in ("dx", "dy", "angle", "cx", "cy")}
+        to_ref = np.linalg.inv(np.array(cal["h"], dtype=np.float64))   # mm -> px of the calibration's picture
+        was, per = self._viewed["m"], float(cal["mm_per_px"])
+        away = False
+
+        def corners(a):
+            return [p for s in shapes["slots"] for p in frame_corners(shapes["box"], a, (s["dx"], s["dy"]))]
+
+        def look(a, first=False):
+            """Where the frame would lie in the calibration's picture, and where it is seen (px)."""
+            want = V._rect(V.to_mm(to_ref, corners(a)))
+            try:
+                o = V.find_outline(self._on_frames(off, light=first), off)
+            except V.VisionError as e:
+                self._log("red light at %s mm: NOT seen (%s); %s", _xy(a["dx"], a["dy"], 1), e.code, self._gathered_text())
+                return None
+            # A slow red light caught only in part, or an arm: not the frame's size.
+            whole = all(0.85 * want[k] - 4 <= o[k] <= PLATE_SCALE_MAX * want[k] + 8 for k in ("long", "short"))
+            self._log("red light at %s mm: seen at %s px, %s x %s px%s; %s", _xy(a["dx"], a["dy"], 1), _xy(o["cx"], o["cy"], 1),
+                      _f(o["long"], 0), _f(o["short"], 0), "" if whole else " (NOT the whole frame: left out)", self._gathered_text())
+            return ((want["cx"], want["cy"]), (o["cx"], o["cy"]), want["angle"], o["angle"]) if whole else None
+
+        try:
+            s, here = None, look(a0, first=True)
+            if here:
+                x, y = V.to_mm(was, [here[0]])[0]
+                turn = math.degrees(math.atan2(was[1, 0], was[0, 0]))
+                turned = abs((here[3] - here[2] - turn + 45.0) % 90.0 - 45.0)
+                if math.hypot(here[1][0] - x, here[1][1] - y) * per <= RED_NEAR_MM and turned <= 1.0:
+                    self._red_due = False
+                    s = {**V._move(was, off), "points": 1, "of": 1, "sure": True}
+            if s is None:
+                box = np.array(corners({**a0, "dx": 0.0, "dy": 0.0, "angle": 0.0}))
+                mid, half = (box.min(axis=0) + box.max(axis=0)) / 2, np.ptp(box, axis=0) / 2
+                room = (np.array([self.portal.field_width_mm, self.portal.field_height_mm]) / 2 - half) * 0.85
+                if room.min() < RED_ROOM_MM:
+                    self._log("camera position by the red light: no room to move the frame (%s mm): as last seen", _xy(*room, nd=1))
+                    return
+                at, seen = [], []
+                for n, (i, j) in enumerate(RED_PLACES, 1):
+                    dx, dy = np.clip([i * room[0] - mid[0], j * room[1] - mid[1]], -0.9 * ALIGN_LIMIT_MM, 0.9 * ALIGN_LIMIT_MM)
+                    a = {**a0, "dx": float(dx), "dy": float(dy), "angle": 0.0}
+                    away = True
+                    self._agent(self.portal.agent.align, {k: a[k] for k in ("dx", "dy", "angle")})
+                    got = look(a)
+                    if got:
+                        at.append(got[0])
+                        seen.append(got[1])
+                    # Four that agree will do; with one on a raised part the others are asked as well.
+                    s = V.move_from(at, seen, off, RED_NEAR_MM / per) if n >= 4 else None
+                    if s and s["sure"] and s["points"] >= 4:
+                        break
+        finally:
+            if away:
+                self._agent(self.portal.agent.align, {k: a0[k] for k in ("dx", "dy", "angle")})
+        if not s["sure"]:
+            self._log("camera position by the red light: the %d places seen do not agree: as last seen", s["of"])
+            return
+        self._red_due = False
+        if V.moved_px(s["m"] @ np.linalg.inv(was), off) > max(MOVED_PX, MOVED_MM / per):
+            self._viewed = {**self._viewed, "m": s["m"]}
+        else:
+            s = {**s, **V._move(was, off)}
+        moved = s["px"] > max(MOVED_PX, MOVED_MM / per)
+        self._set_position(s, per, moved, red=True)
+        self._log("camera position by the red light: the view moved by %s px (%s, %s°) since calibrating; %d of %d places "
+                  "agree; %s", _f(s["px"]), _xy(s["dx"], s["dy"]), _f(s["turn"]), s["points"], s["of"],
+                  "MOVED, allowed for" if moved else "not moved")
 
     @staticmethod
     def _same_view(a, b) -> bool:
@@ -567,6 +692,7 @@ class CameraStation:
         frame = self._median(self._cam(3))
         self._picture("now", frame)
         self._picture("calibrated", self._unpack(cal["jpg"]))
+        self.position = None   # asked for now: not what the red light showed some time ago
         self._h(frame)
         if self.position["moved"]:
             self._act["outcome"] = "moved"   # the two pictures are kept
@@ -878,6 +1004,9 @@ class CameraStation:
                                    "for it (Align > Teach a part)" % t["name"])
         off = self._off_frame()
         h = self._h(off)
+        if self._red_due:
+            self._view_by_red(st, t, off)
+            h = self._h(off, fresh=False)
         field = (self.portal.field_width_mm, self.portal.field_height_mm)
         look = {"t": t, "off": off, "h": h, "target": target, "shape": shape, "focus": self._focus_note(off),
                 "f": self._frame_place(target, st, t) if shape else None,
@@ -1133,6 +1262,7 @@ class CameraStation:
             s = V.picture_shift(look["off"], f)
             if s["sure"] and s["px"] > most:
                 self._log("the camera moved by %s px during the measurement: looking again", _f(s["px"]))
+                self._red_due = True
                 return True
         return False
 
@@ -1511,7 +1641,7 @@ class CameraStation:
                 continue
             if bg["at"] not in parts:
                 try:
-                    parts[bg["at"]] = V.part_outline(off, self._fitted(self._unpack(bg["jpg"]), off), h,
+                    parts[bg["at"]] = V.part_outline(off, self._fitted(self._unpack(bg["jpg"]), off, bg), h,
                                                      (self.portal.field_width_mm, self.portal.field_height_mm))
                 except V.VisionError as e:
                     parts[bg["at"]], problem = None, e
@@ -1624,7 +1754,7 @@ class CameraStation:
                 self._hands_until = time.monotonic() + self._hands_wait_s
                 return self._auto_align_body(user)
         finally:
-            self._hands_until = 0.0
+            self._hands_until, self._red_due = 0.0, False
             lock.release()
 
     # -- trying out what was taught ---------------------------------------------------------
@@ -1676,7 +1806,7 @@ class CameraStation:
                 self._log("frame at %s mm, %s°: %s", _xy(*pose[:2]), _f(pose[2]), step or "no new place")
                 return dict(m, check=dict(self._check_state(target), step=step))
         finally:
-            self._hands_until = 0.0
+            self._hands_until, self._red_due = 0.0, False
             lock.release()
 
     def answer_check(self, good: bool, user: Optional[Dict] = None) -> Dict:
@@ -1712,6 +1842,7 @@ class CameraStation:
         self._log("job %s, alignment before %s, tolerance %s mm / %s°, at most %d steps", st["job"]["job_id"],
                   {k: round(start.get(k, 0.0), 3) for k in ("dx", "dy", "angle")}, _f(self.tol_mm), _f(self.tol_deg),
                   self.max_steps)
+        self._red_due = True
         try:
             look = self._prepare_clear(st)
             steps, moved = 0, None
@@ -1933,10 +2064,13 @@ class CameraStation:
             self._restore_red(st)
         bg = {"jpg": self._pack(off), "size": [int(off.shape[1]), int(off.shape[0])], "at": time.time(),
               "by": _uname(user), "template": t["name"], **({"desk": True} if self.desk else {})}
+        cal = self.calibration()
+        if self.fixed and cal and cal.get("jpg") and cal["size"] == bg["size"]:
+            # How the camera stood, as far as known: for a table too plain to tell it from the pictures (_fitted).
+            bg.update(view=self._view(off, cal).tolist(), cal_at=cal["at"])
         self._put("bg:" + t["name"], bg, user)
         if self.fixed:
             self._put("bg:" + SHARED_EMPTY, bg, user, note="taken with template %s" % t["name"])
-            cal = self.calibration()
             if cal and cal.get("sheet") and not cal.get("jpg") and cal["size"] == bg["size"]:
                 # Calibrated from the sheet: now that it is gone, what a moved camera is noticed by.
                 self._put("calibration", dict(cal, jpg=bg["jpg"]), user, note="picture for noticing a moved camera")
@@ -1957,13 +2091,17 @@ class CameraStation:
                 return bg, "shared"
         return None, None
 
-    def _fitted(self, empty, frame):
-        """The EMPTY field as the camera sees it now. A fixed one may stand a little elsewhere since it was
-        taken: where the table clearly shows how it moved, it is laid over."""
+    def _fitted(self, empty, frame, bg: Dict):
+        """The EMPTY field (its record: BG) as the camera sees it now. A fixed one may stand a little elsewhere
+        since it was taken: where the table clearly shows how it moved, or the red light did, it is laid over."""
         if empty is None or not self.fixed or empty.shape != frame.shape:
             return empty
+        import numpy as np
+
         V = self._vision()
         s = V.view_moved(empty, frame)
+        if not s["sure"] and bg.get("view") and self._viewed and bg.get("cal_at") == self.calibration()["at"]:
+            s = {**V._move(self._viewed["m"] @ np.linalg.inv(np.array(bg["view"])), frame), "points": 0, "of": 0, "sure": True}
         if not s["sure"] or s["px"] <= max(MOVED_PX, frame.shape[1] / 1000.0):
             return empty
         self._log("empty field: the view moved by %s px and %s° since it was taken (%d of %d points agree): laid over",
@@ -1977,7 +2115,7 @@ class CameraStation:
         if bg is None:
             raise PortalError(409, "camera: no picture of the empty field for template %s yet (Align > Teach a part, "
                                    "step 1)" % template_name)
-        return self._fitted(self._unpack(bg["jpg"]), frame), whose
+        return self._fitted(self._unpack(bg["jpg"]), frame, bg), whose
 
     def _empty_or_none(self, template_name: str, frame):
         """The empty field for finding a plate, when there is one of the picture's size; else None."""
@@ -1985,7 +2123,7 @@ class CameraStation:
         if bg is None or list(bg.get("size") or []) != [int(frame.shape[1]), int(frame.shape[0])]:
             return None
         img = self._unpack(bg["jpg"])
-        return None if img is None else (self._fitted(img, frame), whose)
+        return None if img is None else (self._fitted(img, frame, bg), whose)
 
     def empty_jpeg(self, template_name: str) -> bytes:
         bg = self._empty_record(template_name)[0]

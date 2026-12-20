@@ -543,7 +543,9 @@ the head cannot: the **empty field** is taken once and holds for every part and 
 then found as what differs from it, so a jig or the table is never taken for one); a **knocked
 camera is allowed for** (before every measurement the picture is compared with the one taken at
 calibration; table, jig and housing show by how much the view moved or turned, and the calibration and
-the empty field go along; a knock in the middle of a measurement is noticed and it is done again; what
+the empty field go along; on a table too plain for that, aligning looks at where the red frame is seen, and only when that is not
+where it is expected draws it at four to eight places around the field (`_view_by_red`; places on a raised
+part do not agree with the others and are left out); a knock in the middle of a measurement is noticed and it is done again; what
 cannot be told leaves it as last seen: the result is measured with the red light in the same picture as
 the part, so an offset cancels out); and the picture does not
 change while the column moves. A part lying higher looks larger to it: plates are found by their
@@ -636,7 +638,9 @@ parts at a desk, the laser simulated; not on the machine.
 (`preview.drawing`, `preview.shown`), which alignment the pass it draws now and its last whole pass
 have; the camera takes its pictures as soon as a pass at the alignment it set has begun. It then
 takes pictures one by one until two in a row add nothing to the outline gathered so far
-(`vision.RedGathering`; at most `frames` that show red light). A calibration that took 11 s in the
+(`vision.RedGathering`; at most `frames` that show red light), and never before the laser has drawn the
+frame once from end to end: with a slow red light many pictures in a row show the same side and look
+alike (at most 10 s for one place). A calibration that took 11 s in the
 demo takes about 5 s; with a 30 fps camera and a red-light pass of 50 ms about 2 s instead of 7.5 s.
 Measuring and auto-align take their pictures the same way. A slow red light (a large layout) is no
 longer taken in the middle of its move: the camera waits for it, however long the pass. `settle_ms`
