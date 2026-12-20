@@ -66,16 +66,19 @@ aus: das Teil ungefähr so einlegen wie beim Einlernen (höchstens 45° gedreht)
 Art passt, darf beliebig gedreht liegen. Ein anderes Teil braucht seine eigene Vorlage und wird dort
 eingelernt; Platten findet die Kamera ohne Einlernen an Breite und Höhe. **Runde Teile mit Griff**
 (Blenden, Steckscheiben): **Auf dem Griff einlernen** statt *Teil einlernen*, einmal für alle Größen; der Griff
-darf in jede Richtung zeigen. Welches Teil liegt da? **Teil erkennen** vergleicht mit allen eingelernten.
+darf in jede Richtung zeigen. Welches Teil liegt da? Sobald ein Teil
+still liegt und das Rotlicht aus ist, zeigt das Bild es groß, grün umrandet, und darunter steht, welches es ist
+(*Erkannt: …*), auch wenn es das Teil einer anderen Vorlage ist. Verschoben wird erst mit **Automatisch
+ausrichten**. Das leere Feld muss dafür aufgenommen sein. **Teil erkennen** geht auch ohne Ausrichten.
 Steht nach dem Ausrichten ein gelber Hinweis
 **Achtung, nicht im Fokus**: Fokus einstellen, dann noch einmal **Automatisch ausrichten**.
 
 *Kamera fest am Gehäuse* (der Normalfall): das leere Feld wird einmal aufgenommen und gilt für alle
 Vorlagen ohne eigenes, solange die Vorrichtung dieselbe ist; auch Platten findet die Kamera daran.
 Liegt ein Teil höher (auf einem Klotz, ein hoher Behälter), erscheint es größer; das Ausrichten gleicht
-das aus. Wurde die Kamera angestoßen, verweigert das Ausrichten mit **„das Bild hat sich verschoben …“**:
-Befestigung prüfen, dann ein Admin **Einmessen** (Station → Kamera). *Lage der Kamera prüfen* auf der
-Karte *Kamera* prüft das jederzeit.
+das aus. Wird die Kamera angestoßen (Teile, Tür), gleicht die Software das vor jeder Messung von selbst aus;
+neu einmessen ist dafür nicht nötig. *Lage der Kamera prüfen* auf der Karte *Kamera* zeigt, um wie viel sie
+verschoben ist.
 *Kamera am Laserkopf*: **erst Fokus, dann ausrichten** (ihr Bild ändert sich, solange die Säule fährt),
 das leere Feld je Vorlage in Fokushöhe aufnehmen.
 
@@ -420,16 +423,18 @@ the field the camera says so and moves nothing. A pipe looks the same turned by 
 roughly as it was taught (turned by 45° at most). A part that fits one way only may lie any way round.
 Another part needs a template of its own and is taught there; plates are found by width and height without
 teaching. **Round parts with a handle** (orifice plates, blanks): **Teach on the handle** instead of *Teach
-the part*, once for every size; the handle may point any way. **Recognise the part** compares what lies
-there with every part taught. If a yellow note **Careful, not in focus** appears after aligning: set the
+the part*, once for every size; the handle may point any way. Which part lies there? As soon as a part
+lies still and the red light is off, the picture zooms to it, outlines it in green and names it below
+(*Recognised: …*), also when it is another template's part. Nothing is moved until you press **Align
+automatically**. This needs the picture of the empty field. **Recognise the part**
+does it without aligning. If a yellow note **Careful, not in focus** appears after aligning: set the
 focus, then **Align automatically** once more.
 
 *Camera fixed to the housing* (the usual case): the empty field is taken once and serves every
 template without one of its own, as long as the jig is the same; plates are found against it too. A
-part lying higher (on a block, a tall vessel) looks larger; aligning allows for it. If the camera was
-knocked, aligning refuses with **“the picture has moved …”**: check its bracket, then an admin
-**Calibrates** again (Station → Camera). *Check the camera's position* on the *Camera* card checks it
-at any time.
+part lying higher (on a block, a tall vessel) looks larger; aligning allows for it. When the camera is
+knocked (parts, the door), the software allows for it before every measurement; there is no need to
+calibrate again. *Check the camera's position* on the *Camera* card shows by how much it has moved.
 *Camera on the laser head*: **focus first, then align** (its picture changes while the column moves),
 and take the empty field per template at focus height.
 

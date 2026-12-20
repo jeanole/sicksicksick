@@ -1028,6 +1028,7 @@ SHIFT_GRID = (6, 4)       # patches across and down the picture, each looked for
 SHIFT_PATCH = 1 / 12.0    # a patch is this share of the picture's width
 SHIFT_SEARCH = 1 / 24.0   # ... and is looked for this far around its place (a larger knock: no answer)
 SHIFT_MATCH_MIN = 0.6     # a patch counts when it is found this clearly (normalised correlation)
+SHIFT_HALVED = 1700       # a picture wider than this is compared at half its size
 SHIFT_AGREE_PX = 1.5      # patches that agree on the shift within this many pixels are one vote
 SHIFT_TEXTURE_MIN = 2.5   # a patch plainer than this (grey levels, standard deviation) has nothing to recognise
 
@@ -1052,13 +1053,30 @@ def picture_shift(reference: np.ndarray, frame: np.ndarray) -> Dict:
     Small patches all over the picture are looked for in the new one: a part that lies elsewhere or
     the red light moves only a few of them, the camera moves all. Patches without anything to
     recognise (a plain surface) do not vote. Not sure (too few patches agree): no verdict."""
-    if reference.shape != frame.shape:
+    s = _patches(reference, frame)[1]
+    if not len(s):
+        return {"dx": 0.0, "dy": 0.0, "px": 0.0, "sure": False, "patches": 0, "of": 0}
+    # The shift most patches agree on (a few on a moved part or on the red light do not).
+    votes = [int(np.sum(np.linalg.norm(s - q, axis=1) <= SHIFT_AGREE_PX)) for q in s]
+    best = s[int(np.argmax(votes))]
+    agree = s[np.linalg.norm(s - best, axis=1) <= SHIFT_AGREE_PX]
+    dx, dy = (float(v) for v in agree.mean(axis=0))
+    return {"dx": dx, "dy": dy, "px": float(math.hypot(dx, dy)), "patches": int(len(agree)), "of": int(len(s)),
+            "sure": bool(len(agree) >= max(4, 0.4 * len(s)))}
+
+
+def _patches(reference: np.ndarray, frame: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """The patches of REFERENCE found again in FRAME: their middles and how far each has moved (N x 2 each)."""
+    if reference.shape[:2] != frame.shape[:2]:
         raise VisionError("size", "the pictures have different sizes")
     gray = lambda f: cv2.GaussianBlur(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) if f.ndim == 3 else f, (3, 3), 0)  # noqa: E731
     a, b = gray(reference), gray(frame)
+    k = 2 if a.shape[1] > SHIFT_HALVED else 1   # a large picture at half its size: as good, four times as fast
+    if k > 1:
+        a, b = (cv2.resize(f, (f.shape[1] // k, f.shape[0] // k), interpolation=cv2.INTER_AREA) for f in (a, b))
     hh, ww = a.shape
     p, r = max(16, int(ww * SHIFT_PATCH)), max(8, int(ww * SHIFT_SEARCH))
-    shifts = []
+    mids, shifts = [], []
     for i in range(SHIFT_GRID[0]):
         for j in range(SHIFT_GRID[1]):
             x = int(r + (ww - p - 2 * r) * i / (SHIFT_GRID[0] - 1))
@@ -1077,17 +1095,113 @@ def picture_shift(reference: np.ndarray, frame: np.ndarray) -> Dict:
 
             fx = finer(res[by, bx - 1], res[by, bx], res[by, bx + 1]) if 0 < bx < res.shape[1] - 1 else 0.0
             fy = finer(res[by - 1, bx], res[by, bx], res[by + 1, bx]) if 0 < by < res.shape[0] - 1 else 0.0
+            mids.append((x + p / 2, y + p / 2))
             shifts.append((bx + fx - r, by + fy - r))
-    if not shifts:
-        return {"dx": 0.0, "dy": 0.0, "px": 0.0, "sure": False, "patches": 0, "of": 0}
-    s = np.array(shifts)
-    # The shift most patches agree on (a few on a moved part or on the red light do not).
-    votes = [int(np.sum(np.linalg.norm(s - q, axis=1) <= SHIFT_AGREE_PX)) for q in s]
-    best = s[int(np.argmax(votes))]
-    agree = s[np.linalg.norm(s - best, axis=1) <= SHIFT_AGREE_PX]
-    dx, dy = (float(v) for v in agree.mean(axis=0))
-    return {"dx": dx, "dy": dy, "px": float(math.hypot(dx, dy)), "patches": int(len(agree)), "of": int(len(s)),
-            "sure": bool(len(agree) >= max(4, 0.4 * len(s)))}
+    return np.array(mids, dtype=np.float64).reshape(-1, 2) * k, np.array(shifts, dtype=np.float64).reshape(-1, 2) * k
+
+
+def view_moved(reference: np.ndarray, frame: np.ndarray) -> Dict:
+    """How the camera's view moved from REFERENCE to FRAME, small knocks to a fraction of a pixel, large
+    ones and turns as well: {"m": reference px -> frame px (3 x 3), "px": the most the picture's middle or
+    a corner moved, "dx", "dy": its middle, "turn": degrees, "points", "of", "sure"}."""
+    near = _near(reference, frame)
+    if near["sure"]:
+        return near
+    far = laid_onto(reference, frame)
+    if not far["sure"]:
+        return far
+    size = (frame.shape[1], frame.shape[0])
+    rest = _near(cv2.warpPerspective(reference, far["m"], size, borderMode=cv2.BORDER_CONSTANT, borderValue=(128,) * 3), frame)
+    if rest["sure"]:
+        far.update(_move(rest["m"] @ far["m"], frame))
+    return far
+
+
+def _move(m: np.ndarray, frame: np.ndarray) -> Dict:
+    hh, ww = frame.shape[:2]
+    marks = np.float64([[ww / 2, hh / 2], [0, 0], [ww, 0], [ww, hh], [0, hh]])
+    d = cv2.perspectiveTransform(marks[None], m)[0] - marks
+    return {"m": m, "px": float(np.linalg.norm(d, axis=1).max()), "dx": float(d[0][0]), "dy": float(d[0][1]),
+            "turn": math.degrees(math.atan2(m[1, 0], m[0, 0]))}
+
+
+def moved_px(m: np.ndarray, frame: np.ndarray) -> float:
+    """How far M moves the picture's middle or a corner at most."""
+    return _move(m, frame)["px"]
+
+
+def _near(reference: np.ndarray, frame: np.ndarray) -> Dict:
+    """view_moved for a small move, from the patches found again."""
+    at, s = _patches(reference, frame)
+    none = {**_move(np.eye(3), frame), "points": 0, "of": len(s), "sure": False}
+    if len(s) < 4:
+        return none
+    k = 2 if frame.shape[1] > SHIFT_HALVED else 1
+    need = max(4, 0.4 * len(s))
+    best = s[int(np.argmax([np.sum(np.linalg.norm(s - q, axis=1) <= k) for q in s]))]
+    plain = np.linalg.norm(s - best, axis=1) <= k
+    m, n = np.eye(3), int(plain.sum())
+    m[:2, 2] = s[plain].mean(axis=0)
+    turned, agree = cv2.estimateAffinePartial2D(at, at + s, method=cv2.RANSAC, ransacReprojThreshold=0.7 * k, maxIters=2000)
+    if turned is not None and abs(math.hypot(turned[0, 0], turned[1, 0]) - 1) <= LAID_SCALE:
+        agree = agree.ravel() > 0
+        wide = agree.any() and np.ptp(at[agree], axis=0).min() > 0.3 * frame.shape[0]
+        if wide and agree.sum() >= n + 2:   # only when a turn explains clearly more than a shift alone
+            m, n = np.vstack([turned, [0.0, 0.0, 1.0]]), int(agree.sum())
+    return {**_move(m, frame), "points": n, "of": len(s), "sure": bool(n >= need)}
+
+
+LAID_WIDTH = 800          # the pictures are matched at about this width
+LAID_LIGHTER = 0.8        # a point counts when its best match is this much better than its second best
+LAID_POINTS = 40          # at least this many points agree on one move, ...
+LAID_AGREE = 0.5          # ... this share of all that match, ...
+LAID_CELLS = 5            # ... spread over this many of 4 x 3 cells of the picture (a moved part fills few)
+LAID_STILL = 0.2          # and no more than this share of them say that nothing moved
+LAID_SCALE = 0.03         # larger or smaller than this: another height, not a knock
+
+
+def laid_onto(reference: np.ndarray, frame: np.ndarray) -> Dict:
+    """Where the view of REFERENCE lies in FRAME when the camera was turned or moved further than
+    small patches are looked for, by points recognised all over it (to a pixel or so): see view_moved."""
+    if reference.shape[:2] != frame.shape[:2]:
+        raise VisionError("size", "the pictures have different sizes")
+    hh, ww = frame.shape[:2]
+    k = min(1.0, LAID_WIDTH / ww)
+    even = cv2.createCLAHE(3.0, (8, 8))
+    small = lambda f: even.apply(cv2.resize(f[:, :, 1] if f.ndim == 3 else f, None, fx=k, fy=k, interpolation=cv2.INTER_AREA))  # noqa: E731
+    none = {**_move(np.eye(3), frame), "points": 0, "of": 0, "sure": False}
+    orb = cv2.ORB_create(4000)
+    (ka, da), (kb, db) = (orb.detectAndCompute(small(f), None) for f in (reference, frame))
+    if da is None or db is None or len(ka) < LAID_POINTS or len(kb) < LAID_POINTS:
+        return none
+    good = [p[0] for p in cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(da, db, k=2)
+            if len(p) == 2 and p[0].distance < LAID_LIGHTER * p[1].distance]
+    if len(good) < LAID_POINTS:
+        return {**none, "of": len(good)}
+    a = (np.float32([ka[g.queryIdx].pt for g in good]) + 0.5) / k - 0.5
+    b = (np.float32([kb[g.trainIdx].pt for g in good]) + 0.5) / k - 0.5
+    m, agree = cv2.estimateAffinePartial2D(a, b, method=cv2.RANSAC, ransacReprojThreshold=2.0 / k, maxIters=4000)
+    if m is None:
+        return {**none, "of": len(good)}
+    agree = agree.ravel() > 0
+    m = np.vstack([m, [0.0, 0.0, 1.0]])
+    cells = len({(int(x * 4 / ww), int(y * 3 / hh)) for x, y in b[agree]})
+    still = int((np.linalg.norm(a - b, axis=1)[~agree] < 2.0 / k).sum())
+    scale, n = float(math.hypot(m[0, 0], m[1, 0])), int(agree.sum())
+    return {**_move(m, frame), "points": n, "of": len(good),
+            "sure": bool(n >= LAID_POINTS and n >= LAID_AGREE * len(good) and cells >= LAID_CELLS
+                         and still <= LAID_STILL * n and abs(scale - 1) <= LAID_SCALE)}
+
+
+def relaid(reference: np.ndarray, m: np.ndarray, frame: np.ndarray) -> np.ndarray:
+    """REFERENCE as the camera would see it from where it took FRAME (M: see laid_onto). What it never
+    saw is taken from FRAME: nothing differs there."""
+    size = (frame.shape[1], frame.shape[0])
+    seen = cv2.warpPerspective(np.full(reference.shape[:2], 255, np.uint8), m, size, flags=cv2.INTER_NEAREST)
+    seen = cv2.erode(seen, np.ones((9, 9), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=255) > 0
+    out = frame.copy()
+    out[seen] = cv2.warpPerspective(reference, m, size, flags=cv2.INTER_LINEAR)[seen]
+    return out
 
 
 # ------------------------------------------------------------------------------ focus: two red dots

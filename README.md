@@ -205,7 +205,9 @@ sent, newest first. **Kopieren** puts its text (what happened, when, the dump an
 lines) on the clipboard, to paste into a mail, chat or ticket; **Alle wartenden kopieren** puts the
 waiting ones together as one message; ✉ opens the mail program with it (a mailto link cannot carry
 the zip and cuts long text); **Protokolle als ZIP** downloads the zip a report email carries, to
-attach by hand. From an office PC on http the browser may refuse the clipboard: the text is then
+attach by hand; **ZIP mit Kamerabildern** adds the kept camera pictures (the newest 150 MB; failed actions
+only, or every one with `camera.keep_pictures` = `all`) and what the camera was calibrated with and taught,
+so that a wrong measurement can be looked into elsewhere. From an office PC on http the browser may refuse the clipboard: the text is then
 shown selected, for Ctrl+C.
 
 ## Try it without the laser
@@ -536,11 +538,14 @@ A USB camera in the compartment gives a **live view**, once calibrated **puts th
 part** (x, y and angle), and as a separate function **checks the focus**.
 
 **Where it sits (`camera.mount`, 0.8.16).** `housing` (default, recommended): fixed to the housing,
-looking at the field from the side. Its picture never moves, which gives three things a camera on
+looking at the field from the side. Its picture stays where it is but for knocks, which gives three things a camera on
 the head cannot: the **empty field** is taken once and holds for every part and template (plates are
 then found as what differs from it, so a jig or the table is never taken for one); a **knocked
-camera is noticed** (before every measurement the picture is compared with the one taken at
-calibration; moved by more than 2 pixels → refused, *calibrate again*); and the picture does not
+camera is allowed for** (before every measurement the picture is compared with the one taken at
+calibration; table, jig and housing show by how much the view moved or turned, and the calibration and
+the empty field go along; a knock in the middle of a measurement is noticed and it is done again; what
+cannot be told leaves it as last seen: the result is measured with the red light in the same picture as
+the part, so an offset cancels out); and the picture does not
 change while the column moves. A part lying higher looks larger to it: plates are found by their
 proportions (up to 1.5 × their size), and auto-align learns how much larger from how far the
 red-light frame moved for the step it was given, so it still lands within the tolerance. One picture
@@ -561,12 +566,13 @@ parts at a desk, the laser simulated; not on the machine.
   after.
 - **Calibrate** (*Station → Kamera → Einmessen*, admin at the machine, once): the red-light frame of
   the loaded job moves to nine places of the field and the camera notes where it sees it. Nothing is
-  lasered. Again after the camera was moved or its picture size changed.
+  lasered. Again after the camera was mounted elsewhere or its picture size changed, not after a knock.
 - **Round parts with a handle** (orifice plates, blanks): taught once with "Auf dem Griff einlernen",
   the layout keeps its place from the end of the handle on parts of every size. A bore hole near that
   end is used when there is one. A handle too narrow for the layout is refused.
 - **"Teil erkennen"** says which taught part lies there, by its outline, and whether it is the loaded
-  job's. Two templates that fit alike are both named, none is picked.
+  job's. Two templates that fit alike are both named, none is picked. Aligning says it too, beside the
+  placement picture: the part found, or which taught part lies there instead of the loaded job's.
 - **Autofocus cameras** focus once when calibrating and are then locked there.
 - **Testing at a desk, without a laser** (`laser.driver: "mock"` with `camera.source: "usb"`, testing only):
   *Station → Kamera → Messblatt drucken* gives a sheet of markers (A4, print at 100 %); laid in the
@@ -599,7 +605,9 @@ parts at a desk, the laser simulated; not on the machine.
   the *Ausrichten* window. It follows every change of the alignment and says whether the place was
   measured with the red light, how far off it was, and by how much the layout sticks out of the part.
   It only shows: marking is never blocked by it, nor by a missing camera. Until the place is measured, a
-  dashed outline shows where the part has to lie. *Automatisch ausrichten* is beside the picture. A
+  dashed outline shows where the part has to lie. While a job is loaded and the red light is off, every
+  still picture that differs from the last one is searched once (`_watched`): the part found is outlined,
+  zoomed to and named; nothing moves before aligning. *Automatisch ausrichten* is beside the picture. A
   measurement ends when the part is moved or taken away, or the job is loaded again.
 - **Supplied template** (`laserportal/backend/shipped/*.json`): the Templates screen offers to create
   *Griffschild*, with its fields and its taught handle. The agent lays the texts out with the DLL, loads the

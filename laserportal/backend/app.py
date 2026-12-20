@@ -1204,12 +1204,40 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def report_list(_u: Dict = Depends(role("admin"))):
         """Crash reports, waiting or sent, to copy and send by hand any way the admin likes."""
         s = report_sender()
-        return {"reports": s.list_reports(), "targets": s.targets()}
+        files = camera.pictures_to_send() if camera is not None else []
+        return {"reports": s.list_reports(), "targets": s.targets(), "pictures_bytes": sum(os.path.getsize(p) for p in files)}
 
     @app.get("/api/reports/logs.zip")
-    def report_logs_zip(_u: Dict = Depends(role("admin"))):
-        """The zip a report email carries: the newest part of every log file, secrets taken out."""
+    def report_logs_zip(pictures: bool = False, _u: Dict = Depends(role("admin"))):
+        """The zip a report email carries: the newest part of every log file, secrets taken out. PICTURES:
+        with the kept camera pictures, and what the camera was calibrated with and taught."""
         name, data = report_sender().zip_logs()
+        if pictures:
+            if camera is None:
+                raise PortalError(404, "camera: no camera here")
+            import tempfile
+            import zipfile
+
+            from starlette.background import BackgroundTask
+
+            # On the disk, not in memory: the pictures are many megabytes, the process is a 32-bit one.
+            fd, path = tempfile.mkstemp(suffix=".zip")
+            try:
+                with os.fdopen(fd, "w+b") as f:
+                    f.write(data)
+                    with zipfile.ZipFile(f, "a", zipfile.ZIP_DEFLATED) as z:
+                        z.writestr("camera/camera-data.json", json.dumps(camera.kept_data()))
+                        for p in camera.pictures_to_send():
+                            try:
+                                z.write(p, "camera/" + os.path.basename(p),
+                                        zipfile.ZIP_STORED if p.endswith(".jpg") else zipfile.ZIP_DEFLATED)
+                            except OSError:   # an older one just made room for a new one
+                                continue
+            except Exception:
+                os.remove(path)
+                raise
+            return FileResponse(path, media_type="application/zip", filename="camera-" + name,
+                                background=BackgroundTask(os.remove, path))
         return Response(data, media_type="application/zip",
                         headers={"Content-Disposition": "attachment; filename=%s" % name})
 

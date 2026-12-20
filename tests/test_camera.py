@@ -913,7 +913,32 @@ def test_fixed_camera_aligns_a_part_lying_higher_and_shares_its_empty_field(fixe
     assert c.post("/api/camera/measure").json()["plate"]["empty"] == "shared"
 
 
-def test_a_knocked_camera_is_refused_until_calibrated_again(fixed_env, env):
+def test_a_knock_in_the_middle_of_a_measurement_is_looked_at_again(fixed_env, caplog, monkeypatch):
+    """The part seen before it, the red light after it: the one would be off from the other by the knock."""
+    import logging
+    caplog.set_level(logging.INFO, logger="laserportal.camera")
+    c, sc, st = login(fixed_env["client"]), fixed_env["scene"], fixed_env["station"]
+    sc.place_plate(PLATE[0], PLATE[1], cx=5, cy=3, angle=2)
+    load_first(fixed_env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    grab, knocks = st._on_frames, [(9.0, -6.0), (2.0, 5.0)]
+
+    def on_frames(*a, **k):
+        if knocks:
+            sc.bump_px = knocks.pop()
+        return grab(*a, **k)
+
+    monkeypatch.setattr(st, "_on_frames", on_frames)
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200 and r.json()["converged"], r.text
+    a = fixed_env["ctl"].status()["job"]["align"]
+    assert math.hypot(a["dx"] - 5, a["dy"] - 3) < 0.6 and not knocks
+    assert sum("during the measurement: looking again" in x for x in camera_lines(caplog)) == 2
+
+
+@pytest.mark.parametrize("bump,turn", [((4.0, 3.0), 0.0), ((-23.0, 14.0), 0.4), ((45.0, -30.0), 2.0)])
+def test_a_knocked_camera_is_allowed_for(fixed_env, env, bump, turn):
+    """Parts, the door: the camera moves now and then. Nothing has to be calibrated again for it."""
     c = login(fixed_env["client"])
     sc = fixed_env["scene"]
     sc.place_plate(PLATE[0], PLATE[1], cx=5, cy=3, angle=2)
@@ -921,22 +946,23 @@ def test_a_knocked_camera_is_refused_until_calibrated_again(fixed_env, env):
     assert c.post("/api/camera/calibrate").status_code == 200
     r = c.post("/api/camera/check-position")
     assert r.status_code == 200 and r.json()["moved"] is False and r.json()["px"] < 0.5
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    sc.part_in = True
 
-    sc.bump_px = (4.0, 3.0)
-    before = dict(fixed_env["ctl"].status()["job"]["align"])
-    for path in ("/api/camera/measure", "/api/camera/auto-align", "/api/camera/empty"):
-        r = c.post(path)
-        assert r.status_code == 409 and "has moved by" in r.json()["error"] and "calibrate again" in r.json()["error"], path
-        assert abs(float(r.json()["error"].split("has moved by ")[1].split()[0]) - 5.0) <= 0.15, path
-    assert fixed_env["ctl"].status()["job"]["align"] == before          # nothing was moved
-    r = c.post("/api/camera/check-position")
-    assert r.status_code == 200 and r.json()["moved"] is True and "has moved" in r.json()["message"]
+    sc.bump_px, sc.bump_deg = bump, turn
+    r = c.post("/api/camera/check-position").json()
+    assert r["moved"] is True and r["sure"] and abs(r["dx"] - bump[0]) < 0.6 and abs(r["dy"] - bump[1]) < 0.6, r
+    assert abs(r["turn"] + turn) < 0.05   # the picture's y points down
     assert c.get("/api/camera").json()["position"]["moved"] is True
-
-    # Calibrated again where it is now: measuring works again.
-    assert c.post("/api/camera/calibrate").status_code == 200
     r = c.post("/api/camera/auto-align")
-    assert r.status_code == 200 and r.json()["converged"]
+    assert r.status_code == 200, r.text
+    assert r.json()["converged"] and r.json()["plate"]["empty"]
+    a = fixed_env["ctl"].status()["job"]["align"]
+    assert math.hypot(a["dx"] - 5, a["dy"] - 3) < 0.6 and abs(a["angle"] - 2) < 0.7
+    assert math.hypot(r.json()["plate"]["cx"] - 5, r.json()["plate"]["cy"] - 3) < 0.6   # the mm follow as well
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200   # taken as it stands now
 
     # A camera on the head moves with the column: there is nothing to compare with.
     h = login(env["client"])
@@ -1012,7 +1038,7 @@ def test_every_camera_action_is_logged_with_its_numbers_and_timings(fixed_env, c
     assert c.post("/api/camera/auto-align").json()["converged"]
     lines = [x for x in camera_lines(caplog) if " auto-align: " in x]
     text = "\n".join(lines)
-    assert "camera position: picture shifted" in text and "not moved" in text
+    assert "camera position: the view moved" in text and "not moved" in text
     assert "plate search: size 50.0 x 20.0 mm" in text and "TAKEN" in text
     assert "frame at (" in text and "correction dx" in text and "step 1: alignment" in text
     assert "within tolerance" in text and lines[-1].split(": ", 1)[1].startswith("ok in ")
@@ -1028,20 +1054,17 @@ def test_a_refusal_keeps_its_pictures_and_numbers_for_later(fixed_env, caplog):
     sc.place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
     load_first(fixed_env, c)
     assert c.post("/api/camera/calibrate").status_code == 200
-    sc.bump_px = (4.0, 3.0)
+    sc.part_in = False
     caplog.clear()
     assert c.post("/api/camera/measure").status_code == 409
     last = [x for x in camera_lines(caplog) if " measure: " in x][-1]   # the capture thread logs under the same name
-    import re
     assert " measure: refused in " in last and "pictures kept: " in last
-    assert abs(float(re.search(r"has moved by ([0-9.]+) pixels", last).group(1)) - 5.0) <= 0.15
-    assert abs(float(re.search(r'"shift_px": ([0-9.]+)', last).group(1)) - 5.0) <= 0.15
 
     files = c.get("/api/camera/pictures").json()["files"]
     names = [f["name"] for f in files]
     assert any(n.endswith("-measure-refused-off.jpg") for n in names) and any(n.endswith("-measure-refused.json") for n in names)
     info = c.get("/api/camera/pictures/" + next(n for n in names if n.endswith(".json"))).json()
-    assert info["outcome"] == "refused" and abs(info["detail"]["shift_px"] - 5.0) <= 0.15 and info["mount"] == "housing"
+    assert info["outcome"] == "refused" and info["mount"] == "housing"
     assert any("camera position" in n for n in info["notes"])
     jpg = c.get("/api/camera/pictures/" + next(n for n in names if n.endswith(".jpg")))
     assert jpg.status_code == 200 and jpg.content[:2] == b"\xff\xd8"
@@ -1052,9 +1075,37 @@ def test_a_refusal_keeps_its_pictures_and_numbers_for_later(fixed_env, caplog):
     assert c.get("/api/camera/pictures/portal.sqlite").status_code == 404
 
     # The position check that finds the camera moved keeps the two pictures it compared.
+    sc.bump_px = (4.0, 3.0)
     assert c.post("/api/camera/check-position").json()["moved"] is True
     names = [f["name"] for f in c.get("/api/camera/pictures").json()["files"]]
     assert any("position-check-moved-now" in n for n in names) and any("position-check-moved-calibrated" in n for n in names)
+
+
+def test_the_zip_to_send_can_carry_the_pictures(fixed_env, tmp_path, monkeypatch):
+    import io
+    import tempfile
+    import zipfile
+
+    import laserportal.backend.camera_station as CS
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    c, sc = login(fixed_env["client"]), fixed_env["scene"]
+    load_first(fixed_env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    assert c.get("/api/reports").json()["pictures_bytes"] == 0               # nothing went wrong yet: no button
+    sc.part_in = False
+    assert c.post("/api/camera/measure").status_code == 409
+    assert c.get("/api/reports").json()["pictures_bytes"] > 0
+    read = lambda q: zipfile.ZipFile(io.BytesIO(c.get("/api/reports/logs.zip" + q).content))  # noqa: E731
+    assert not [n for n in read("").namelist() if n.startswith("camera/")]
+    z = read("?pictures=true")
+    names = z.namelist()
+    assert z.testzip() is None and any(n.endswith("-measure-refused-off.jpg") for n in names)
+    assert "calibration" in json.loads(z.read("camera/camera-data.json"))
+    assert list(tmp_path.glob("*.zip")) == []                                 # nothing is left behind
+    monkeypatch.setattr(CS, "PICTURES_SENT_BYTES", 1)
+    assert not [n for n in read("?pictures=true").namelist() if n.endswith(".jpg")]
+    op = login(TestClient(fixed_env["client"].app), "op", "operator-pass")
+    assert op.get("/api/reports/logs.zip?pictures=true").status_code == 403
 
 
 def test_kept_pictures_are_limited(fixed_env, monkeypatch):

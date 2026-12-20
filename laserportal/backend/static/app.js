@@ -1031,6 +1031,7 @@ const DE_MESSAGES = [
   [/^camera: the red light was seen at only (\d+) of (\d+) places.*$/, "Kamera: das Rotlicht wurde nur an $1 von $2 Stellen gesehen. Ist das ganze Feld im Bild, und das Bild nicht zu hell?"],
   [/^camera: the places seen do not fit together \(([\d.]+) mm off on average\).*$/, "Kamera: die gesehenen Stellen passen nicht zusammen (im Mittel $1 mm daneben). Hat sich etwas bewegt, oder spiegelt das Teil das Rotlicht?"],
   [/^camera: template (.+) has no plate size.*$/, "Kamera: Vorlage $1 hat keine Plattengröße (Vorlagen, Schritt 3) und kein eingelerntes Teil (Ausrichten → Teil einlernen)."],
+  [/^camera: this is the part of template (.+), but (.+) is loaded$/, "Erkannt: Teil der Vorlage $1. Geladen ist aber $2."],
   [/^camera: what lies in the field does not look like the part taught for template (.+) \(outlines ([\d.]+) mm apart, (\d+) % of its area\).*$/, "Kamera: was im Feld liegt, sieht nicht aus wie das für Vorlage $1 eingelernte Teil (Umrisse $2 mm auseinander, $3 % seiner Fläche). Ist es das richtige Teil, mit derselben Seite nach oben, und steht der Kopf auf Fokushöhe?"],
   [/^camera: no picture of the empty field for template (.+) yet.*$/, "Kamera: für Vorlage $1 gibt es noch kein Bild des leeren Felds (Ausrichten → Teil einlernen, Schritt 1)."],
   [/^camera: no part is seen in the field$/, "Kamera: im Feld ist kein Teil zu sehen."],
@@ -2263,7 +2264,7 @@ Object.assign(T.de, {
   camShapeNote: "Soll: wie mit diesem Teil eingelernt (Umriss).",
   camFocusWarn: "Achtung, nicht im Fokus: {how}. Die Lage ist gemessen, aber die Markierung würde unscharf. Erst den Fokus einstellen (Fokus prüfen), dann noch einmal ausrichten.",
   camTurnUnsure: "Das Teil sieht gedreht gleich aus: genommen wurde die Drehung, die der eingelernten Lage am nächsten ist.",
-  placeTitle: "Platzierung auf dem Teil", placeWait: "Hände aus dem Bild, die Kamera sucht das Teil …", placeGuide: "Teil wie gestrichelt einlegen, dann ausrichten.", placeUnchecked: "Berechnet aus der Ausrichtung, noch nicht mit dem Rotlicht gemessen.",
+  placeTitle: "Platzierung auf dem Teil", placeWait: "Hände aus dem Bild, die Kamera sucht das Teil …", placeGuide: "Teil wie gestrichelt einlegen, dann ausrichten.", placeThen: "Jetzt ausrichten.", placeUnchecked: "Berechnet aus der Ausrichtung, noch nicht mit dem Rotlicht gemessen.",
   placeOk: "Mit Rotlicht gemessen: {mm} mm / {deg}° neben dem Soll.", placeOff: "Nicht am Soll: {mm} mm / {deg}° daneben.",
   placeOver: "Das Layout steht {mm} mm über das Teil hinaus.", placeTurn: "Leserichtung der Texte nicht bekannt.",
   ckTitle: "Prüfen", ckShift: "Teil ein Stück verschieben.", ckTurn: "Teil ein wenig drehen (etwa 30°).",
@@ -2271,7 +2272,7 @@ Object.assign(T.de, {
   ckAsk: "Sitzt die Markierung richtig auf dem Teil?", ckYes: "Ja", ckNo: "Nein", ckSame: "Zu nah an einer früheren Lage.",
   ckOff: "Nicht genau genug ausgerichtet: noch einmal.", ckWrong: "Rahmen mit den Pfeilen richtig hinlegen, dann neu einlernen.",
   ckDone: "In {n} Lagen geprüft.", camWhich: "Teil erkennen",
-  camWhichIs: "Erkannt: Teil der Vorlage {t}.", camWhichOther: "Geladen ist aber {t}.",
+  camIs: "Erkannt: {t}.", camWhichIs: "Erkannt: Teil der Vorlage {t}.", camWhichOther: "Geladen ist aber {t}.",
   camWhichNone: "Keines der eingelernten Teile.", camWhichUnsure: "Nicht eindeutig: passt zu {a}.",
   camAlike: "Achtung: sieht aus wie das Teil von {a}.",
   camTeachBox: "Teil einlernen (Rohre, Behälter, runde Teile …)",
@@ -2306,7 +2307,7 @@ Object.assign(T.de, {
   camEmptyStale: "Das Bild des leeren Felds passt nicht mehr (Licht oder Vorrichtung geändert?): das Teil wurde nach Kontrast gesucht. Leeres Feld neu aufnehmen.",
   camMountHousing: "Kamera fest am Gehäuse.", camMountHead: "Kamera am Laserkopf (bewegt sich mit der Säule).",
   camPosBtn: "Lage der Kamera prüfen", camPosOk: "Kamera unverrückt seit dem Einmessen (geprüft {at}).",
-  camPosMoved: "Kamera verschoben: das Bild liegt {px} Pixel (etwa {mm} mm) neben dem vom Einmessen. Befestigung prüfen, dann neu einmessen.",
+  camPosMoved: "Kamera um {px} Pixel (etwa {mm} mm) verschoben: wird ausgeglichen (geprüft {at}).",
   camPosUnsure: "Lage der Kamera nicht prüfbar: im Bild ist zu wenig zu erkennen (geprüft {at}).",
   camStEmptyShared: "Leeres Feld: das gemeinsame der festen Kamera, aufgenommen am {at} mit Vorlage {t}.",
   camPics: "Diagnosebilder", camPicsWhy: "Bilder und Zahlen von Kamera-Aktionen, die abgelehnt wurden oder schiefgingen (Einstellung camera.keep_pictures: {k}). Die Zeilen dazu stehen im Protokoll portal.log unter derselben Nummer (#…).",
@@ -2357,7 +2358,7 @@ Object.assign(T.en, {
   camShapeNote: "Target: as taught with this part (outline).",
   camFocusWarn: "Careful, not in focus: {how}. The position is measured, but the mark would be blurred. Set the focus first (Check focus), then align again.",
   camTurnUnsure: "The part looks the same turned round: the turn nearest to the taught position was taken.",
-  placeTitle: "Placement on the part", placeWait: "Hands out of the picture, the camera is looking for the part …", placeGuide: "Lay the part as the dashed line shows, then align.", placeUnchecked: "Computed from the alignment, not yet measured with the red light.",
+  placeTitle: "Placement on the part", placeWait: "Hands out of the picture, the camera is looking for the part …", placeGuide: "Lay the part as the dashed line shows, then align.", placeThen: "Now align.", placeUnchecked: "Computed from the alignment, not yet measured with the red light.",
   placeOk: "Measured with the red light: {mm} mm / {deg}° off target.", placeOff: "Not on target: {mm} mm / {deg}° off.",
   placeOver: "The layout sticks out of the part by {mm} mm.", placeTurn: "Which way the texts read is not known.",
   ckTitle: "Check", ckShift: "Move the part a little way.", ckTurn: "Turn the part a little (about 30°).",
@@ -2365,7 +2366,7 @@ Object.assign(T.en, {
   ckAsk: "Does the marking sit right on the part?", ckYes: "Yes", ckNo: "No", ckSame: "Too close to an earlier place.",
   ckOff: "Not aligned closely enough: once more.", ckWrong: "Put the frame right with the arrows, then teach again.",
   ckDone: "Checked in {n} places.", camWhich: "Recognise the part",
-  camWhichIs: "Recognised: the part of template {t}.", camWhichOther: "But {t} is loaded.",
+  camIs: "Recognised: {t}.", camWhichIs: "Recognised: the part of template {t}.", camWhichOther: "But {t} is loaded.",
   camWhichNone: "None of the taught parts.", camWhichUnsure: "Not clear: it fits {a}.",
   camAlike: "Careful: it looks like the part of {a}.",
   camTeachBox: "Teach a part (pipes, vessels, round parts …)",
@@ -2400,7 +2401,7 @@ Object.assign(T.en, {
   camEmptyStale: "The picture of the empty field no longer fits (light or jig changed?): the part was found by contrast. Take the empty field again.",
   camMountHousing: "Camera fixed to the housing.", camMountHead: "Camera on the laser head (moves with the column).",
   camPosBtn: "Check the camera's position", camPosOk: "Camera not moved since calibrating (checked {at}).",
-  camPosMoved: "Camera moved: the picture lies {px} pixels (about {mm} mm) off the one from calibrating. Check its bracket, then calibrate again.",
+  camPosMoved: "Camera moved by {px} pixels (about {mm} mm): allowed for (checked {at}).",
   camPosUnsure: "The camera's position cannot be checked: too little to recognise in the picture (checked {at}).",
   camStEmptyShared: "Empty field: the fixed camera's shared one, taken on {at} with template {t}.",
   camPics: "Diagnostic pictures", camPicsWhy: "Pictures and numbers of camera actions that were refused or went wrong (setting camera.keep_pictures: {k}). Their lines are in portal.log under the same number (#…).",
@@ -2534,7 +2535,7 @@ function placeEvent() {
 function placeShapes(p) {
   const pts = (q) => q.map((c) => c.join(",")).join(" ");
   const len = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  return (p.part && p.over_mm > 0.3 ? `<polygon class="pl" points="${pts(p.part)}"/>` : "")
+  return (p.found || (p.part && p.over_mm > 0.3) ? `<polygon class="pl" points="${pts(p.found || p.part)}"/>` : "")
     + (p.guide || []).map((g) => `<polygon class="gd" points="${pts(g)}"/>`).join("") + p.slots.map((s) =>
     s.lines.map((l) => `<polyline class="ly" points="${pts(l)}"/>`).join("")
     + s.boxes.map((b) => `<polygon class="lb" points="${pts(b)}"/>`).join("")
@@ -2550,16 +2551,25 @@ function placeShapes(p) {
 // The picture's piece round the layout, with the layout on it, for an <svg>.
 const placeBoxOf = (p) => p.crop.join(" ");
 const placeInner = (p) => `<image href="data:image/jpeg;base64,${p.jpg}" x="${p.crop[0]}" y="${p.crop[1]}" width="${p.crop[2]}" height="${p.crop[3]}" preserveAspectRatio="none"/>${placeShapes(p)}`;
+// Which taught part was found, in front of what else is said of a measurement; "" for a plate.
+const camOtherPart = (m) => !!(m && m.recognised && m.recognised !== m.template);
+const camIsText = (m) => !m || !m.recognised ? ""
+  : (camOtherPart(m) ? camWhichText({ template: m.recognised, loaded: m.template }) : tf("camIs", { t: m.recognised })) + " ";
 function placeNote(p) {
-  if (p.over_mm > 0.3) return [tf("placeOver", { mm: fmt1(p.over_mm) }), "bad"];
-  if (!p.checked) return [t(p.guide && p.guide.length ? "placeGuide" : "placeUnchecked"), "warnish"];
+  if (p.over_mm > 0.3) return [camIsText(p) + tf("placeOver", { mm: fmt1(p.over_mm) }), "bad"];
+  if (!p.checked && camOtherPart(p)) return [camIsText(p).trim(), "bad"];
+  if (!p.checked) return [camIsText(p) + t(p.recognised ? "placeThen" : p.guide && p.guide.length ? "placeGuide" : "placeUnchecked"), "warnish"];
   const v = { mm: fmt2(p.checked.mm), deg: fmt2(p.checked.deg) };
-  return p.checked.ok ? [tf("placeOk", v), "good"] : [tf("placeOff", v), "warnish"];
+  return [camIsText(p) + tf(p.checked.ok ? "placeOk" : "placeOff", v), p.checked.ok && !camOtherPart(p) ? "good" : "warnish"];
 }
-let placeSay = null;   // [text, class, job, alignment]: what "align automatically" is doing, or why it did not work
+let placeSay = null;   // [text, class, job, alignment, look]: what "align automatically" is doing, or why it did not work
 function placeNoteDraw(el) {
   const note = el.querySelector(".placenote");
   if (placeSay && placeSay.length > 2 && !(agent && agent.job && agent.job.job_id === placeSay[2] && sameAlign(agent.job.align, placeSay[3]))) placeSay = null;
+  if (placeSay && placeSay.length > 2 && place && place.look) {   // until another part was put there
+    if (!placeSay[4]) placeSay[4] = place.look;
+    else if (placeSay[4] !== place.look) placeSay = null;
+  }
   if (!placeSay && !place) return;
   const [txt, cls] = placeSay || placeNote(place);
   note.textContent = txt + (!placeSay && place.slots.some((s) => s.texts.some((q) => !q.turn_known)) ? " " + t("placeTurn") : "");
@@ -2615,7 +2625,7 @@ function placePreview() {
         placeSay = m.ok ? null : [camResultText(m), "bad"];
       } catch (e) { placeSay = e.message === "401" ? null : [uiMsg(e.message), "bad"]; }
       // What came out stays under the picture, for this alignment of this job.
-      if (placeSay) placeSay.push(agent && agent.job && agent.job.job_id, { ...((agent && agent.job && agent.job.align) || {}) });
+      if (placeSay) placeSay.push(agent && agent.job && agent.job.job_id, { ...((agent && agent.job && agent.job.align) || {}) }, place && place.look);
       placeNoteDraw(d);
       placeOld = true;   // an answer fetched while aligning is older than this
       placeFetch();
@@ -2640,7 +2650,7 @@ function camResultText(m) {
   const head = m.ok ? tf("camOk", v) : m.steps != null && m.converged === false ? tf("camNotConverged", v) : tf("camOff2", v);
   const part = tf("camPart", { x: fmtSigned(m.plate.cx, 1), y: fmtSigned(m.plate.cy, 1), a: fmtSigned(m.plate.angle, 1) });
   const bigger = m.scale ? Math.round((m.scale - 1) * 100) : 0;
-  return [head, part, m.handle ? t("camHandleNote") : m.mode === "shape" ? t("camShapeNote") : m.taught ? t("camTaughtNote") : t("camCentredNote"),
+  return camIsText(m) + [head, part, m.handle ? t("camHandleNote") : m.mode === "shape" ? t("camShapeNote") : m.taught ? t("camTaughtNote") : t("camCentredNote"),
     m.plate.others ? tf("camOthers", { n: m.plate.others }) : "", m.plate.turn_unsure ? t("camTurnUnsure") : "",
     bigger >= 3 ? tf("camScale", { p: bigger }) : "", m.plate.empty === "stale" ? t("camEmptyStale") : ""].filter(Boolean).join(" ");
 }
@@ -2709,7 +2719,7 @@ function bindCamAlign() {
   const show = (m, bad) => {
     cam = { ...(cam || {}), last: m };
     const r = $("#camResult");
-    if (r) { r.textContent = camResultText(m); r.className = "camresult " + (bad || !m.ok ? "warnish" : "good"); }
+    if (r) { r.textContent = camResultText(m); r.className = "camresult " + (bad || !m.ok || camOtherPart(m) ? "warnish" : "good"); }
     const w = $("#camFocusWarn"), wt = camFocusWarnText(m);
     if (w) { w.textContent = wt; w.hidden = !wt; }
     camDraw(v);
@@ -2930,7 +2940,7 @@ function openFocus() {
 function camPosText(p) {
   if (!p) return "";
   const at = fmtTime(p.at);
-  return p.moved ? tf("camPosMoved", { px: fmt1(p.px), mm: fmt1(p.mm) }) : p.sure ? tf("camPosOk", { at }) : tf("camPosUnsure", { at });
+  return p.moved ? tf("camPosMoved", { px: fmt1(p.px), mm: fmt1(p.mm), at }) : p.sure ? tf("camPosOk", { at }) : tf("camPosUnsure", { at });
 }
 
 // Station screen: the camera's card. The live picture is made once; the texts around it are redrawn.
@@ -2952,7 +2962,7 @@ function camStationCard(station) {
           : esc(tf(k.sheet ? "camSheetInfo" : "camCalInfo", { at: fmtTime(k.at), by: k.by, t: k.template, n: k.points_used, rms: fmt2(k.rms_mm), max: fmt2(k.max_mm), px: fmt2(k.mm_per_px) }))}</p>
         ${cam.tolerance ? `<p class="muted small-text">${tf("camTol", { mm: fmt2(cam.tolerance.mm), deg: fmt2(cam.tolerance.deg) })}</p>` : ""}
         <p class="muted small-text">${t(cam.mount === "head" ? "camMountHead" : "camMountHousing")}</p>
-        ${cam.mount !== "head" && k ? `<p id="camPos" class="${cam.position && cam.position.moved ? "warn" : ""}">${esc(camPosText(cam.position))}</p>
+        ${cam.mount !== "head" && k ? `<p id="camPos">${esc(camPosText(cam.position))}</p>
           ${stationOp() ? `<div class="row" style="margin-bottom:12px"><button id="camPosBtn" class="small">${t("camPosBtn")}</button></div>` : ""}` : ""}
         <p>${esc(focusInfoText(cam.focus, cam.tolerance ? cam.tolerance.focus_mm : 0.5))}</p>
         <div class="row" style="margin-bottom:12px"><button id="camFocus">${t("focBtn")}${isAdmin() && station ? " / " + t("focTeach") : ""}</button></div>
@@ -5454,7 +5464,7 @@ Object.assign(T.de, {
   "log.crash": "Speicherauszug, wenn der Prozess abstürzte",
   repTitle: "Absturzberichte", repHint: "Was abgestürzt ist, mit Zeit und Ablauf. Kopieren und selbst verschicken (Mail, Chat, Ticket) – die Protokolle dazu als ZIP.",
   repNone: "Keine Absturzberichte.", repWaiting: "wartet", repSent: "gesendet", repCopy: "Kopieren", repCopyAll: "Alle wartenden kopieren",
-  repZip: "Protokolle als ZIP", repMail: "Als E-Mail öffnen", repCopied: "Bericht kopiert – jetzt einfügen, wo er hin soll.",
+  repZip: "Protokolle als ZIP", repZipCam: "ZIP mit Kamerabildern ({mb} MB)", repMail: "Als E-Mail öffnen", repCopied: "Bericht kopiert – jetzt einfügen, wo er hin soll.",
   repCopyHand: "Kopieren ging nicht automatisch: der Text ist markiert, mit Strg+C kopieren.", repGoesTo: "Geht automatisch an",
   repNoWay: "Kein Weg zum automatischen Senden eingerichtet (Einstellungen → report).", repShow: "Zeigen", repMore: "weitere",
 });
@@ -5472,7 +5482,7 @@ Object.assign(T.en, {
   "log.crash": "Stack dump when the process crashed",
   repTitle: "Crash reports", repHint: "What crashed, with time and course. Copy and send them yourself (mail, chat, ticket) – the logs with them as a zip.",
   repNone: "No crash reports.", repWaiting: "waiting", repSent: "sent", repCopy: "Copy", repCopyAll: "Copy all waiting",
-  repZip: "Logs as zip", repMail: "Open as email", repCopied: "Report copied – paste it where it should go.",
+  repZip: "Logs as zip", repZipCam: "Zip with camera pictures ({mb} MB)", repMail: "Open as email", repCopied: "Report copied – paste it where it should go.",
   repCopyHand: "Copying did not work by itself: the text is selected, copy it with Ctrl+C.", repGoesTo: "Sent by itself to",
   repNoWay: "No way of sending set up (Settings → report).", repShow: "Show", repMore: "more",
 });
@@ -5510,7 +5520,8 @@ async function reportsCard(box) {
         <button class="small" data-mail="${esc(x.id)}" title="${esc(t("repMail"))}">✉</button></td></tr>`;
   box.innerHTML = `<div class="head"><h2>${t("repTitle")}</h2><span class="muted">${t("repHint")}</span>
       ${waiting.length > 1 ? `<button class="small" id="repAll">${t("repCopyAll")}</button>` : ""}
-      <a class="btn" href="/api/reports/logs.zip">${t("repZip")}</a></div>
+      <a class="btn" href="/api/reports/logs.zip">${t("repZip")}</a>
+      ${r.pictures_bytes ? `<a class="btn" id="repZipCam" href="/api/reports/logs.zip?pictures=true">${esc(tf("repZipCam", { mb: Math.ceil(r.pictures_bytes / 1048576) }))}</a>` : ""}</div>
     <p class="muted small-text">${r.targets ? `${t("repGoesTo")}: ${esc(r.targets)}` : t("repNoWay")}</p>
     ${r.reports.length ? `<table>${r.reports.slice(0, SHOW).map(row).join("")}</table>
       ${r.reports.length > SHOW ? `<details><summary>${r.reports.length - SHOW} ${t("repMore")}</summary><table>${r.reports.slice(SHOW).map(row).join("")}</table></details>` : ""}`

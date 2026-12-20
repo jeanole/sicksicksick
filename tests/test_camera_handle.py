@@ -283,7 +283,7 @@ def test_the_outline_shown_for_loading_is_where_the_part_then_lies(fixed_env):
     c.post("/api/align", json={"dx": 1.0, "dy": 4.0, "angle": 5.0})     # back where the part was taught
     taught = np.array(c.get("/api/camera/placement").json()["guide"][0])
     off, h = env["cam"].fresh(1)[0], np.array(env["station"].calibration()["h"])
-    part = V.part_outline(off, env["station"]._empty_picture("tag")[0], h, FIELD)
+    part = V.part_outline(off, env["station"]._empty_picture("tag", off)[0], h, FIELD)
     line = V.to_px(h, part["contour"]).astype(np.float32).reshape(-1, 1, 2)
     d = [abs(cv2.pointPolygonTest(line, (float(x), float(y)), True)) for x, y in taught]
     assert max(d) < 12 and np.median(d) < 4, d
@@ -510,3 +510,82 @@ def test_the_demos_next_part_can_answer_every_step_of_the_check():
             seen.append((math.hypot(scene.plate["cx"] - was["cx"], scene.plate["cy"] - was["cy"]),
                          abs((scene.plate["angle"] - was["angle"] + 180.0) % 360.0 - 180.0)))
         assert seen[0][0] >= CS.CHECK_MOVED_MM and seen[1][1] >= 10.0 and seen[2][1] >= CS.CHECK_ROUND_DEG, seen
+
+
+# ---------------------------------------------------------------- the part recognised is said by itself
+
+def teach_for(env, c, name, part, how):
+    """One more template with a part of its own taught; its job stays loaded."""
+    from test_camera import EZD
+    admin = {"username": "admin", "role": "admin"}
+    c.post("/api/preview/stop")                                               # the fields are read with the red light off
+    t = env["portal"].upload_template(name, EZD, admin)
+    env["portal"].activate_template(t["id"], admin)
+    r = c.post("/api/jobs/from-source", json={"ref": "V1/10", "template_id": t["id"]})
+    assert r.status_code == 200, r.text
+    job = r.json()
+    assert c.post("/api/jobs/%d/load" % job["id"]).status_code == 200
+    env["scene"].place_part(part, 0, 2, 5)
+    c.post("/api/align", json={"dx": 1.0, "dy": 4.0, "angle": 5.0})
+    r = c.post("/api/camera/teach", json=how)
+    assert r.status_code == 200, r.text
+    return job
+
+
+def test_aligning_says_which_part_was_found(fixed_env):
+    env, sc, c = fixed_env, fixed_env["scene"], login(fixed_env["client"])
+    taught_paddle(env, c)                                                     # template "tag", by its handle
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200, r.text
+    r = r.json()
+    assert r["ok"] and r["recognised"] == r["template"] == "tag", r
+    p = c.get("/api/camera/placement").json()
+    assert p["recognised"] == p["template"] == "tag", p
+    teach_for(env, c, "pipe", shape_pipe(), {"shape": True})
+    teach_for(env, c, "flange", shape_flange(), {"shape": True})              # loaded from here on
+    sc.place_part(shape_flange(), -4, 6, 30)
+    assert c.post("/api/camera/measure").json()["recognised"] == "flange"
+    # Another taught part lies there: nothing is moved, and it is said which one it is.
+    for name, part in (("pipe", shape_pipe()), ("tag", paddle(14, 18, 52))):
+        sc.place_part(part, -8, 4, 10)
+        before = env["portal"].agent.status()["job"]["align"]
+        r = c.post("/api/camera/auto-align")
+        assert r.status_code == 409 and r.json()["error"] == \
+            "camera: this is the part of template %s, but flange is loaded" % name, r.text
+        assert env["portal"].agent.status()["job"]["align"] == before
+        assert c.get("/api/camera/placement").json()["recognised"] is None
+    sc.place_part([[-20, -20], [20, -20], [20, 20], [-20, 20]], 0, 0, 10)     # none of them: as before
+    assert "does not look like the part taught" in c.post("/api/camera/auto-align").text
+
+
+def test_a_plate_job_names_the_taught_part_that_lies_there_instead(fixed_env):
+    env, sc, c = fixed_env, fixed_env["scene"], login(fixed_env["client"])
+    plate_job = load_first(env, c)
+    assert c.post("/api/camera/calibrate").status_code == 200
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 200, r.text
+    r = r.json()
+    assert r["ok"] and r["recognised"] is None, r                             # a plate was never taught
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    teach_for(env, c, "flange", shape_flange(), {"shape": True})
+    assert c.post("/api/jobs/%d/load" % plate_job["id"], json={"force": True}).status_code == 200
+    assert "this is the part of template flange, but tag is loaded" in c.post("/api/camera/auto-align").text
+
+
+def test_a_part_that_fits_another_template_better_is_named_with_that_one(fixed_env):
+    """Two parts alike enough to align on either: the marking would go on the wrong one unnoticed."""
+    env, sc, c = fixed_env, fixed_env["scene"], login(fixed_env["client"])
+    taught_paddle(env, c)
+    tag_job = env["portal"].agent.status()["job"]["job_id"]
+    wide = paddle(14, 22, 52)                                                 # 22 mm instead of 18: within "the same handle"
+    teach_for(env, c, "wide", wide, {"handle": True})
+    assert c.post("/api/jobs/%s/load" % tag_job, json={"force": True}).status_code == 200
+    for part, name in ((wide, "wide"), (paddle(14, 18, 52), "tag")):
+        sc.place_part(part, -20, 2, 5)
+        r = c.post("/api/camera/auto-align")
+        assert r.status_code == 200, r.text
+        assert r.json()["ok"] and r.json()["template"] == "tag" and r.json()["recognised"] == name, r.text
+    # The same part for two templates is usual: the loaded one's is named.
+    env["station"]._put("target:wide", dict(env["station"].target("tag")), None)
+    assert c.post("/api/camera/auto-align").json()["recognised"] == "tag"

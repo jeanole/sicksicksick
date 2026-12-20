@@ -50,7 +50,8 @@ class Scene:
         self.m = camera_matrix(size, field)       # mm -> px (the truth, on the table)
         self.camera_at = (-30.0, -240.0, 380.0)   # a fixed camera: x, y over the table and its height (mm)
         self.part_z = 0.0                         # top of the part above the table (fixed camera only)
-        self.bump_px = (0.0, 0.0)                 # the camera was knocked: the whole picture moved
+        self.bump_px = (0.0, 0.0)                 # the camera was knocked: the whole picture moved ...
+        self.bump_deg = 0.0                       # ... and turned about its middle
         self.rng = random.Random(seed)
         self.plate: Optional[Dict] = None         # {"cx", "cy", "angle", "w", "h"}: where the part really lies
         self.shape: Optional[List] = None         # the part's outline in its own mm (None: a w x h rectangle)
@@ -231,8 +232,9 @@ class Scene:
                     c = (int(round(x * 16)), int(round(y * 16)))
                     cv2.circle(img, c, 6 * 16, (50, 50, 255), -1, cv2.LINE_AA, 4)
                     cv2.circle(img, c, 2 * 16, (255, 255, 255), -1, cv2.LINE_AA, 4)
-            if any(self.bump_px):
-                move = np.float32([[1, 0, self.bump_px[0]], [0, 1, self.bump_px[1]]])
+            if any(self.bump_px) or self.bump_deg:
+                move = cv2.getRotationMatrix2D((img.shape[1] / 2, img.shape[0] / 2), self.bump_deg, 1.0)
+                move[:, 2] += self.bump_px
                 img = cv2.warpAffine(img, move, (img.shape[1], img.shape[0]), borderMode=cv2.BORDER_REPLICATE)
             return img
 

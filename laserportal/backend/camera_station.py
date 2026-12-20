@@ -106,6 +106,7 @@ SEEN_SHARE = 0.12          # ... over this share of that band (real pictures: up
                            # across the edge, from 0.29 on for a part moved by 2 mm)
 HOLE_SAME_MM = 1.0         # a bore hole this much nearer to or farther from the handle's end takes the layout along
 PLACE_AROUND = 1.7         # the placement preview shows this many times the layout's width
+PLACE_FOUND = 1.25         # ... and this many times what the layout and the part take up, once the part is found
 PLACE_WIDTH = 900          # ... in a picture at most this wide
 HANDLE_ROOM_MM = 0.3       # the frame may stick out of the handle by this much at most (measuring noise)
 FRAME_LIKE_MM = 1.0        # another file than the part was taught with: its frame must be this near to that one's size
@@ -120,7 +121,7 @@ CHECK_STEPS = {"any": ("shift", "turn", "round"),   # shows which way round it l
 ONE_WAY_CLEAR_MM = 0.8   # outlines this far apart when turned by 180 degrees: surely no even shape
 NOT_STORED_IN_LOG = ("h", "points", "ref", "jpg", "objects")   # too long for the change log
 MOUNTS = ("housing", "head")
-MOVED_PX = 2.0             # the picture moved further than this since calibrating: the camera was moved
+MOVED_PX = 2.0             # the picture moved further than this since calibrating: the camera was moved (shown, allowed for)
 MOVED_MM = 0.3             # ... and further than this: 2 pixels of a fine picture are less than a mount gives
 PLATE_SCALE_MAX = 1.5      # a fixed camera sees a plate this much larger at most (a part top a third of the way up to it)
 SCALE_LIMITS = (0.5, 2.0)  # how much larger or smaller than calibrated a step may be seen, else it is not believed
@@ -128,7 +129,14 @@ FOCUS_TREND_S = 1.5        # the focus readings of this long show the direction 
 FOCUS_TREND_MM = 0.15      # ... nearer or further when the line through them changed by more than this
 SHARED_EMPTY = "*"         # the empty field of a fixed camera, for every template that has none of its own
 KEEP_PICTURES = ("failures", "all", "off")
+PICTURES_SENT_BYTES = 150 * 1024 * 1024   # of them in the zip to send, the newest first
 PICTURES_KEPT = 400        # files in the picture folder at most (the oldest go): about 60 actions
+KNOCK_PX = 0.7             # the camera moved by more than this in the middle of a measurement: it is done again ...
+KNOCKS_MAX = 5             # ... this often
+WATCH_GREY = 5.0           # the part is looked for without a button once the picture is still: fewer than this
+WATCH_SHARE = 0.0015       # share of its pixels differ by this many grey levels from the one ...
+WATCH_STILL_S = 0.8        # ... at least this long before
+WATCH_STAYS = 0.01         # found again less than this share of the picture's width away: it was not moved
 SEEN_LOGGED = 8            # candidates per search written to the log at most (the best first)
 
 
@@ -156,6 +164,7 @@ class CameraStation:
         self.picture_dir = picture_dir
         self.keep_pictures = keep_pictures if picture_dir else "off"
         self._numbers = itertools.count(1)
+        self._looks = itertools.count(1)
         self._act: Optional[Dict] = None      # the action running now (under self._busy)
         self._hands_wait_s, self._hands_until = float(hands_wait_s), 0.0   # until when it looks again (monotonic)
         self._focus_said: Optional[Tuple] = None   # what the focus check said last, logged when it changes
@@ -168,6 +177,10 @@ class CameraStation:
         self._busy = threading.Lock()
         self.last: Optional[Dict] = None   # the last measurement, for the overlay of the live view
         self._seen: Optional[Tuple] = None   # see _remember
+        self._viewed: Optional[Dict] = None   # see _view
+        self._watching = threading.Lock()
+        self._watch: Optional[Dict] = None   # see _watched
+        self._watch_last: Optional[Tuple] = None   # the part it found last: middle (px), template, number
         self._trial: Optional[Dict] = None   # the place just tried (check_teaching), until it is answered
         self.position: Optional[Dict] = None   # the last check whether the camera was moved (fixed camera)
         self._focus_seen: List[Tuple[float, float]] = []   # (time, mm from focus) of the last readings
@@ -198,8 +211,9 @@ class CameraStation:
             brief = (lambda v: None if v is None else {k: x for k, x in v.items() if k not in NOT_STORED_IN_LOG})
             log_change(conn, _uname(user), "camera", key, "value", brief(json.loads(old["value"]) if old else None),
                        brief(value), note=note)
+        self._watch = None   # taught or calibrated anew: look again
         if key == "calibration":
-            self._desk_h = None
+            self._desk_h = self._viewed = None
             self._set_lens(value)
 
     def _set_lens(self, cal: Optional[Dict]) -> None:
@@ -455,7 +469,8 @@ class CameraStation:
             raise PortalError(503, "camera: OpenCV is not installed (%s)" % e)
         return vision
 
-    def _h(self, frame):
+    def _h(self, frame, fresh: bool = True):
+        """Pixel of FRAME -> field mm: as calibrated, carried along with the camera's view (see _view)."""
         import numpy as np
 
         cal = self.calibration()
@@ -464,7 +479,10 @@ class CameraStation:
         if list(cal["size"]) != [frame.shape[1], frame.shape[0]]:
             raise PortalError(409, "camera: the picture is %d x %d now but was %d x %d when calibrated: calibrate again"
                               % (frame.shape[1], frame.shape[0], cal["size"][0], cal["size"][1]))
-        return np.array(cal["h"], dtype=np.float64)
+        h = np.array(cal["h"], dtype=np.float64) @ np.linalg.inv(self._view(frame, cal, fresh))
+        if cal.get("sheet"):
+            self._desk_h = (h,)   # the simulated laser stands still too, whatever the camera does
+        return h
 
     @staticmethod
     def _pack(img) -> str:
@@ -482,35 +500,49 @@ class CameraStation:
 
         return cv2.imdecode(np.frombuffer(base64.b64decode(jpg), np.uint8), cv2.IMREAD_COLOR)
 
-    def _check_position(self, frame) -> Optional[Dict]:
-        """A fixed camera: has its picture moved since it was calibrated? Refuses when it has (every
-        measurement in mm would be off by as much). None when there is nothing to compare with: a
-        camera on the head (its picture moves with the column), or a calibration from before 0.8.16."""
-        cal = self.calibration()
-        if not self.fixed or not cal or not cal.get("jpg"):
-            return None
-        V = self._vision()
-        ref = self._unpack(cal["jpg"])
-        if ref is None or ref.shape != frame.shape:
-            return None
-        s = V.picture_shift(ref, frame)
-        limit = max(MOVED_PX, MOVED_MM / float(cal.get("mm_per_px") or 1.0))
-        moved = bool(s["sure"] and s["px"] > limit)
-        self._log("camera position: picture shifted %s px by %s against calibrating; %d of %d patches agree; %s",
-                  _f(s["px"]), _xy(s["dx"], s["dy"]), s.get("patches", 0), s.get("of", 0),
-                  "MOVED (limit %s px)" % _f(limit, 1) if moved else "not moved" if s["sure"] else
-                  "no verdict (too little to recognise)")
+    def _view(self, frame, cal: Dict, fresh: bool = True):
+        """Where the view of the calibration's picture lies in FRAME (3 x 3, px -> px). A fixed camera gets
+        knocked and shaken (parts, the door): that is normal. Table, jig and housing in its picture show by
+        how much, and the calibration goes along. Not to be told (too little to recognise): as it was last
+        seen. FRESH: not for a picture that looks like the one before (the preview, every two seconds)."""
+        import cv2
+        import numpy as np
+
+        if not self.fixed or not cal.get("jpg"):
+            return np.eye(3)
+        V, v = self._vision(), self._viewed
+        if v is None:
+            ref = self._unpack(cal["jpg"])
+            if ref is None or ref.shape != frame.shape:
+                return np.eye(3)
+            v = {"ref": cv2.cvtColor(ref, cv2.COLOR_BGR2GRAY), "m": np.eye(3), "small": None}
+        small = self._small(frame)
+        if not fresh and v["small"] is not None and self._same_view(small, v["small"]):
+            return v["m"]
+        s = V.view_moved(v["ref"], frame)
+        per = float(cal.get("mm_per_px") or 0.0)
+        moved = bool(s["sure"] and s["px"] > max(MOVED_PX, MOVED_MM / (per or 1.0)))
+        if fresh or self.position is None or moved != self.position["moved"]:
+            self._log("camera position: the view moved by %s px (%s, %s°) since calibrating; %d of %d places agree; %s",
+                      _f(s["px"]), _xy(s["dx"], s["dy"]), _f(s["turn"]), s["points"], s["of"],
+                      "no verdict (too little to recognise): as last seen" if not s["sure"] else
+                      "MOVED, allowed for" if moved else "not moved")
         self.position = {"px": round(s["px"], 2), "dx": round(s["dx"], 2), "dy": round(s["dy"], 2),
-                         "mm": round(s["px"] * float(cal.get("mm_per_px") or 0.0), 2), "sure": s["sure"],
+                         "turn": round(s["turn"], 3), "mm": round(s["px"] * per, 2), "sure": s["sure"],
                          "moved": moved, "at": time.time()}
-        if moved:
-            if self._act is not None:
-                self._act["detail"] = {"shift_px": round(s["px"], 2), "dx": round(s["dx"], 2), "dy": round(s["dy"], 2),
-                                       "patches": s.get("patches"), "of": s.get("of"), "limit_px": round(limit, 1)}
-            raise PortalError(409, "camera: the picture has moved by %.1f pixels (about %.1f mm) since the camera was "
-                                   "calibrated: was it knocked, or did its bracket give way? Fix it, then calibrate again "
-                                   "(Station > Camera > Calibrate)" % (s["px"], self.position["mm"]))
-        return self.position
+        m = v["m"]
+        # Less than half a pixel from what was used before is noise.
+        if s["sure"] and V.moved_px(s["m"] @ np.linalg.inv(m), frame) > 0.5:
+            m = s["m"] if s["px"] > 0.5 else np.eye(3)
+        self._viewed = {**v, "m": m, "small": small}
+        return m
+
+    @staticmethod
+    def _same_view(a, b) -> bool:
+        """Whether two small pictures (see _small) show the same, but for the camera's noise."""
+        import numpy as np
+
+        return a.shape == b.shape and float((np.abs(a.astype(np.float32) - b) > WATCH_GREY).mean()) <= WATCH_SHARE
 
     def check_position(self) -> Dict:
         """Look whether the camera was moved since it was calibrated (fixed camera only)."""
@@ -535,14 +567,10 @@ class CameraStation:
         frame = self._median(self._cam(3))
         self._picture("now", frame)
         self._picture("calibrated", self._unpack(cal["jpg"]))
-        try:
-            pos = self._check_position(frame)
-        except PortalError as e:
-            self._act["outcome"], self._act["message"] = "moved", e.message
-            return {**(self.position or {}), "message": e.message}
-        if pos is None:
-            raise PortalError(409, "camera: the picture has another size than when it was calibrated: calibrate again")
-        return pos
+        self._h(frame)
+        if self.position["moved"]:
+            self._act["outcome"] = "moved"   # the two pictures are kept
+        return self.position
 
     def _exclusive(self):
         if not self._busy.acquire(blocking=False):
@@ -661,6 +689,21 @@ class CameraStation:
                 st = os.stat(p)
                 out.append({"name": n, "size": st.st_size, "at": st.st_mtime})
         return sorted(out, key=lambda x: x["name"], reverse=True)
+
+    def pictures_to_send(self) -> List[str]:
+        """The newest kept pictures with their numbers, PICTURES_SENT_BYTES at most: for the zip."""
+        out, total = [], 0
+        for p in self.pictures():
+            total += p["size"]
+            if total > PICTURES_SENT_BYTES:
+                break
+            out.append(os.path.join(self.picture_dir, p["name"]))
+        return out
+
+    def kept_data(self) -> Dict:
+        """Everything calibrated and taught, as stored: with it a kept picture can be measured again elsewhere."""
+        with self.portal.db.connect() as conn:
+            return {r["key"]: json.loads(r["value"]) for r in conn.execute("SELECT key, value FROM camera_data ORDER BY key")}
 
     def picture_file(self, name: str) -> str:
         """The path of one kept picture or its .json; refuses anything else."""
@@ -835,7 +878,6 @@ class CameraStation:
                                    "for it (Align > Teach a part)" % t["name"])
         off = self._off_frame()
         h = self._h(off)
-        self._check_position(off)
         field = (self.portal.field_width_mm, self.portal.field_height_mm)
         look = {"t": t, "off": off, "h": h, "target": target, "shape": shape, "focus": self._focus_note(off),
                 "f": self._frame_place(target, st, t) if shape else None,
@@ -914,7 +956,7 @@ class CameraStation:
         t, off, h, target, shape = look["t"], look["off"], look["h"], look["target"], look["shape"]
         try:
             if shape:
-                empty, whose = self._empty_picture(t["name"])
+                empty, whose = self._empty_picture(t["name"], off)
                 self._picture("empty", empty)
                 if target["kind"] == "handle":
                     (part, g), taught = self._handle_in(look, empty, field), target.get("hole")
@@ -948,7 +990,7 @@ class CameraStation:
                                              "template %s (outlines %.1f mm apart, %d %% of its area): is it the right "
                                              "part, the same side up, and the head at focus height?"
                                         % (t["name"], lay["rms_mm"], round(grown * 100)))
-                    other.code = "other_part"
+                    other.code, other.look = "other_part", dict(look, part=part)
                     raise other
                 fx, fy = V.rotate(look["f"][0], look["f"][1], lay["angle"])
                 look.update(part=part, lay=lay, want=(fx + lay["tx"], fy + lay["ty"]), want_angle=target["a"] + lay["angle"])
@@ -983,7 +1025,9 @@ class CameraStation:
                     raise V.VisionError("no_plate", "no part of %g x %g mm is seen in the field" % size)
                 look.update(plates=plates, size=size)
         except V.VisionError as e:
-            raise self._refusal(e)
+            out = self._refusal(e)
+            out.look = look
+            raise out
         return look
 
     def _handle_in(self, look: Dict, empty, field: Tuple[float, float]) -> Tuple[Dict, Dict]:
@@ -1037,7 +1081,7 @@ class CameraStation:
                 return self._prepare(st)
             except PortalError as e:
                 if getattr(e, "code", None) not in HANDS_CODES or time.monotonic() >= self._hands_until:
-                    raise
+                    raise self._named(e)
                 self._log("%s: an arm in the picture? Looking again", e.code)
             time.sleep(0.3)
 
@@ -1052,11 +1096,16 @@ class CameraStation:
     def _frame_seen(self, st: Dict, look: Dict) -> Dict:
         """The red frame in the picture. An arm that moved between the two pictures looks like red light
         too: then both are taken again. The same size twice is the frame, whatever was expected."""
-        V, before = self._vision(), None
+        V, before, knocks = self._vision(), None, 0
         while True:
             late = time.monotonic() >= self._hands_until
             try:
-                o = V.find_outline(self._on_frames(look["off"]), look["off"], look["h"])
+                on = self._on_frames(look["off"])
+                if knocks < KNOCKS_MAX and self._knocked(look, on):
+                    knocks += 1
+                    look.update(self._looked_again(st, look))
+                    continue
+                o = V.find_outline(on, look["off"], look["h"])
                 if late or self._frame_like(st, look, o) or (
                         before and max(abs(o[k] - before[k]) for k in ("long", "short")) < 1.0):
                     return o
@@ -1068,9 +1117,24 @@ class CameraStation:
                     raise
                 self._log("%s: an arm in the picture? Looking again", e.code)
             time.sleep(0.3)
-            kept = {k: look[k] for k in ("scale", "scale_learned") if look.get("scale_learned")}
-            look.update(self._prepare_clear(st))   # the part may have been moved as well
-            look.update(kept)
+            look.update(self._looked_again(st, look))   # the part may have been moved as well
+
+    def _looked_again(self, st: Dict, look: Dict) -> Dict:
+        return {**self._prepare_clear(st), **{k: look[k] for k in ("scale", "scale_learned") if look.get("scale_learned")}}
+
+    def _knocked(self, look: Dict, on: List) -> bool:
+        """Whether the camera moved between the picture of the part and those of the red light: then the one
+        says nothing about the other. Only what would show in the result counts."""
+        if not self.fixed or not on:
+            return False
+        V = self._vision()
+        most = max(KNOCK_PX, self.tol_mm / 2 / V.mm_per_px(look["h"]))
+        for f in (on[0], on[-1]):
+            s = V.picture_shift(look["off"], f)
+            if s["sure"] and s["px"] > most:
+                self._log("the camera moved by %s px during the measurement: looking again", _f(s["px"]))
+                return True
+        return False
 
     def _see_outline(self, st: Dict, look: Dict) -> Dict:
         """Red light on: where the frame is, and how far from where it belongs.
@@ -1154,7 +1218,9 @@ class CameraStation:
         st = self._loaded()
         try:
             look = self._prepare_clear(st)
-            self.last = self._see_outline(st, look)
+            m = self._see_outline(st, look)
+            m.update(template=look["t"]["name"], recognised=self._recognised(look))
+            self.last = m
             self._remember(st, look)
         finally:
             self._restore_red(st)
@@ -1181,7 +1247,7 @@ class CameraStation:
             frame = self.camera.frame()[1]
         except CameraError as e:
             raise PortalError(503, "camera: %s" % e)
-        h, a, job = self._h(frame), st["job"]["align"], st["job"]
+        h, a, job = self._h(frame, fresh=False), st["job"]["align"], st["job"]
         cx, cy, turn = a.get("cx") or 0.0, a.get("cy") or 0.0, a.get("angle") or 0.0
 
         def laid(pts, slot):
@@ -1193,7 +1259,7 @@ class CameraStation:
         xs, ys = [sl["dx"] for sl in slots], [sl["dy"] for sl in slots]
         whole = laid([(b[0] + min(xs), b[3] + max(ys)), (b[2] + max(xs), b[3] + max(ys)),
                       (b[2] + max(xs), b[1] + min(ys)), (b[0] + min(xs), b[1] + min(ys))], {"dx": 0.0, "dy": 0.0})
-        m = self.last if self._still_there(st, frame) else None
+        m = self._still_there(st, frame, h)
         if not m or m["job_id"] != job["job_id"] or any(abs(m["align"][k] - (a.get(k) or 0.0)) > 0.002
                                                         for k in ("dx", "dy", "angle")):
             m = None
@@ -1216,16 +1282,21 @@ class CameraStation:
         res = {"at": time.time(), "job_id": job["job_id"], "align": {k: a.get(k) or 0.0 for k in ("dx", "dy", "angle")},
                "size": [int(frame.shape[1]), int(frame.shape[0])], "frame": ints(edge), "slots": out,
                "checked": None if m is None else {"mm": m["off"]["mm"], "deg": m["off"]["deg"], "ok": m["ok"]},
-               "part": m["px"]["plate"] if m else None, "over_mm": None}
+               "part": m["px"]["plate"] if m else None, "over_mm": None,
+               "template": t["name"], "recognised": m.get("recognised") if m else None, "found": None, "look": None}
         if m and not m["plate"].get("clipped"):
             res["over_mm"] = round(V.sticks_out(V.to_mm(h, edge), V.to_mm(h, m["px"]["plate"])), 2)
         if m is None:   # nothing measured yet: where the part goes for this layout
             res["guide"] = [ints(V.to_px(h, line)) for line in self._guide(st, t, shapes["box"], laid)]
+            found = self._watched(st, t, frame) if picture else None
+            if found:
+                res.update(found=found["px"], recognised=found["recognised"], look=found["no"])
         if picture:
             import numpy as np
 
-            around = np.concatenate([edge] + [np.array(g) for g in res.get("guide") or []])
-            res.update(self._piece(frame, np.clip(around, 0, (frame.shape[1], frame.shape[0]))))
+            around = np.concatenate([edge] + [np.array(g) for g in (res.get("guide") or []) + [res["found"] or edge]])
+            res.update(self._piece(frame, np.clip(around, 0, (frame.shape[1], frame.shape[0])),
+                                   PLACE_FOUND if res["found"] else PLACE_AROUND))
         return res
 
     def _small(self, frame):
@@ -1237,35 +1308,114 @@ class CameraStation:
         return cv2.GaussianBlur(cv2.resize(g, (g.shape[1] // k, g.shape[0] // k), interpolation=cv2.INTER_AREA), (5, 5), 0)
 
     def _remember(self, st: Dict, look: Dict) -> None:
-        """What the measurement kept in LAST was made of: the loading, and the part as it lay."""
-        self._seen = (self.last, st["job"].get("loaded_at"), self._small(look["off"]))
+        """What the measurement kept in LAST was made of: the loading, the part as it lay, and pixel -> mm."""
+        self._seen = (self.last, st["job"].get("loaded_at"), self._small(look["off"]), look["h"])
 
-    def _still_there(self, st: Dict, frame) -> bool:
-        """Whether LAST still says something about what lies there: the job was not loaded again since,
-        and the picture round the part is the same. In doubt not: then the place is only computed."""
+    def _still_there(self, st: Dict, frame, h) -> Optional[Dict]:
+        """LAST, its pixels as the camera sees them now (H: pixel -> mm of FRAME), while it still says
+        something about what lies there: the job was not loaded again since, and the picture round the part
+        is the same. None in doubt: then the place is only computed."""
         import cv2
         import numpy as np
 
         if self.last is None or self._seen is None or self._seen[0] is not self.last:
-            return False
-        _m, loaded, was = self._seen
+            return None
+        last, loaded, was, then = self._seen
         now = self._small(frame)
         if loaded != st["job"].get("loaded_at") or now.shape != was.shape:
-            return False
+            return None
         k = frame.shape[1] / now.shape[1]
-        p = np.round(np.array(self.last["px"]["plate"] or self.last["px"]["outline"], dtype=np.float64) / k).astype(np.int32)
+        V = self._vision()
+        moved = np.linalg.inv(h) @ then   # the camera was knocked since: pixels then -> pixels now
+        if V.moved_px(moved, frame) > 0.5:
+            last = {**last, "px": {n: V.to_mm(moved, q).round(1).tolist() if q else q for n, q in last["px"].items()}}
+            s = np.diag([k, k, 1.0])
+            was = cv2.warpPerspective(was, np.linalg.inv(s) @ moved @ s, (was.shape[1], was.shape[0]), borderMode=cv2.BORDER_REPLICATE)
+        p = np.round(np.array(last["px"]["plate"] or last["px"]["outline"], dtype=np.float64) / k).astype(np.int32)
         area, line = np.zeros(now.shape, np.uint8), np.zeros(now.shape, np.uint8)
         cv2.fillPoly(area, [p], 1)
         cv2.polylines(line, [p], True, 1, 7)
         grown = cv2.dilate(area, np.ones((25, 25), np.uint8))
         band, inside, ring = line > 0, (area > 0) & (line == 0), (grown > 0) & (area == 0) & (line == 0)
         if not band.any() or not inside.any() or not ring.any():
-            return False
+            return None
         a, b = now.astype(np.float32), was.astype(np.float32)
         # All of it lighter or darker by the same factor: the exposure.
         d = a / max(1.0, float(np.median(a[ring]))) * float(np.median(b[ring])) - b
         least = max(SEEN_GREY, SEEN_PART * abs(float(np.median(b[inside])) - float(np.median(b[ring]))))
-        return float((np.abs(d)[band] > least).mean()) <= SEEN_SHARE
+        return last if float((np.abs(d)[band] > least).mean()) <= SEEN_SHARE else None
+
+    def _watched(self, st: Dict, t: Dict, frame) -> Optional[Dict]:
+        """The part that lies there now, looked for without a button once the picture is still:
+        {"px": its outline, "recognised": the template it was taught for, "no": another number once another
+        part, or the same elsewhere, lies there; a change of the light alone keeps it}.
+        None: nothing found, something moves, or the red light is on (it would be taken for a part).
+        Looked for once per picture; moves nothing, switches nothing, and never waits for an action."""
+        if st.get("state") != S.LOADED or self._busy.locked() or not self._watching.acquire(blocking=False):
+            return None
+        try:
+            import numpy as np
+
+            now, at, w = self._small(frame), time.monotonic(), self._watch
+            if w is None or w["t"] != t["id"] or w["was"].shape != now.shape:
+                self._watch = {"t": t["id"], "was": now, "at": at, "looked": False, "found": None}
+                return None
+            if not self._same_view(now, w["was"]):
+                w.update(was=now, at=at, looked=False, found=None)
+                return None
+            if not w["looked"]:
+                # Asked after the picture was taken: the red light was not switched on in between.
+                if at - w["at"] < WATCH_STILL_S or self._agent(self.portal.agent.status).get("state") != S.LOADED:
+                    return None
+                w.update(looked=True, found=self._look_for(t, frame))
+                if w["found"]:
+                    was, mid = self._watch_last, np.mean(w["found"]["px"], axis=0)
+                    stays = was and was[1] == w["found"]["recognised"] and np.abs(mid - was[0]).max() < frame.shape[1] * WATCH_STAYS
+                    w["found"]["no"] = was[2] if stays else next(self._looks)
+                    self._watch_last = (mid, w["found"]["recognised"], w["found"]["no"])
+                    log.info("camera: a part lies still, seen without a button: %s (%.2f s)", "not one that was taught"
+                             if w["found"]["recognised"] is None else "the part of template %s" % w["found"]["recognised"],
+                             time.monotonic() - at)
+            return w["found"]
+        finally:
+            self._watching.release()
+
+    def _look_for(self, t: Dict, frame) -> Optional[Dict]:
+        """One look for _watched: the plate of the template's size, else whatever differs from the empty field."""
+        V, h, target = self._vision(), self._h(frame, fresh=False), self.target(t["name"])
+        field = (self.portal.field_width_mm, self.portal.field_height_mm)
+        empty = self._empty_or_none(t["name"], frame)
+        if empty is None:
+            return None
+        taught = bool(target) and target.get("kind") in TAUGHT_PARTS
+
+        def seen(part, own):
+            pts = part["points"][::max(1, len(part["points"]) // 120)]
+            return {"px": V.to_px(h, pts).round(1).tolist(), "recognised": self._whose(t["name"], own, part)}
+
+        if taught and target["kind"] == "handle":   # its disc may be larger than the picture: the handle is enough
+            try:
+                part, g = self._handle_in({"target": target, "off": frame, "h": h}, empty[0], field)
+                off, hole = abs(g["width"] - target["width_mm"]), target.get("hole")
+                if off <= HANDLE_LIKE * target["width_mm"] and not (
+                        part["clipped"] and hole and not self._same_hole(g["holes"], hole)):
+                    return seen(part, {"template": t["name"], "kind": "handle", "off_mm": off, "fits": True})
+            except V.VisionError:
+                pass
+        try:
+            if not taught:
+                if t.get("plate_width_mm") and t.get("plate_height_mm"):
+                    scale = (1.0 / PLATE_SCALE_MAX, PLATE_SCALE_MAX) if self.fixed else (1.0, 1.0)
+                    plates = V.find_plates(frame, h, (float(t["plate_width_mm"]), float(t["plate_height_mm"])), field,
+                                           empty=empty[0], scale=scale)
+                    if plates:
+                        return {"px": V.to_px(h, plates[0]["corners"]).round(1).tolist(), "recognised": None}
+            part = V.part_outline(frame, empty[0], h, field)
+            if part["clipped"]:   # an arm, or a part that is not all in the picture
+                return None
+            return seen(part, self._compare(t["name"], target, part) if taught else None)
+        except V.VisionError:
+            return None
 
     def _guide(self, st: Dict, t: Dict, box: List[float], laid) -> List[List]:
         """The part's outline where it has to lie so that the layout, as it is aligned now, sits on it
@@ -1308,14 +1458,14 @@ class CameraStation:
         return out
 
     @staticmethod
-    def _piece(frame, edge) -> Dict:
+    def _piece(frame, edge, times: float = PLACE_AROUND) -> Dict:
         """The picture around the layout as a JPEG, and which piece of the picture it is."""
         import cv2
 
         hh, ww = frame.shape[:2]
         low, high = edge.min(axis=0), edge.max(axis=0)
         mid = (low + high) / 2
-        w = max(high[0] - low[0], (high[1] - low[1]) * 4 / 3) * PLACE_AROUND
+        w = max(high[0] - low[0], (high[1] - low[1]) * 4 / 3) * times
         w = min(max(w, 160.0), float(ww), hh * 4 / 3)
         size = (w, w * 3 / 4)
         x, y = (int(min(max(mid[i] - size[i] / 2, 0), (ww, hh)[i] - size[i])) for i in (0, 1))
@@ -1345,9 +1495,7 @@ class CameraStation:
     def _recognise_body(self) -> Dict:
         V = self._vision()
         before = self._agent(self.portal.agent.status)
-        with self.portal.db.connect() as conn:
-            names = [r["name"] for r in conn.execute("SELECT DISTINCT name FROM template WHERE active = 1 ORDER BY name")]
-        taught = {n: t for n, t in ((n, self.target(n)) for n in names) if t and t.get("kind") in TAUGHT_PARTS}
+        taught = self._taught_parts()
         if not taught:
             raise PortalError(409, "camera: no part was taught yet (Align > Teach a part)")
         try:
@@ -1355,7 +1503,6 @@ class CameraStation:
         finally:
             self._restore_red(before)
         h = self._h(off)
-        self._check_position(off)
         # A camera on the head has an empty field of its own for every template, a fixed one usually one for all.
         parts, problem, rows = {}, None, []
         for name, target in taught.items():
@@ -1364,7 +1511,7 @@ class CameraStation:
                 continue
             if bg["at"] not in parts:
                 try:
-                    parts[bg["at"]] = V.part_outline(off, self._unpack(bg["jpg"]), h,
+                    parts[bg["at"]] = V.part_outline(off, self._fitted(self._unpack(bg["jpg"]), off), h,
                                                      (self.portal.field_width_mm, self.portal.field_height_mm))
                 except V.VisionError as e:
                     parts[bg["at"]], problem = None, e
@@ -1381,6 +1528,60 @@ class CameraStation:
         except PortalError:   # not one of the portal's jobs
             loaded = None
         return dict(out, at=time.time(), loaded=loaded)
+
+    def _taught_parts(self) -> Dict[str, Dict]:
+        """Every template with a part taught by its outline or handle, and what was taught."""
+        with self.portal.db.connect() as conn:
+            names = [r["name"] for r in conn.execute("SELECT DISTINCT name FROM template WHERE active = 1 ORDER BY name")]
+        return {n: t for n, t in ((n, self.target(n)) for n in names) if t and t.get("kind") in TAUGHT_PARTS}
+
+    def _recognised(self, look: Dict) -> Optional[str]:
+        """The template whose taught part was just found: the loaded one's, or another's that fits clearly
+        better. None: a plate, or a handle unlike the taught one."""
+        if not look["shape"]:
+            return None
+        name, target, g = look["t"]["name"], look["target"], look.get("handle")
+        off = abs(g["width"] - target["width_mm"]) if g else look["lay"]["rms_mm"]
+        own = {"template": name, "kind": target["kind"], "off_mm": off,
+               "fits": not g or off <= HANDLE_LIKE * target["width_mm"]}
+        is_ = self._whose(name, own, look["part"])
+        self._log("recognised: %s", "none of the taught parts" if is_ is None else "the part of template %s" % is_)
+        return is_
+
+    def _whose(self, name: str, own: Optional[Dict], part: Dict) -> Optional[str]:
+        """The template whose taught part this is; None when none fits. NAME: the loaded job's template,
+        OWN: how its own taught part compares (None: it has none). One part for several templates is
+        usual: then the loaded one's is named."""
+        fits = bool(own and own["fits"])
+        # A handle fits every size: a part taught by its outline is then no better an answer. With an arm over
+        # the part only its handle was seen ("contour" missing): nothing to compare.
+        rows = [self._compare(n, t, part) for n, t in self._taught_parts().items()
+                if n != name and (not fits or t["kind"] == own["kind"])] if "contour" in part else []
+        rows += [own] if own else []
+        return (self._best_match(rows)["template"] if rows else None) or (name if fits else None)
+
+    def _named(self, e: PortalError) -> PortalError:
+        """The refusal E; when another template's taught part lies there, one that says so."""
+        look = getattr(e, "look", None)
+        if look is None or getattr(e, "code", None) not in ("other_part", "no_handle", "no_plate"):
+            return e
+        V, name, part = self._vision(), look["t"]["name"], look.get("part")
+        try:
+            if part is None:
+                empty = self._empty_or_none(name, look["off"])
+                if empty is None:
+                    return e
+                part = V.part_outline(look["off"], empty[0], look["h"],
+                                      (self.portal.field_width_mm, self.portal.field_height_mm))
+            is_ = None if part["clipped"] else self._whose(name, None, part)   # cut off: maybe an arm
+        except V.VisionError:
+            return e
+        if is_ is None:
+            return e
+        self._log("%s; it is the part of template %s", e.message, is_)
+        out = PortalError(409, "camera: this is the part of template %s, but %s is loaded" % (is_, name))
+        out.code = "other_part"
+        return out
 
     def _compare(self, name: str, target: Dict, part: Dict) -> Dict:
         """How well the part seen agrees with one taught part. "off_mm": the outlines' distance, or for
@@ -1410,10 +1611,7 @@ class CameraStation:
 
     def _alike(self, template_name: str, part: Dict) -> List[str]:
         """Other templates this newly taught part could be taken for."""
-        with self.portal.db.connect() as conn:
-            names = [r["name"] for r in conn.execute("SELECT DISTINCT name FROM template WHERE active = 1 ORDER BY name")]
-        rows = [self._compare(n, t, part) for n, t in ((n, self.target(n)) for n in names)
-                if t and t.get("kind") in TAUGHT_PARTS]
+        rows = [self._compare(n, t, part) for n, t in self._taught_parts().items()]
         best = self._best_match(rows) if rows else {"alike": []}
         return [n for n in best["alike"] if n != template_name]
 
@@ -1563,7 +1761,7 @@ class CameraStation:
             except Exception as e:  # noqa: BLE001
                 self._log("red light NOT put back: %s", e, level=logging.WARNING)
             raise
-        m.update(steps=steps, converged=bool(m["ok"]), template=look["t"]["name"])
+        m.update(steps=steps, converged=bool(m["ok"]), template=look["t"]["name"], recognised=self._recognised(look))
         self.last = m
         self._remember(st, look)
         self._log("job %s: %d step(s), %s, off %.3f mm %.3f deg, alignment dx=%+.3f dy=%+.3f angle=%+.3f, scale %s",
@@ -1637,9 +1835,8 @@ class CameraStation:
             if shape or handle:
                 off = self._off_frame()
                 h = self._h(off)
-                self._check_position(off)
                 try:
-                    empty, whose = self._empty_picture(t["name"])
+                    empty, whose = self._empty_picture(t["name"], off)
                     self._picture("empty", empty)
                     part = V.part_outline(off, empty, h, (self.portal.field_width_mm, self.portal.field_height_mm))
                     g = V.handle_of(part) if handle else None
@@ -1732,7 +1929,6 @@ class CameraStation:
         t = self._template(st)
         try:
             off = self._off_frame()
-            self._check_position(off)   # an empty field from a moved camera would be wrong for good
         finally:
             self._restore_red(st)
         bg = {"jpg": self._pack(off), "size": [int(off.shape[1]), int(off.shape[0])], "at": time.time(),
@@ -1761,13 +1957,27 @@ class CameraStation:
                 return bg, "shared"
         return None, None
 
-    def _empty_picture(self, template_name: str):
-        """The picture of the empty field and whose it is ("own" or "shared"); refuses without one."""
+    def _fitted(self, empty, frame):
+        """The EMPTY field as the camera sees it now. A fixed one may stand a little elsewhere since it was
+        taken: where the table clearly shows how it moved, it is laid over."""
+        if empty is None or not self.fixed or empty.shape != frame.shape:
+            return empty
+        V = self._vision()
+        s = V.view_moved(empty, frame)
+        if not s["sure"] or s["px"] <= max(MOVED_PX, frame.shape[1] / 1000.0):
+            return empty
+        self._log("empty field: the view moved by %s px and %s° since it was taken (%d of %d points agree): laid over",
+                  _f(s["px"], 1), _f(s["turn"]), s["points"], s["of"])
+        return V.relaid(empty, s["m"], frame)
+
+    def _empty_picture(self, template_name: str, frame):
+        """The picture of the empty field, fitted to FRAME, and whose it is ("own" or "shared"); refuses
+        without one."""
         bg, whose = self._empty_record(template_name)
         if bg is None:
             raise PortalError(409, "camera: no picture of the empty field for template %s yet (Align > Teach a part, "
                                    "step 1)" % template_name)
-        return self._unpack(bg["jpg"]), whose
+        return self._fitted(self._unpack(bg["jpg"]), frame), whose
 
     def _empty_or_none(self, template_name: str, frame):
         """The empty field for finding a plate, when there is one of the picture's size; else None."""
@@ -1775,7 +1985,7 @@ class CameraStation:
         if bg is None or list(bg.get("size") or []) != [int(frame.shape[1]), int(frame.shape[0])]:
             return None
         img = self._unpack(bg["jpg"])
-        return None if img is None else (img, whose)
+        return None if img is None else (self._fitted(img, frame), whose)
 
     def empty_jpeg(self, template_name: str) -> bytes:
         bg = self._empty_record(template_name)[0]
