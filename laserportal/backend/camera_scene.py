@@ -1,6 +1,7 @@
 """A drawn laser compartment for the demo and the tests: what a camera looking at the table at an
 angle would see. A plate lies somewhere in the field; the red light traces the layout's frame where
-the (simulated) laser points it; marks stay on the plate.
+the (simulated) laser points it; marks stay on the plate. Test crosses the laser burns (the camera's
+calibration target) stay on what lies in the field until the operator takes it out.
 
 The scene knows the truth (where the plate is, the real pixel-to-mm relation); the portal has to
 find it out from the pictures alone, as on the machine.
@@ -42,8 +43,12 @@ class Scene:
     _NEVER = object()   # no picture drawn yet
 
     def __init__(self, state: Callable[[], Dict], size: Tuple[int, int] = (960, 720),
-                 field: Tuple[float, float] = (100.0, 100.0), seed: Optional[int] = None, mount: str = "head"):
+                 field: Tuple[float, float] = (100.0, 100.0), seed: Optional[int] = None, mount: str = "head",
+                 burns: Optional[Callable[[], List]] = None):
         self.state = state
+        self.burns = burns                        # the simulated laser's test burns so far (MockDriver.burns)
+        self._burns_seen: Optional[int] = None    # ... of them already drawn (or from before the scene)
+        self.burnt: List[np.ndarray] = []         # burnt test crosses, as pixel lines, until the target is taken out
         self.size = size
         self.field = field
         self.mount = mount
@@ -58,6 +63,7 @@ class Scene:
         self.shape: Optional[List] = None         # the part's outline in its own mm (None: a w x h rectangle)
         self.holes: List = []                     # ... and the round holes through it (outlines in its own mm)
         self.part_in = True                       # False: the operator took the part out (empty field)
+        self.sheet: Optional[Dict] = None         # the printed calibration sheet on the table (lay_sheet)
         self.marks: List[np.ndarray] = []         # marked frames, as pixel polygons
         # Focus aid: two red pointers that meet in the middle of the field when the surface is at
         # focus. height_mm = surface above focus; each dot moves by its own pixels per mm of height
@@ -150,16 +156,68 @@ class Scene:
         up = self.height_mm + self.gauge_mm
         return [(x0 + up * kx, y0 + up * ky) for kx, ky in self.dot_shift]
 
+    def lay_sheet(self, dx: float = 0.0, dy: float = 0.0, angle: float = 0.0) -> None:
+        """The printed calibration sheet (camera_sheet) on the table: its box's middle at (dx, dy) mm of the
+        field, turned by ANGLE degrees."""
+        from .camera_sheet import sheet_picture
+
+        img, mm = sheet_picture(self.field)
+        with self._lock:
+            self.sheet = {"img": img, "mm": mm, "dx": float(dx), "dy": float(dy), "angle": float(angle)}
+
+    def take_sheet_out(self) -> None:
+        with self._lock:
+            self.sheet = None
+
+    def _lay_sheet(self, img: np.ndarray, z: float) -> np.ndarray:
+        sh = self.sheet
+        x0, y0, x1, y1 = sh["mm"]
+        hgt, wid = sh["img"].shape[:2]
+        corners = [rotate(x, y, sh["angle"]) for x, y in ((x0, y1), (x1, y1), (x1, y0), (x0, y0))]
+        dst = self._px([[x + sh["dx"], y + sh["dy"]] for x, y in corners], z).astype(np.float32)
+        m = cv2.getPerspectiveTransform(np.float32([[0, 0], [wid, 0], [wid, hgt], [0, hgt]]), dst)
+        size = (img.shape[1], img.shape[0])
+        paper = cv2.warpPerspective(sh["img"], m, size, flags=cv2.INTER_AREA)
+        there = cv2.warpPerspective(np.full((hgt, wid), 255, np.uint8), m, size)
+        return np.where(there[:, :, None] > 127, paper, img)
+
+    def take_target_out(self) -> None:
+        """The operator takes the part the crosses were burnt on out of the field."""
+        with self._lock:
+            self.burnt = []
+
+    def _new_burns(self, z: float) -> None:
+        burns = list(self.burns() if self.burns else [])
+        if self._burns_seen is None:   # burnt before there was a scene: not on this part
+            self._burns_seen = len(burns)
+        for b in burns[self._burns_seen:]:
+            if b and b[0] == "crosses":
+                pts, half = b[1], b[2]
+                for x, y in pts:
+                    for a, c in (((x - half, y), (x + half, y)), ((x, y - half), (x, y + half))):
+                        self.burnt.append(self._px([a, c], z))
+        self._burns_seen = len(burns)
+
     # -- what the demo's operator does by hand -------------------------------------------------
 
     def demo_state(self) -> Dict:
         return {"part_in": self.part_in, "gauge": self.gauge_mm > 0, "gauge_mm": DEMO_GAUGE_MM,
-                "height_mm": round(self.height_mm, 2), "shape": DEMO_SHAPES[self._shape_no][0]}
+                "height_mm": round(self.height_mm, 2), "shape": DEMO_SHAPES[self._shape_no][0], "sheet": self.sheet is not None}
 
     def demo(self, action: str) -> Dict:
         """part_out / part_in, up / down (the column, DEMO_STEP_MM), gauge (laid on or taken off),
-        next_part (another part, somewhere near the middle), next_shape (another kind of part)."""
-        if action in ("part_out", "part_in"):
+        next_part (another part, somewhere near the middle), next_shape (another kind of part),
+        sheet (the printed calibration sheet laid in, a little off and turned, or taken out again).
+        Whatever the operator does, the part with the burnt test crosses is out of the field by then."""
+        self.take_target_out()
+        if action == "sheet":
+            if self.sheet is not None:
+                self.take_sheet_out()
+                self.part_in = True
+            else:   # laid roughly under the red light, as by hand; the part taken out for it
+                self.part_in = False
+                self.lay_sheet(self.rng.uniform(-2.5, 2.5), self.rng.uniform(-2.0, 2.0), self.rng.uniform(-4, 4))
+        elif action in ("part_out", "part_in"):
             self.part_in = action == "part_in"
         elif action in ("up", "down"):   # the head up: the surface is further from it
             self.height_mm = max(-15.0, min(15.0, self.height_mm + (-DEMO_STEP_MM if action == "up" else DEMO_STEP_MM)))
@@ -192,6 +250,8 @@ class Scene:
             if st.get("job") != self._job:   # another job loaded: the operator put the next part in
                 first, self._job = self._job is self._NEVER, st.get("job")
                 self.marks = []
+                if not first:
+                    self.burnt = []
                 if not (first and self.plate is not None):
                     self.plate = None
             self._plate_size = st.get("plate") or self._plate_size
@@ -207,6 +267,8 @@ class Scene:
                 gaps = [self._px(self._plate_corners(g), z).astype(np.int32) for g in self.holes]
                 cv2.fillPoly(img, [poly] + gaps, (188, 190, 186), cv2.LINE_AA)
                 cv2.polylines(img, [poly], True, (120, 120, 120), 1, cv2.LINE_AA)
+            if self.sheet is not None:
+                img = self._lay_sheet(img, z)
             frames_px = [self._px(f, z).astype(np.int32) for f in st.get("frames") or []]
             if st.get("marking"):
                 self._was_marking = True
@@ -215,6 +277,10 @@ class Scene:
                 self.marks += frames_px
             for m in self.marks if self.part_in else []:
                 cv2.fillConvexPoly(img, m, (70, 72, 70), cv2.LINE_AA)
+            self._new_burns(z)
+            for a, b in self.burnt:   # drawn finer than one pixel (shift = 4 binary places)
+                cv2.line(img, (int(round(a[0] * 16)), int(round(a[1] * 16))), (int(round(b[0] * 16)), int(round(b[1] * 16))),
+                         (115, 115, 112), 2, cv2.LINE_AA, 4)
             self._n += 1
             noise = np.random.default_rng(self._n).integers(0, 6, img.shape[:2], dtype=np.uint8)
             img = cv2.add(img, noise[:, :, None].repeat(3, axis=2))

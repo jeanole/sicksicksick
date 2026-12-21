@@ -100,6 +100,7 @@ def _demo_camera(portal, ctl, tdir):
         return None
     from .backend.camera_scene import Scene, frame_corners, shown_align
     from .backend.camera_station import CameraStation
+    from .common.target import burn_target
 
     boxes = {}  # template file -> its objects' names and boxes, from the mock .ezd (JSON)
 
@@ -130,14 +131,28 @@ def _demo_camera(portal, ctl, tdir):
     def state():
         st = ctl.status()
         job = st.get("job")
+        lit = (st.get("preview") or {}).get("box") if st["state"] == "Preview" else None   # the red light of a box
         if not job:
-            return {"job": None}
+            return {"job": None, "red": bool(lit), "frames": [frame_corners(lit, {})] if lit else []}
         box = frame_of(job["template"], job.get("boxes") or {})
-        return {"job": job["job_id"], "red": st["state"] == "Preview", "marking": st["state"] == "Marking",
-                "frames": [frame_corners(box, shown_align(st), (sl["dx"], sl["dy"])) for sl in job["slots"]],
+        return {"job": job["job_id"], "red": st["state"] == "Preview", "marking": st["state"] == "Marking" and bool(st.get("current_attempt")),   # a test burn marks no job
+                "frames": [frame_corners(lit, {})] if lit else
+                [frame_corners(box, shown_align(st), (sl["dx"], sl["dy"])) for sl in job["slots"]],
                 "plate": plate_of(job["job_id"]) if len(job["slots"]) == 1 else None}
 
-    scene = Scene(state, field=(portal.field_width_mm, portal.field_height_mm), mount="housing")
+    # The camera's calibration target, as the laser burnt it (the driver runs in its own process).
+    burns = []
+    burn = ctl.test_burn
+
+    def test_burn(kind, params=None):
+        out = burn(kind, params)
+        if kind == "target" and out.get("result") == "done":
+            t = burn_target(params["width"], params["height"])
+            burns.append(("crosses", t["points"], t["arm"]))
+        return out
+    ctl.test_burn = test_burn
+
+    scene = Scene(state, field=(portal.field_width_mm, portal.field_height_mm), mount="housing", burns=lambda: burns)
     scene.height_mm = 1.5   # the column stands a little low: the focus check has something to say
     return CameraStation(portal, Camera(source="mock", fps=12, scene=scene), settle_s=0.5, mount="housing",
                          picture_dir=os.path.join(os.path.dirname(os.path.abspath(tdir)), "logs", "camera"))

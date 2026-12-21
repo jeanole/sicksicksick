@@ -1,11 +1,14 @@
 """The camera at the station: calibrate it against the laser field, see where the part lies, and
 put the layout on it.
 
-Everything is done with the red light and what the laser can already do (red light on and off,
-alignment shift and rotation): nothing is burnt, nothing new is asked of the laser DLL.
+Calibrating burns a target; everything else is done with the red light and what the laser can
+already do (red light on and off, alignment shift and rotation).
 
-  calibrate   the red-light frame of the loaded job is shown at nine places of the field; where the
-              camera sees it gives the pixel -> mm relation on the part's surface.
+  calibrate   the laser burns crosses at known places (common/target.py) on a part laid in at focus
+              height, of the size the operator says; no job is needed. The pictures before and after
+              show the crosses alone; where the camera sees them gives the pixel -> mm relation on
+              the part's surface. The same size always gives the same crosses, and they are where the
+              beam is, not where the red light is.
   measure     red light off: find the plate (a rectangle of the template's plate size). Red light on:
               find the frame. Both in one picture: how far the frame is from its place on the plate.
   auto_align  measure, move the layout by what is missing, measure again; ends when it sits within
@@ -77,8 +80,10 @@ ONE_WAY_LIMIT_DEG = 180.0  # ... but a handle, or an outline that fits one way o
 HANDS_WAIT_S = 8.0        # whoever pressed the button may still have an arm in the picture: so long it is looked again
 HANDS_CODES = ("no_handle", "light_changed", "other_part")   # what an arm in the picture looks like
 FRAME_LIKE_SHARE = 0.15   # the red frame may look larger or smaller than it is by this, and FRAME_LIKE_MM
-CAL_GRID = ((-1, 1), (0, 1), (1, 1), (-1, 0), (0, 0), (1, 0), (-1, -1), (0, -1), (1, -1))
-CAL_MIN_POINTS = 6
+CAL_MIN_POINTS = 8         # burnt crosses found at least (the smallest target has 10) ...
+CAL_MIN_SHARE = 0.75       # ... and this share of them: fewer can be a target cut off, taken for a smaller one
+CAL_BURNT_S = 1.0          # after burning: so long until the smoke has cleared and the picture is still
+CAL_SIZE_SHARE = 0.6       # the target's size before one was chosen: this share of the field
 # Pictures of the red light. The station waits until the agent reports a pass of the frame at the
 # alignment it set has begun (asking every RED_POLL_S, at most RED_DRAWN_TIMEOUT_S), not a fixed time;
 # then takes pictures until GATHER_QUIET in a row add less than GATHER_ADDS of the outline gathered,
@@ -93,8 +98,9 @@ GATHER_ADDS = 0.02
 GATHER_LIT_PX = 20
 GATHER_WHOLE = 0.9         # ... or as soon as one adds less and shows this share of the outline by itself
 HELD_S = 0.25              # the picture without the red light, when it was off already: the camera's last one, if this young
-CAL_MAX_RMS_MM = 1.0       # a fit worse than this is not kept: something moved, or a reflection was taken for the frame
+CAL_MAX_RMS_MM = 1.0       # a fit worse than this is not kept: something moved, or the part is not flat
 TAUGHT_PARTS = ("shape", "handle")   # found against the empty field: by the taught outline, or by the handle of any size
+PART_KEYS = ("kind", "ref", "turns", "clipped", "hole", "width_mm", "disc_mm", "reach")   # the part type's, not the template's
 SHAPE_CLEARLY_MM = 0.4     # a taught outline is the part's own when the next best lies this much further off
 WIDTH_CLEARLY_MM = 1.5     # ... and a taught handle when the next best's width is this much further off
 HOLE_LIKE = 0.2            # only a hole of the taught one's diameter (this share, at least HOLE_LIKE_MM), ...
@@ -257,7 +263,48 @@ class CameraStation:
         return None if v and v.get("desk") and not self.desk else v
 
     def target(self, template_name: str) -> Optional[Dict]:
-        return self._get_real("target:" + template_name)
+        """What was taught for a template, whole: how its part is found and where its layout sits on it.
+        A part taught for its part type ("part" in the template's record) is that part type's: every
+        template for it has only its own place on it. None when that part was forgotten."""
+        raw = self._get_real("target:" + template_name)
+        if raw and raw.get("part"):
+            p = self.part(raw["part"])
+            if p is None or p.get("kind") not in TAUGHT_PARTS:
+                return None
+            return {**{k: p[k] for k in PART_KEYS if k in p}, **raw}
+        return raw
+
+    def part(self, part_type: Optional[str]) -> Optional[Dict]:
+        """How a part type is found (taught once, for all its templates): outline or handle; None if not taught."""
+        return self._get_real("part:" + part_type) if part_type else None
+
+    def _part_type(self, st: Dict, t: Dict) -> Optional[str]:
+        """The loaded job's part type; without one, the only part type the template is for (None if several)."""
+        jid = str(st["job"]["job_id"])
+        try:
+            if jid.startswith("B"):
+                jobs = self.portal.get_batch(int(jid[1:]))["jobs"]
+                jid = str(jobs[0]["id"]) if jobs else ""
+            pt = (self.portal.get_job(int(jid)).get("part_type") or "").strip() if jid else ""
+        except (ValueError, PortalError):
+            pt = ""
+        return pt or self._only_part_type(t["name"])
+
+    def _only_part_type(self, template_name: str) -> Optional[str]:
+        with self.portal.db.connect() as conn:
+            rows = [r["part_type"] for r in conn.execute("SELECT part_type FROM part_template WHERE template_name = ?",
+                                                         (template_name,))]
+        return rows[0] if len(rows) == 1 else None
+
+    def _part_templates(self, part_type: str) -> List[str]:
+        """The templates for a part type: those assigned to it (Templates, step 4) and those taught on it."""
+        with self.portal.db.connect() as conn:
+            names = {r["template_name"] for r in conn.execute("SELECT template_name FROM part_template WHERE part_type = ?",
+                                                              (part_type,))}
+            for r in conn.execute("SELECT key, value FROM camera_data WHERE key LIKE 'target:%'"):
+                if json.loads(r["value"]).get("part") == part_type:
+                    names.add(r["key"][len("target:"):])
+        return sorted(names)
 
     def focus_calibration(self) -> Optional[Dict]:
         return self._get("focus")
@@ -280,8 +327,10 @@ class CameraStation:
         if cal and cam["size"]:
             fits = list(cal["size"]) == list(cam["size"])
         return {"camera": cam, "mount": self.mount, "position": self.position, "desk": self.desk,
-                "calibration": None if cal is None else {"sheet": bool(cal.get("sheet")), **{k: cal[k] for k in ("at", "by", "rms_mm", "max_mm", "mm_per_px",
-                                                                           "size", "points_used", "template")}},
+                "calibration": None if cal is None else {"sheet": bool(cal.get("sheet")), **{k: cal.get(k) for k in (
+                    "at", "by", "rms_mm", "max_mm", "mm_per_px", "size", "points_used", "template", "burnt", "printed")}},
+                "target_size": self.target_size(cal),
+                "field": [self.portal.field_width_mm, self.portal.field_height_mm],
                 "calibration_fits": fits,
                 "tolerance": {"mm": self.tol_mm, "deg": self.tol_deg, "focus_mm": self.focus_tol_mm},
                 "focus": self._focus_brief(self.focus_calibration()),
@@ -336,7 +385,7 @@ class CameraStation:
     def _restore_red(self, before: Dict) -> None:
         """The red light as it was before a measurement (on with its mode and object, or off)."""
         try:
-            if before.get("state") == S.PREVIEW:
+            if before.get("state") == S.PREVIEW and not (before.get("preview") or {}).get("box"):
                 p = before.get("preview") or {}
                 self._agent(self.portal.agent.preview_start, p.get("mode") or "frame", p.get("entity") or "")
             else:
@@ -370,7 +419,7 @@ class CameraStation:
         self._picture("off", off)
         return off
 
-    def _red_drawn(self) -> Dict:
+    def _red_drawn(self, box: Optional[List[float]] = None) -> Dict:
         """Wait until the red light draws the frame where the job's alignment now puts it: until a
         pass at that alignment has begun (the agent tells which alignment the pass it draws now and
         its last whole pass have). The pictures then gather the outline until it is whole. An agent
@@ -388,7 +437,8 @@ class CameraStation:
             want = (st.get("job") or {}).get("align")
             for which in ("drawing", "shown"):
                 p = pv.get(which) or {}
-                if p.get("align") == want and p.get("mode") == "frame" and not p.get("entity"):
+                if (p.get("box") == box if box is not None else
+                        p.get("align") == want and p.get("mode") == "frame" and not p.get("entity") and not p.get("box")):
                     return {"how": "drawn", "s": time.monotonic() - t0, "polls": polls, "pass": p.get("pass"),
                             "ends": (p.get("pass") or 0) + (which == "shown")}   # the pass the pictures begin in
             if st.get("state") != S.PREVIEW:
@@ -400,7 +450,7 @@ class CameraStation:
                 return {"how": "timeout", "s": time.monotonic() - t0, "polls": polls}
             self._wait(RED_POLL_S)
 
-    def _on_frames(self, off, light: bool = True) -> List:
+    def _on_frames(self, off, light: bool = True, box: Optional[List[float]] = None) -> List:
         """Pictures of the red light's frame, once it is drawn at its place: taken one by one until
         the outline they add up to stops growing (GATHER_QUIET pictures in a row add less than
         GATHER_ADDS of it, or one adds less and shows GATHER_WHOLE of it alone), at most SELF.FRAMES
@@ -410,9 +460,11 @@ class CameraStation:
         import numpy as np
 
         V = self._vision()
-        if light:
+        if box is not None:   # the red light of a box of the field (calibrating from the sheet)
+            self._agent(self.portal.agent.preview_box, box)
+        elif light:
             self._red(True)
-        drawn = self._red_drawn()
+        drawn = self._red_drawn(box)
         gather = V.RedGathering(off)
         frames: List = []
         lit = quiet = taken = 0
@@ -685,7 +737,7 @@ class CameraStation:
         cal = self.calibration()
         if cal is None:
             raise PortalError(409, "camera: not calibrated yet (Station > Camera > Calibrate)")
-        if not cal.get("jpg") and cal.get("sheet"):
+        if not cal.get("jpg") and (cal.get("sheet") or cal.get("printed")):
             raise PortalError(409, "camera: calibrated from the sheet: take the empty field first, without the sheet")
         if not cal.get("jpg"):
             raise PortalError(409, "camera: calibrated before this check existed: calibrate again once")
@@ -842,14 +894,28 @@ class CameraStation:
 
     # -- calibrate ------------------------------------------------------------------------
 
-    def calibrate(self, user: Optional[Dict] = None) -> Dict:
+    def target_size(self, cal: Optional[Dict] = None) -> List[float]:
+        """The size (mm) to burn the target at, before the operator says: the last one burnt, else
+        CAL_SIZE_SHARE of the field."""
+        burnt = (cal if cal is not None else self._get("calibration") or {}).get("burnt") or {}
+        if burnt.get("width") and burnt.get("height"):
+            return [burnt["width"], burnt["height"]]
+        return [round(self.portal.field_width_mm * CAL_SIZE_SHARE), round(self.portal.field_height_mm * CAL_SIZE_SHARE)]
+
+    def calibrate(self, user: Optional[Dict] = None, size: Optional[Tuple[float, float]] = None,
+                  printed: bool = False) -> Dict:
+        """SIZE: width and height (mm) of the part the target is burnt on; the last one's if not given.
+        PRINTED: from the printed sheet and the red light instead (nothing is burnt)."""
         lock = self._exclusive()
         try:
+            if printed and not self.desk:
+                with self._action("calibrate-printed", by=_uname(user)):
+                    return self._calibrate_printed_body(user)
             if self.desk:
                 with self._action("calibrate-sheet", by=_uname(user)):
                     return self._calibrate_sheet_body(user)
             with self._action("calibrate", by=_uname(user)):
-                return self._calibrate_body(user)
+                return self._calibrate_body(user, size)
         except Exception:
             self.camera.lock_lens((self._get("calibration") or {}).get("lens"))   # the old one still counts
             raise
@@ -868,6 +934,96 @@ class CameraStation:
                 self._act["capture_s"] += time.monotonic() - t0
         self._log("lens: %s", "no autofocus" if lens is None else "focused and locked at %s" % _f(lens, 0))
         return lens
+
+    # -- the red light on a box, before calibrating -----------------------------------------
+
+    def show_box(self, which: str, size: Optional[Tuple[float, float]] = None, user: Optional[Dict] = None) -> Dict:
+        """Red light on where the calibration needs the operator's part or sheet: WHICH "target", the
+        area of SIZE (mm) the crosses are burnt in, or "sheet", the box printed on the sheet."""
+        if which == "target":
+            from ..common.target import burn_target, reach
+
+            w, h = size or self.target_size()
+            try:
+                t = burn_target(w, h)
+            except ValueError:
+                raise PortalError(422, "camera: the part for the crosses must be at least 20 x 20 mm")
+            if reach(t) > min(self.portal.field_width_mm, self.portal.field_height_mm) / 2:
+                raise PortalError(422, "camera: %s x %s mm is larger than the field (%s x %s mm)" % (
+                    _f(w, 0), _f(h, 0), _f(self.portal.field_width_mm, 0), _f(self.portal.field_height_mm, 0)))
+            box = [-w / 2, -h / 2, w / 2, h / 2]
+        elif which == "sheet":
+            from .camera_sheet import layout
+
+            box = layout((self.portal.field_width_mm, self.portal.field_height_mm))["box"]
+        else:
+            raise PortalError(422, "camera: which box: target or sheet")
+        log.info("camera: red light on the %s box %s mm (%s)", which, box, _uname(user))
+        st = self._agent(self.portal.agent.preview_box, [round(v, 3) for v in box])
+        return {"box": box, "state": st.get("state")}
+
+    def _calibrate_printed_body(self, user: Optional[Dict] = None) -> Dict:
+        """From the printed sheet: its markers give pixel -> sheet mm, the red light's box on it where
+        the sheet lies in the field (camera_sheet)."""
+        import numpy as np
+
+        from . import camera_sheet as P
+
+        V = self._vision()
+        st = self._agent(self.portal.agent.status)
+        if st.get("state") not in (S.IDLE, S.LOADED, S.PREVIEW):
+            raise PortalError(409, "camera: the laser must be ready to show the red light (it is %s)" % st.get("state"))
+        field = (self.portal.field_width_mm, self.portal.field_height_mm)
+        lay = P.layout(field)
+        lens = self._focus_lens()
+        try:
+            off = self._off_frame()
+            try:
+                s = P.find_sheet(off, field)
+                fit = V.fit_calibration(s["px"], s["mm"])
+            except V.VisionError as e:
+                raise self._refusal(e)
+            self._log("sheet: %d markers, rms %s mm, largest %s mm (limit rms %s mm); step %s mm", s["markers"],
+                      _f(fit["rms_mm"], 3), _f(fit["max_mm"], 3), _f(CAL_MAX_RMS_MM, 1), _f(lay["step"], 1))
+            if fit["rms_mm"] > CAL_MAX_RMS_MM:
+                raise PortalError(409, "camera: the markers seen do not fit together (%.1f mm off on average): does the "
+                                       "sheet lie flat?" % fit["rms_mm"])
+            hs = np.array(fit["h"], dtype=np.float64)
+            seen = {}
+            for name in ("box", "half"):
+                frames = self._on_frames(off, box=[round(v, 3) for v in lay[name]])
+                try:
+                    seen[name] = V.find_outline(frames, off, hs)
+                except V.VisionError as e:
+                    raise self._refusal(e)
+                o = seen[name]
+                self._log("red light's %s on the sheet: middle %s mm, %s x %s mm, %s°, %d lit pixels", name,
+                          _xy(o["cx"], o["cy"]), _f(o["long"]), _f(o["short"]), _f(o["angle"]), o["pixels"])
+                if o["pixels"] < GATHER_LIT_PX:
+                    raise PortalError(409, "camera: the red light is not seen on the sheet: does the sheet lie under it?")
+        finally:
+            self._red(False)
+            self._restore_red(st)
+        try:
+            where = P.place(lay, seen["box"], seen["half"])
+        except V.VisionError as e:
+            raise self._refusal(e)
+        self._log("the sheet lies %s mm from the field's middle, turned %s°; printed at %s %% (from the red light), the "
+                  "half box %s mm from its place", _xy(*where["shift"]), _f(where["turn"]), _f(where["scale"] * 100, 1),
+                  _f(where["half_off_mm"]))
+        h = P.to_field(where) @ hs
+        h = h / h[2, 2]
+        # No reference picture yet: this one shows the sheet. The empty field gives it (_take_empty_body).
+        cal = {"h": h.tolist(), "rms_mm": round(fit["rms_mm"], 3), "max_mm": round(fit["max_mm"], 3), "lens": lens,
+               "mm_per_px": round(V.mm_per_px(h), 4), "size": [int(off.shape[1]), int(off.shape[0])],
+               "points_used": s["markers"], "template": None, "at": time.time(), "by": _uname(user),
+               "printed": {"step": lay["step"], "markers": s["markers"], "turn": round(where["turn"], 3),
+                           "shift": [round(v, 3) for v in where["shift"]], "scale": round(where["scale"], 4),
+                           "half_off_mm": round(where["half_off_mm"], 3)}}
+        self._put("calibration", cal, user, note="printed sheet, %d markers, rms %.2f mm" % (s["markers"], fit["rms_mm"]))
+        self.last = None
+        self.position = None
+        return self.status()
 
     def _calibrate_sheet_body(self, user: Optional[Dict] = None) -> Dict:
         """Testing without a laser: pixel -> mm from the printed sheet in the picture."""
@@ -897,86 +1053,75 @@ class CameraStation:
         self.position = None
         return self.status()
 
-    def _frame_middle(self, st: Dict, t: Dict) -> Tuple[float, float]:
-        """Where the middle of the red frame is with the alignment at 0 (mm). The point the layout turns
-        about is not it: that is the middle of the texts only, or one saved with the template."""
-        a, shapes = st["job"]["align"], self.portal.loaded_shapes(st, t)
-        if not shapes:
-            return a.get("cx") or 0.0, a.get("cy") or 0.0
-        b, slots = shapes["box"], shapes["slots"]
-        mid = [(b[i] + b[i + 2] + min(s[k] for s in slots) + max(s[k] for s in slots)) / 2
-               for i, k in ((0, "dx"), (1, "dy"))]
-        return mid[0], mid[1]
+    def _calibrate_body(self, user: Optional[Dict] = None, size: Optional[Tuple[float, float]] = None):
+        import numpy as np
 
-    def _calibrate_body(self, user: Optional[Dict] = None):
+        from ..common.target import burn_target, reach
+
         V = self._vision()
-        st = self._loaded()
-        a0 = dict(st["job"]["align"])
-        t = self._template(st)
+        st = self._agent(self.portal.agent.status)
+        if st.get("state") not in (S.IDLE, S.LOADED, S.PREVIEW):
+            raise PortalError(409, "camera: the laser must be ready to burn the crosses (it is %s)" % st.get("state"))
         fw, fh = self.portal.field_width_mm, self.portal.field_height_mm
-        # How far the frame may go: it must stay in the field. The plate is at least as large as
-        # the layout; without a plate size a quarter of the field is taken.
-        pw, ph = t.get("plate_width_mm") or fw / 2, t.get("plate_height_mm") or fh / 2
-        sx, sy = min((fw - pw) / 2 * 0.9, ALIGN_LIMIT_MM * 0.9), min((fh - ph) / 2 * 0.9, ALIGN_LIMIT_MM * 0.9)
-        self._log("template %s, field %s x %s mm, places %s mm apart (x) and %s mm (y), alignment before %s",
-                  t["name"], _f(fw, 0), _f(fh, 0), _f(sx, 1), _f(sy, 1),
-                  {k: round(a0.get(k, 0.0), 3) for k in ("dx", "dy", "angle")})
-        if sx < 5 or sy < 5:
-            raise PortalError(409, "camera: this layout fills the field, there is no room to move it: "
-                                   "calibrate with a small one (Station > open test job)")
-        middle = self._frame_middle(st, t)
-        px, mm, missed = [], [], []
+        w, h = size or self.target_size()
+        try:
+            t = burn_target(w, h)
+        except ValueError:
+            raise PortalError(422, "camera: the part for the crosses must be at least 20 x 20 mm")
+        if reach(t) > min(fw, fh) / 2:
+            raise PortalError(422, "camera: %s x %s mm is larger than the field (%s x %s mm)" % (_f(w, 0), _f(h, 0), _f(fw, 0), _f(fh, 0)))
+        self._log("target %s x %s mm in the middle of the field: %d x %d crosses %s x %s mm apart, %s mm long, and the "
+                  "marker; field %s x %s mm", _f(w, 0), _f(h, 0), t["nx"], t["ny"], _f(t["pitch"][0], 1), _f(t["pitch"][1], 1),
+                  _f(2 * t["arm"], 1), _f(fw, 0), _f(fh, 0))
         try:
             lens = self._focus_lens()
-            off = self._off_frame()
-            self._log("picture %d x %d", off.shape[1], off.shape[0])
-            for n, (i, j) in enumerate(CAL_GRID, 1):
-                dx, dy = i * sx, j * sy
-                self._agent(self.portal.agent.align, {"dx": dx, "dy": dy, "angle": 0.0})
-                try:
-                    o = V.find_outline(self._on_frames(off, light=(n == 1)), off)
-                except V.VisionError as e:
-                    self._log("place %d/%d at %s mm: red light NOT seen (%s) %s; %s", n, len(CAL_GRID), _xy(dx, dy, 1),
-                              e.code, json.dumps(e.detail, sort_keys=True), self._gathered_text())
-                    if e.code == "light_changed":
-                        raise self._refusal(e)
-                    missed.append([dx, dy])
-                    continue
-                self._log("place %d/%d at %s mm: frame seen at %s px, %s x %s px, %d lit pixels, strength %d; %s",
-                          n, len(CAL_GRID), _xy(dx, dy, 1), _xy(o["cx"], o["cy"], 1), _f(o["long"], 0), _f(o["short"], 0),
-                          o["pixels"], o.get("peak", -1), self._gathered_text())
-                px.append([o["cx"], o["cy"]])
-                mm.append([middle[0] + dx, middle[1] + dy])
-        finally:
+            before = self._off_frame()
+            self._log("picture %d x %d", before.shape[1], before.shape[0])
+            t0 = time.monotonic()
             try:
-                self._agent(self.portal.agent.align, {k: a0.get(k, 0.0) for k in ("dx", "dy", "angle")})
-            except PortalError as e:
-                log.warning("alignment not restored after calibrating: %s", e.message)
+                out = self.portal.test_burn("target", {"width": w, "height": h}, user or {})
+                if out.get("result") != "done":
+                    raise PortalError(409, "camera: the crosses were not burnt to the end (%s)" % (out.get("message") or out.get("result")))
+                time.sleep(CAL_BURNT_S)
+            finally:
+                if self._act is not None:   # burning and the smoke clearing: the laser's time
+                    self._act["laser_s"] += time.monotonic() - t0
+            after = self._median(self._cam(3))
+            self._picture("burnt", after)
+        finally:
             self._restore_red(st)
-        if len(px) < CAL_MIN_POINTS:
-            raise PortalError(409, "camera: the red light was seen at only %d of %d places: is the whole field "
-                                   "in the picture, and the picture not too bright?" % (len(px), len(CAL_GRID)))
+        try:
+            seen = V.find_crosses(before, after)
+            self._log("crosses seen: %d (%d burnt), the clearest at %s", len(seen), len(t["points"]),
+                      json.dumps([[round(c["x"], 1), round(c["y"], 1), round(c["size"])] for c in seen[:SEEN_LOGGED]]))
+            m = V.match_target(seen, t)
+        except V.VisionError as e:
+            raise self._refusal(e)
+        self._log("crosses taken: %d of %d, %d seen that belong to no place", m["found"], m["of"], m["extra"])
+        if m["found"] < max(CAL_MIN_POINTS, CAL_MIN_SHARE * m["of"]):
+            raise PortalError(409, "camera: only %d of the %d burnt crosses were found: are they in the picture, and "
+                                   "do they show on this part?" % (m["found"], m["of"]))
+        px, mm = m["px"], m["mm"]
         try:
             fit = V.fit_calibration(px, mm)
         except V.VisionError as e:
             raise self._refusal(e)
         worst = max(range(len(px)), key=lambda k: fit["errors_mm"][k])
-        self._log("fit: %d places, rms %s mm, largest %s mm (at %s mm; limit rms %s mm), errors per place %s",
+        self._log("fit: %d crosses, rms %s mm, largest %s mm (at %s mm; limit rms %s mm), errors per cross %s",
                   len(px), _f(fit["rms_mm"], 3), _f(fit["max_mm"], 3), _xy(*mm[worst], nd=1), _f(CAL_MAX_RMS_MM, 1),
                   [round(e, 2) for e in fit["errors_mm"]])
         if fit["rms_mm"] > CAL_MAX_RMS_MM:
-            raise PortalError(409, "camera: the places seen do not fit together (%.1f mm off on average): "
-                                   "did something move, or does the part reflect the red light?" % fit["rms_mm"])
-        import numpy as np
-
-        # The picture without the red light, kept: a fixed camera that is moved later is noticed by it.
-        cal = {"h": fit["h"], "rms_mm": round(fit["rms_mm"], 3), "max_mm": round(fit["max_mm"], 3), "jpg": self._pack(off),
-               "mm_per_px": round(V.mm_per_px(np.array(fit["h"])), 4), "size": [int(off.shape[1]), int(off.shape[0])],
-               "points": [{"px": p, "mm": m, "err_mm": round(e, 3)} for p, m, e in zip(px, mm, fit["errors_mm"])],
-               "points_used": len(px), "missed": missed, "lens": lens, "template": t["name"], "at": time.time(), "by": _uname(user)}
-        self._put("calibration", cal, user, note="%d places, rms %.2f mm" % (len(px), fit["rms_mm"]))
-        self._log("kept: 1 pixel = %s mm in the middle of the field, %d place(s) missed %s; the picture without the "
-                  "red light kept as the reference for the position check", _f(cal["mm_per_px"], 3), len(missed), missed)
+            raise PortalError(409, "camera: the crosses seen do not fit together (%.1f mm off on average): did "
+                                   "something move, or is the part not flat?" % fit["rms_mm"])
+        # The picture before burning, kept: a fixed camera that is moved later is noticed by it.
+        cal = {"h": fit["h"], "rms_mm": round(fit["rms_mm"], 3), "max_mm": round(fit["max_mm"], 3), "jpg": self._pack(before),
+               "mm_per_px": round(V.mm_per_px(np.array(fit["h"])), 4), "size": [int(before.shape[1]), int(before.shape[0])],
+               "points": [{"px": p, "mm": q, "err_mm": round(e, 3)} for p, q, e in zip(px, mm, fit["errors_mm"])],
+               "points_used": len(px), "missed": m["of"] - m["found"], "lens": lens, "template": None,
+               "burnt": {"width": w, "height": h, "nx": t["nx"], "ny": t["ny"]}, "at": time.time(), "by": _uname(user)}
+        self._put("calibration", cal, user, note="%s x %s mm target, %d crosses, rms %.2f mm" % (_f(w, 0), _f(h, 0), len(px), fit["rms_mm"]))
+        self._log("kept: 1 pixel = %s mm in the middle of the field; the picture before burning kept as the reference "
+                  "for the position check", _f(cal["mm_per_px"], 3))
         self.last = None
         self.position = None
         return self.status()
@@ -1000,6 +1145,11 @@ class CameraStation:
         if as_plate and shape:
             target, shape = None, False
         if not shape and (not t.get("plate_width_mm") or not t.get("plate_height_mm")):
+            pt = self._part_type(st, t)
+            known = self.part(pt)
+            if known and known.get("kind") in TAUGHT_PARTS:
+                raise PortalError(409, "camera: part %s is taught, but template %s has no place on it yet: align the "
+                                       "frame on it by hand and keep that position" % (pt, t["name"]))
             raise PortalError(409, "camera: template %s has no plate size (Templates, step 3) and no part was taught "
                                    "for it (Align > Teach a part)" % t["name"])
         off = self._off_frame()
@@ -1350,6 +1500,7 @@ class CameraStation:
             look = self._prepare_clear(st)
             m = self._see_outline(st, look)
             m.update(template=look["t"]["name"], recognised=self._recognised(look))
+            m["recognised_part"] = self._part_of(m["recognised"])
             self.last = m
             self._remember(st, look)
         finally:
@@ -1421,6 +1572,7 @@ class CameraStation:
             found = self._watched(st, t, frame) if picture else None
             if found:
                 res.update(found=found["px"], recognised=found["recognised"], look=found["no"])
+        res["recognised_part"] = self._part_of(res["recognised"])
         if picture:
             import numpy as np
 
@@ -1657,13 +1809,33 @@ class CameraStation:
             loaded = self._template(before)["name"] if (before.get("job") or {}).get("template") else None
         except PortalError:   # not one of the portal's jobs
             loaded = None
+        if loaded and loaded in out["templates"]:
+            out["template"] = loaded
         return dict(out, at=time.time(), loaded=loaded)
 
     def _taught_parts(self) -> Dict[str, Dict]:
-        """Every template with a part taught by its outline or handle, and what was taught."""
+        """Every taught part, by the template that names it, with what was taught. A part type's part
+        (taught once for all its templates) is there once: under its first template, with "templates"."""
         with self.portal.db.connect() as conn:
             names = [r["name"] for r in conn.execute("SELECT DISTINCT name FROM template WHERE active = 1 ORDER BY name")]
-        return {n: t for n, t in ((n, self.target(n)) for n in names) if t and t.get("kind") in TAUGHT_PARTS}
+        out, seen = {}, {}
+        for n in names:
+            t = self.target(n)
+            if not t or t.get("kind") not in TAUGHT_PARTS:
+                continue
+            pt = t.get("part")
+            if pt and pt in seen:
+                out[seen[pt]]["templates"].append(n)
+                continue
+            if pt:
+                seen[pt] = n
+            out[n] = dict(t, templates=[n])
+        return out
+
+    def _part_of(self, template_name: Optional[str]) -> Optional[str]:
+        """The part type whose taught part a template's is; None for a part taught for the template alone."""
+        t = self._get_real("target:" + template_name) if template_name else None
+        return (t or {}).get("part") or None
 
     def _recognised(self, look: Dict) -> Optional[str]:
         """The template whose taught part was just found: the loaded one's, or another's that fits clearly
@@ -1675,7 +1847,9 @@ class CameraStation:
         own = {"template": name, "kind": target["kind"], "off_mm": off,
                "fits": not g or off <= HANDLE_LIKE * target["width_mm"]}
         is_ = self._whose(name, own, look["part"])
-        self._log("recognised: %s", "none of the taught parts" if is_ is None else "the part of template %s" % is_)
+        pt = self._part_of(is_)
+        self._log("recognised: %s", "none of the taught parts" if is_ is None
+                  else "part %s" % pt if pt else "the part of template %s" % is_)
         return is_
 
     def _whose(self, name: str, own: Optional[Dict], part: Dict) -> Optional[str]:
@@ -1683,10 +1857,12 @@ class CameraStation:
         OWN: how its own taught part compares (None: it has none). One part for several templates is
         usual: then the loaded one's is named."""
         fits = bool(own and own["fits"])
+        mine = self._part_of(name)
         # A handle fits every size: a part taught by its outline is then no better an answer. With an arm over
         # the part only its handle was seen ("contour" missing): nothing to compare.
         rows = [self._compare(n, t, part) for n, t in self._taught_parts().items()
-                if n != name and (not fits or t["kind"] == own["kind"])] if "contour" in part else []
+                if n != name and not (mine and t.get("part") == mine) and (not fits or t["kind"] == own["kind"])
+                ] if "contour" in part else []
         rows += [own] if own else []
         return (self._best_match(rows)["template"] if rows else None) or (name if fits else None)
 
@@ -1708,8 +1884,18 @@ class CameraStation:
             return e
         if is_ is None:
             return e
-        self._log("%s; it is the part of template %s", e.message, is_)
-        out = PortalError(409, "camera: this is the part of template %s, but %s is loaded" % (is_, name))
+        pt = self._part_of(is_)
+        if pt and name in self._part_templates(pt):   # the loaded template is for this part, but has no place on it
+            self._log("%s; it is part %s, for which template %s has no place yet", e.message, pt, name)
+            out = PortalError(409, "camera: this is part %s, but template %s has no place on it yet: align the "
+                                   "frame on it by hand and keep that position" % (pt, name))
+        elif pt:
+            self._log("%s; it is part %s", e.message, pt)
+            out = PortalError(409, "camera: this is part %s (templates %s), but %s is loaded"
+                              % (pt, ", ".join(self._part_templates(pt)), name))
+        else:
+            self._log("%s; it is the part of template %s", e.message, is_)
+            out = PortalError(409, "camera: this is the part of template %s, but %s is loaded" % (is_, name))
         out.code = "other_part"
         return out
 
@@ -1717,33 +1903,39 @@ class CameraStation:
         """How well the part seen agrees with one taught part. "off_mm": the outlines' distance, or for
         a handle (taught for every size) the difference in its width, which only ranks."""
         V = self._vision()
+        who = {"template": name, "part": target.get("part") or None, "templates": target.get("templates") or [name]}
         if target["kind"] == "handle":
             try:
                 g = V.handle_of(part)
             except V.VisionError:
-                return {"template": name, "kind": "handle", "fits": False, "off_mm": None}
-            return {"template": name, "kind": "handle", "off_mm": round(abs(g["width"] - target["width_mm"]), 2),
-                    "fits": abs(g["width"] - target["width_mm"]) <= HANDLE_LIKE * target["width_mm"]}
+                return dict(who, kind="handle", fits=False, off_mm=None)
+            return dict(who, kind="handle", off_mm=round(abs(g["width"] - target["width_mm"]), 2),
+                        fits=abs(g["width"] - target["width_mm"]) <= HANDLE_LIKE * target["width_mm"])
         lay = V.lay_over(target["ref"], part)
         grown = part["area_mm2"] / max(target["ref"]["area_mm2"], 1e-6)
-        return {"template": name, "kind": "shape", "area": round(grown, 2), "off_mm": round(lay["rms_mm"], 2),
-                "fits": lay["rms_mm"] <= SHAPE_MAX_RMS_MM and SHAPE_AREA[0] <= grown <= SHAPE_AREA[1]}
+        return dict(who, kind="shape", area=round(grown, 2), off_mm=round(lay["rms_mm"], 2),
+                    fits=lay["rms_mm"] <= SHAPE_MAX_RMS_MM and SHAPE_AREA[0] <= grown <= SHAPE_AREA[1])
 
     @staticmethod
     def _best_match(rows: List[Dict]) -> Dict:
-        """An outline that fits says more than a handle, which fits every size."""
+        """An outline that fits says more than a handle, which fits every size. "alike": by part type
+        where the part was taught for one, else by template."""
         rows = sorted(rows, key=lambda r: (not r["fits"], r["kind"] != "shape", 1e9 if r["off_mm"] is None else r["off_mm"]))
         fits = [r for r in rows if r["fits"] and r["kind"] == rows[0]["kind"]]
         clearly = SHAPE_CLEARLY_MM if rows[0]["kind"] == "shape" else WIDTH_CLEARLY_MM
         unsure = len(fits) > 1 and fits[1]["off_mm"] - fits[0]["off_mm"] < clearly
-        return {"template": fits[0]["template"] if fits and not unsure else None, "unsure": unsure, "matches": rows[:5],
-                "alike": [r["template"] for r in fits if r["off_mm"] - fits[0]["off_mm"] < clearly] if unsure else []}
+        best = fits[0] if fits and not unsure else None
+        return {"template": best and best["template"], "part": best and best.get("part"),
+                "templates": best.get("templates") or [best["template"]] if best else [],
+                "unsure": unsure, "matches": rows[:5],
+                "alike": [r.get("part") or r["template"] for r in fits if r["off_mm"] - fits[0]["off_mm"] < clearly]
+                if unsure else []}
 
-    def _alike(self, template_name: str, part: Dict) -> List[str]:
-        """Other templates this newly taught part could be taken for."""
+    def _alike(self, template_name: str, part: Dict, part_type: Optional[str] = None) -> List[str]:
+        """Other parts this newly taught part could be taken for (by part type, or by template)."""
         rows = [self._compare(n, t, part) for n, t in self._taught_parts().items()]
         best = self._best_match(rows) if rows else {"alike": []}
-        return [n for n in best["alike"] if n != template_name]
+        return [n for n in best["alike"] if n not in (template_name, part_type)]
 
     def auto_align(self, user: Optional[Dict] = None) -> Dict:
         """Move the layout onto the part. Returns the last measurement with "steps" and "converged";
@@ -1830,7 +2022,8 @@ class CameraStation:
                     checks = (target.get("checks") or []) + [{"step": trial["step"], "pose": trial["pose"],
                                                               "off": trial["m"]["off"], "at": time.time(), "by": _uname(user)}]
                 if checks != (target.get("checks") or []):
-                    self._put("target:" + trial["template"], dict(target, checks=checks), user,
+                    raw = self._get("target:" + trial["template"])   # the template's own record: not its part type's part
+                    self._put("target:" + trial["template"], dict(raw, checks=checks), user,
                               note="tried out: right" if good else "tried out: wrong")
                 return self.teaching(trial["template"])
         finally:
@@ -1893,6 +2086,7 @@ class CameraStation:
                 self._log("red light NOT put back: %s", e, level=logging.WARNING)
             raise
         m.update(steps=steps, converged=bool(m["ok"]), template=look["t"]["name"], recognised=self._recognised(look))
+        m["recognised_part"] = self._part_of(m["recognised"])
         self.last = m
         self._remember(st, look)
         self._log("job %s: %d step(s), %s, off %.3f mm %.3f deg, alignment dx=%+.3f dy=%+.3f angle=%+.3f, scale %s",
@@ -1956,21 +2150,24 @@ class CameraStation:
         V = self._vision()
         st = self._loaded()
         t = self._template(st)
+        pt = self._part_type(st, t)
+        known = self.part(pt)
         old = self.target(t["name"])
-        if shape is None:
+        place_only = shape is None and not handle and known is not None and known.get("kind") in TAUGHT_PARTS
+        if shape is None and not place_only:
             shape = bool(old) and old.get("kind") == "shape"
             handle = handle or (bool(old) and old.get("kind") == "handle")
         r = lambda v: round(float(v), 3)  # noqa: E731
         part = None
         try:
-            if shape or handle:
+            if place_only or shape or handle:
                 off = self._off_frame()
                 h = self._h(off)
                 try:
                     empty, whose = self._empty_picture(t["name"], off)
                     self._picture("empty", empty)
                     part = V.part_outline(off, empty, h, (self.portal.field_width_mm, self.portal.field_height_mm))
-                    g = V.handle_of(part) if handle else None
+                    g = V.handle_of(part) if handle or (place_only and known["kind"] == "handle") else None
                     outline = V.find_outline(self._on_frames(off), off, h)
                 except V.VisionError as e:
                     raise self._refusal(e)
@@ -1982,17 +2179,33 @@ class CameraStation:
                           ", CUT OFF by the picture's edge" if part["clipped"] else "",
                           ", %d separate pieces differ (the largest taken)" % part["pieces"] if part.get("pieces", 1) > 1 else "",
                           _xy(outline["cx"], outline["cy"]))
-                target = {"kind": "handle", "a": r((a - g["angle"] + 180.0) % 360.0 - 180.0),
-                          "f": [r(v) for v in V.rotate(outline["cx"] - g["x"], outline["cy"] - g["y"], -g["angle"])],
-                          "hole": g["hole"] and {n: r(v) for n, v in g["hole"].items()},
-                          "width_mm": r(g["width"]), "disc_mm": r(g["disc_mm"]), "reach": r(g["reach"])} if g else {
-                          "kind": "shape",
-                          "ref": {"points": [[round(float(x), 2), round(float(y), 2)] for x, y in part["points"]],
-                                  **{k: r(part[k]) for k in ("cx", "cy", "axis", "long", "area_mm2")}},
-                          "f": [r(outline["cx"]), r(outline["cy"])],
-                          "a": r(a),
-                          "turns": self._turns_seen(part),
-                          "clipped": part["clipped"]}
+                if place_only and not g:
+                    # The part type's outline is known: where the frame sits on it, in the taught outline's millimetres.
+                    lay = V.lay_over(known["ref"], part)
+                    grown = part["area_mm2"] / max(known["ref"]["area_mm2"], 1e-6)
+                    self._log("laid over part %s's outline: %s mm apart, %d%% of its area, turned %s°", pt,
+                              _f(lay["rms_mm"]), round(grown * 100), _f(lay["angle"]))
+                    if lay["rms_mm"] > SHAPE_MAX_RMS_MM or not SHAPE_AREA[0] <= grown <= SHAPE_AREA[1]:
+                        raise PortalError(409, "camera: what lies in the field does not look like part %s (outlines %.1f "
+                                               "mm apart, %d %% of its area): is it the right part, the same side up?"
+                                          % (pt, lay["rms_mm"], round(grown * 100)))
+                    fx, fy = V.rotate(outline["cx"] - lay["tx"], outline["cy"] - lay["ty"], -lay["angle"])
+                    target = {"f": [r(fx), r(fy)], "a": r((a - lay["angle"] + 180.0) % 360.0 - 180.0)}
+                elif g:
+                    target = {"kind": "handle", "a": r((a - g["angle"] + 180.0) % 360.0 - 180.0),
+                              "f": [r(v) for v in V.rotate(outline["cx"] - g["x"], outline["cy"] - g["y"], -g["angle"])],
+                              "hole": g["hole"] and {n: r(v) for n, v in g["hole"].items()},
+                              "width_mm": r(g["width"]), "disc_mm": r(g["disc_mm"]), "reach": r(g["reach"])}
+                    if place_only:   # the part type's handle stays as taught: any size fits it
+                        target = {k: v for k, v in target.items() if k not in PART_KEYS}
+                else:
+                    target = {"kind": "shape",
+                              "ref": {"points": [[round(float(x), 2), round(float(y), 2)] for x, y in part["points"]],
+                                      **{k: r(part[k]) for k in ("cx", "cy", "axis", "long", "area_mm2")}},
+                              "f": [r(outline["cx"]), r(outline["cy"])],
+                              "a": r(a),
+                              "turns": self._turns_seen(part),
+                              "clipped": part["clipped"]}
                 target["pose"] = [r(outline["cx"]), r(outline["cy"]), r(a)]
             else:
                 look = self._prepare(st, as_plate=True)
@@ -2005,16 +2218,57 @@ class CameraStation:
                 target = {"kind": "plate", "ox": r(p["ox"]), "oy": r(p["oy"]), "angle": r(p["angle"])}
         finally:
             self._restore_red(st)
-        box = self.portal.loaded_box(st, t) if target["kind"] in TAUGHT_PARTS else None
-        if box:
-            target.update(box=[r(v) for v in box], objects=self.portal.object_boxes(t))
-        target.update(at=time.time(), by=_uname(user), **({"desk": True} if self.desk else {}))
+        if place_only or target["kind"] in TAUGHT_PARTS:
+            box = self.portal.loaded_box(st, t)
+            if box:
+                target.update(box=[r(v) for v in box], objects=self.portal.object_boxes(t))
+        stamp = dict(at=time.time(), by=_uname(user), **({"desk": True} if self.desk else {}))
+        target.update(stamp)
+        if pt and (place_only or target["kind"] in TAUGHT_PARTS):
+            if not place_only:
+                # The part itself, for every template of its part type: those taught on it before keep their places.
+                taught = dict({k: target[k] for k in PART_KEYS if k in target}, **stamp)
+                self._keep_places(pt, known, taught, part, t["name"], user)
+                self._put("part:" + pt, taught, user, note="part %s taught with template %s" % (pt, t["name"]))
+            target = dict({k: v for k, v in target.items() if k not in PART_KEYS}, part=pt)
         self._put("target:" + t["name"], target, user)
-        brief = self._target_brief(target)
-        self._log("kept for template %s: %s", t["name"], json.dumps({k: v for k, v in brief.items() if k not in ("at", "by")},
-                                                                     sort_keys=True))
+        brief = self._target_brief(self.target(t["name"]))
+        self._log("kept for template %s%s: %s", t["name"], " on part %s" % pt if target.get("part") else "",
+                  json.dumps({k: v for k, v in brief.items() if k not in ("at", "by")}, sort_keys=True))
         self.last = None
-        return {"template": t["name"], "target": brief, "alike": self._alike(t["name"], part) if part else []}
+        return {"template": t["name"], "part_type": target.get("part"), "target": brief,
+                "place_only": place_only, "alike": self._alike(t["name"], part, pt) if part is not None and not place_only else []}
+
+    def _keep_places(self, pt: str, known: Optional[Dict], taught: Dict, part: Dict, template_name: str,
+                     user: Optional[Dict]) -> None:
+        """The part type PT is taught anew (TAUGHT, from PART): the other templates on it keep where their
+        layout sits on the part. Their places are in the old outline's millimetres: moved to the new one's.
+        Where the new part is not like the old one, they keep the old part as their own."""
+        if not known or known.get("kind") not in TAUGHT_PARTS:
+            return
+        V = self._vision()
+        lay = None
+        if known["kind"] == taught["kind"] == "shape":
+            lay = V.lay_over(known["ref"], part)
+            grown = part["area_mm2"] / max(known["ref"]["area_mm2"], 1e-6)
+            if lay["rms_mm"] > SHAPE_MAX_RMS_MM or not SHAPE_AREA[0] <= grown <= SHAPE_AREA[1]:
+                lay = None
+        same = known["kind"] == taught["kind"] == "handle" or lay is not None
+        for name in self._part_templates(pt):
+            raw = self._get("target:" + name)
+            if name == template_name or not raw or raw.get("part") != pt:
+                continue
+            if not same:
+                raw = dict({k: known[k] for k in PART_KEYS if k in known}, **{k: v for k, v in raw.items() if k != "part"})
+                note = "part %s taught anew as another part: the old one kept for this template" % pt
+            elif lay is not None:
+                fx, fy = V.rotate(raw["f"][0], raw["f"][1], lay["angle"])
+                raw = dict(raw, f=[round(fx + lay["tx"], 3), round(fy + lay["ty"], 3)],
+                           a=round((raw["a"] + lay["angle"] + 180.0) % 360.0 - 180.0, 3))
+                note = "part %s taught anew: the place moved onto its new outline" % pt
+            else:
+                continue
+            self._put("target:" + name, raw, user, note=note)
 
     def _turns_seen(self, part: Dict) -> str:
         """What turning this part shows: see CHECK_STEPS."""
@@ -2071,7 +2325,7 @@ class CameraStation:
         self._put("bg:" + t["name"], bg, user)
         if self.fixed:
             self._put("bg:" + SHARED_EMPTY, bg, user, note="taken with template %s" % t["name"])
-            if cal and cal.get("sheet") and not cal.get("jpg") and cal["size"] == bg["size"]:
+            if cal and (cal.get("sheet") or cal.get("printed")) and not cal.get("jpg") and cal["size"] == bg["size"]:
                 # Calibrated from the sheet: now that it is gone, what a moved camera is noticed by.
                 self._put("calibration", dict(cal, jpg=bg["jpg"]), user, note="picture for noticing a moved camera")
         self._log("empty field kept for template %s%s, %d x %d, brightness %s", t["name"],
@@ -2133,17 +2387,18 @@ class CameraStation:
 
     def teaching(self, template_name: Optional[str] = None) -> Dict:
         """What was taught for a template (default: the loaded job's): target and empty field."""
-        t = None
+        t = st_job = None
         if template_name is None:
             try:
                 st = self._agent(self.portal.agent.status)
                 if st.get("job"):
                     t = self._template(st)
-                    template_name = t["name"]
+                    template_name, st_job = t["name"], st
             except PortalError:
                 pass
             if template_name is None:
-                return {"template": None, "target": None, "empty": None, "plate": None}
+                return {"template": None, "target": None, "empty": None, "plate": None, "part_type": None, "part": None,
+                        "templates": [], "linked": False}
         else:
             with self.portal.db.connect() as conn:
                 row = conn.execute("SELECT id FROM template WHERE name = ? ORDER BY active DESC, version DESC",
@@ -2151,10 +2406,21 @@ class CameraStation:
                 t = self.portal._template(conn, row["id"]) if row else None
         bg, whose = self._empty_record(template_name)
         plate = [t["plate_width_mm"], t["plate_height_mm"]] if t and t.get("plate_width_mm") and t.get("plate_height_mm") else None
+        pt = self._part_of(template_name)
+        if pt is None and st_job:
+            pt = self._part_type(st_job, t)
+        elif pt is None:
+            pt = self._only_part_type(template_name)
+        part = self.part(pt)
+        part = self._target_brief(part) if part and part.get("kind") in TAUGHT_PARTS else None
+        if part:
+            part = {k: part.get(k) for k in ("kind", "at", "by", "points", "area_mm2", "width_mm", "disc_mm") if k in part}
         return {"template": template_name, "target": self._target_brief(self.target(template_name)), "mount": self.mount,
                 "empty": None if bg is None else {**{k: bg[k] for k in ("size", "at", "by")}, "shared": whose == "shared",
                                                   "from": bg.get("template")},
-                "plate": plate}
+                "plate": plate, "part_type": pt, "part": part,
+                "templates": self._part_templates(pt) if pt else [],
+                "linked": bool(pt) and self._part_of(template_name) == pt}
 
     # -- focus: the two red pointer dots --------------------------------------------------
 

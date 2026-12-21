@@ -566,9 +566,30 @@ parts at a desk, the laser simulated; not on the machine.
 - **Live view:** on the job and run pages (card *Kamera*), in the *Ausrichten* window and on the
   Station screen; office PCs see it too. The camera is opened while somebody looks and closed 6 s
   after.
-- **Calibrate** (*Station → Kamera → Einmessen*, admin at the machine, once): the red-light frame of
-  the loaded job moves to nine places of the field and the camera notes where it sees it. Nothing is
-  lasered. Again after the camera was mounted elsewhere or its picture size changed, not after a knock.
+- **Calibrate** (*Station → Kamera → Einmessen*, admin at the machine, once): no job is needed. Lay a
+  flat part (sheet, offcut, card) in the middle of the field at focus height, close the door, enter its
+  width and height. The laser burns a pattern of crosses inside that area (test burn `target`,
+  `common/target.py`: 3 to 7 crosses a row about 18 mm apart, and one marker cross beside the top left
+  corner that tells how the picture is turned or mirrored). The camera compares the pictures before and
+  after burning, finds every cross to a fraction of a pixel and fits pixel → mm to them. The same size
+  always gives the same crosses, and they are where the beam is, not where the red light is (until
+  0.8.32 the red-light frame of the loaded job was moved to nine places: it depended on the job, and
+  the red light is hard to see on bright or shiny parts). The larger the part, the more accurate towards
+  the edge of the field. Again after the camera was mounted elsewhere or its picture size changed, not
+  after a knock. Calibrations made with the red light still count; the Station says to redo them.
+  **Rotlicht zeigen** in the same dialog first shows the entered area with the red light (agent
+  `POST /preview/box`: a rectangle of exactly that size, checked against the laser's own outline), so
+  the operator sees that the crosses land on the part; burning turns the light off first.
+- **Calibrate with a printout** (0.8.35, *Station → Kamera → Mit Ausdruck einmessen*, nothing is burnt): the
+  sheet (`GET /api/camera/sheet`, `backend/camera_sheet.py`) is an A4 page with 24 markers (ArUco 4x4),
+  a dashed red frame and two rulers of 100 mm and 50 mm with a tick every mm. Print it at 100 % and
+  measure the rulers. Lay it flat at focus height, *Rotlicht zeigen* (the laser shows the frame's size)
+  and push the sheet until the dashed frame lies roughly under the light, then *Einmessen*: the camera
+  reads the markers with the light off (pixel → sheet mm), then where the red frame and its left half
+  lie on the sheet (where the sheet lies in the field, how far it is turned, which way round). A sheet
+  not printed 1:1 is noticed from the size of the red frame on it and refused (more than 1.5 % off). It
+  measures the red light, not the beam: where the laser's settings shift one against the other, the
+  burnt crosses are more exact. Afterwards take the sheet out and take the empty field.
 - **Round parts with a handle** (orifice plates, blanks): taught once with "Auf dem Griff einlernen",
   the layout keeps its place from the end of the handle on parts of every size. A bore hole near that
   end is used when there is one. A handle too narrow for the layout is refused.
@@ -578,10 +599,11 @@ parts at a desk, the laser simulated; not on the machine.
 - **Autofocus cameras** focus once when calibrating and are then locked there.
 - **Testing at a desk, without a laser** (`laser.driver: "mock"` with `camera.source: "usb"`, testing only):
   *Station → Kamera → Messblatt drucken* gives a sheet of markers (A4, print at 100 %); laid in the
-  picture, *Einmessen* calibrates from it instead of from the red light. Take the sheet away, load a job
+  picture, *Einmessen* calibrates from it instead of from burnt crosses. Take the sheet away, load a job
   and take the empty field. The simulated laser's red frame is then drawn into the live picture, so
   finding the part, aligning and teaching run on real pictures. The frame is drawn on the sheet's plane,
-  not on top of a tall part. With a real laser the sheet is not offered and such a calibration is ignored.
+  not on top of a tall part. With a real laser this testing sheet is not offered (the printout above is)
+  and such a calibration is ignored.
 - **Align automatically** (*Ausrichten* window, operator at the machine): red light off, the camera
   finds a rectangle of the template's plate size; red light on, it finds the frame; the alignment is
   moved by what is missing and measured again until it is within `camera.tolerance_mm` /
@@ -597,6 +619,14 @@ parts at a desk, the laser simulated; not on the machine.
   it sat on the taught one. A part that looks the same turned round (pipe, ring) is read in the turn
   nearest to the taught position, at most 45° from it; one that fits one way only may lie any way round.
   Without teaching, the camera looks for a plate of the template's size.
+- **One part, several templates** (0.8.34): a part is taught once per **part type** (the job's part
+  type), not per template. The outline or handle is kept as `part:<part type>`; each template keeps only
+  where its layout sits on it (`target:<template>` with `"part"`). For a further template of the same
+  part type: load its job, align the red-light frame on the part by hand, *Lage als Soll merken*. The
+  part need not lie where it lay before. Teaching the part again (*Teil einlernen*) keeps the other
+  templates' places on it. If it looks like another part, they keep the old outline as their own.
+  Recognition names the part type and its templates. Teaching taught before 0.8.34 stays per template
+  until it is taught again.
 - **Round parts with a handle, of any size:** *Auf dem Griff einlernen* keeps the place on the handle (from its end,
   or its bore hole). The handle may point any way. **An arm in the picture** does not matter (0.8.29): the
   handle is then found by itself, as the strip of the taught width with the table's grain around it
@@ -662,9 +692,8 @@ afterwards:
   with what it was asked (`start: by=op`), and ends with one line: `ok` / `refused` / `not-converged`
   / `moved` / `error`, the message, the numbers behind a refusal as JSON, and where the time went
   (`14 pictures 0.30 s, waiting for the red light 0.12 s, laser 0.03 s, analysis and rest 0.12 s`).
-- In between: each calibration place (where the frame was seen, how many pixels lit and how strongly,
-  or why not; how long until the red light drew there and how many pictures it took) and the fit with
-  the error per place; the position check (shift, how many patches
+- In between: the calibration's target (size, crosses), the crosses seen and taken, and the fit with
+  the error per cross; the position check (shift, how many patches
   agree); what was looked for (plate size and scale range, empty field own / shared / none / stale,
   target, focus); **every candidate of the plate search, taken or rejected and why** (size, shape),
   with its size, scale, how far its sides are off, how filled it is; for a taught part the area
@@ -697,7 +726,9 @@ afterwards:
 | Red-light pictures taken once the agent draws the frame at its new place, until the outline is whole; no fixed wait | `CameraStation._red_drawn`, `_on_frames`, `vision.RedGathering`, agent `status.preview.drawing/shown` |
 | One capture thread for all viewers; closes when nobody looks; a camera pulled out is retried | `backend/camera.py` |
 | Red light found by comparing with the picture without it; a bright part counts against its headroom | `backend/vision.py` (`red_rise`) |
-| Pixel → mm from the red light at nine places; a fit worse than 1 mm is refused | `CameraStation.calibrate`, `vision.fit_calibration` |
+| Pixel → mm from crosses burnt at known places (any job or none); a fit worse than 1 mm is refused | `CameraStation.calibrate`, `common/target.py`, `vision.find_crosses`, `vision.match_target` |
+| Or from a printed sheet of markers and the red light's frame on it; not printed 1:1: refused | `CameraStation._calibrate_printed_body`, `backend/camera_sheet.py`, agent `Controller.preview_box` |
+| The red light shows where the calibration burns or where the sheet goes, before anything happens | `CameraStation.show_box`, `POST /api/camera/calibrate/light` |
 | Frame and part compared in one picture; moved, then measured again | `CameraStation.auto_align`, `vision.correction` |
 | A part beyond the alignment's limits: refused, nothing moved; further than 45° only when the part shows which way round it lies | `CameraStation.auto_align` |
 | A handle beside an arm: table and part told apart by the table's grain, whatever the light does; only the taught width and bore hole count | `vision.handle_like`, `CameraStation._handle_in` |

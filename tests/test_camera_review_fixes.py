@@ -4,14 +4,14 @@ import pytest
 
 pytest.importorskip("cv2")
 
-from test_camera import PLATE, env, load_first, login  # noqa: E402,F401 - env is a fixture
+from test_camera import PLATE, calibrated, env, load_first, login  # noqa: E402,F401 - env is a fixture
 
 
 def test_auto_align_puts_the_alignment_back_after_any_error(env):  # noqa: F811
     c = login(env["client"])
     env["scene"].place_plate(PLATE[0], PLATE[1], cx=9, cy=-6, angle=8)
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     station = env["station"]
     real, calls = station._see_outline, []
 

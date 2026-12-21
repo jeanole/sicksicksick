@@ -131,6 +131,10 @@ class AgentClient:
     def preview_stop(self) -> Dict:
         return self._json("POST", "/preview/stop")
 
+    def preview_box(self, box) -> Dict:
+        """Red light on a box of the field [x0, y0, x1, y1] mm, job or not; off with preview_stop."""
+        return self._json("POST", "/preview/box", json={"box": [float(v) for v in box]})
+
     def mark(self, attempt_id: str, entity: Optional[str] = None) -> Dict:
         body = {"attempt_id": attempt_id}
         if entity:

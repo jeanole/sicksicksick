@@ -177,6 +177,18 @@ class PensOffBody(BaseModel):
     pens: List[int] = []
 
 
+class CalibrateBody(BaseModel):
+    width_mm: Optional[float] = None   # the part the camera's target is burnt on
+    height_mm: Optional[float] = None
+    printed: bool = False              # from the printed sheet and the red light instead (nothing burnt)
+
+
+class CalLightBody(BaseModel):
+    which: str = "target"              # "target": where the crosses are burnt; "sheet": the sheet's box
+    width_mm: Optional[float] = None
+    height_mm: Optional[float] = None
+
+
 class BurnBody(BaseModel):
     kind: str
     params: Dict[str, float] = {}
@@ -1010,16 +1022,28 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
             raise HTTPException(503, "camera: %s" % e)
 
     @app.post("/api/camera/calibrate")
-    def camera_calibrate(user: Dict = Depends(station_admin)):
-        """Shows the red-light frame of the loaded job at nine places and learns pixel -> mm from it."""
-        return cam_station().calibrate(user)
+    def camera_calibrate(body: Optional[CalibrateBody] = None, user: Dict = Depends(station_admin)):
+        """Burns crosses on a part of the size given (the last one's without) and learns pixel -> mm from them."""
+        size = (body.width_mm, body.height_mm) if body and body.width_mm and body.height_mm else None
+        return cam_station().calibrate(user, size, printed=bool(body and body.printed))
+
+    @app.post("/api/camera/calibrate/light")
+    def camera_calibrate_light(body: Optional[CalLightBody] = None, user: Dict = Depends(station_admin)):
+        """Red light on where the calibration needs the part (the target's area) or the sheet (its box);
+        off again with /api/preview/stop."""
+        b = body or CalLightBody()
+        size = (b.width_mm, b.height_mm) if b.width_mm and b.height_mm else None
+        return cam_station().show_box(b.which, size, user)
 
     @app.get("/api/camera/sheet")
     def camera_sheet(_u: Dict = Depends(current_user)):
-        """Testing with the simulated laser: the sheet of markers to print and calibrate with."""
+        """The sheet to print (A4, 100 %) and calibrate with: with the laser, the one for the red light
+        (camera_sheet); at the desk (simulated laser), the testing one."""
         st = cam_station()
         if not st.desk:
-            raise HTTPException(409, "camera: the calibration sheet is only for testing with the simulated laser")
+            from .camera_sheet import sheet_html as printed_sheet
+
+            return Response(printed_sheet((portal.field_width_mm, portal.field_height_mm)), media_type="text/html")
         from .camera_desk import sheet_html
 
         return Response(sheet_html((portal.field_width_mm, portal.field_height_mm)), media_type="text/html")

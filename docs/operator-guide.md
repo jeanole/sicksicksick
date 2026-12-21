@@ -56,15 +56,19 @@ danach bewegt, gilt die Messung nicht mehr. Nach dem Markieren macht die Kamera 
 Auftrag unter *Versuche*.
 
 **Teile, die keine Platte sind** (Rohre, Kondensatgefäße, runde Teile) lernt die Kamera einmal je
-Vorlage, im Fenster *Ausrichten* unter **Teil einlernen**: 1. Teil herausnehmen (die Vorrichtung bleibt
+Teiletyp, im Fenster *Ausrichten* unter **Teil einlernen**: 1. Teil herausnehmen (die Vorrichtung bleibt
 drin), **Leeres Feld aufnehmen**. 2. Teil einlegen, den Rahmen mit den Pfeilen genau hinlegen, **Teil
 einlernen**. 3. **Prüfen**: das Teil so hinlegen, wie dort steht (verschieben, drehen, andersherum), **Ausrichten
 und prüfen**, und sagen, ob die Markierung richtig sitzt. Bei **Nein**: Rahmen richtig hinlegen und neu einlernen.
 Danach findet **Automatisch ausrichten** jedes Teil dieser Vorlage an seinem Umriss. Liegt
 etwas anderes im Feld, sagt die Kamera das und verschiebt nichts. Ein Rohr sieht um 180° gedreht gleich
 aus: das Teil ungefähr so einlegen wie beim Einlernen (höchstens 45° gedreht). Ein Teil, das nur auf eine
-Art passt, darf beliebig gedreht liegen. Ein anderes Teil braucht seine eigene Vorlage und wird dort
-eingelernt; Platten findet die Kamera ohne Einlernen an Breite und Höhe. **Runde Teile mit Griff**
+Art passt, darf beliebig gedreht liegen. Platten findet die Kamera ohne Einlernen an Breite und Höhe.
+**Ein Teil, mehrere Vorlagen** (ab 0.8.34): Ein Teil wird einmal je **Teiletyp** eingelernt, nicht je
+Vorlage. Für jede weitere Vorlage desselben Teiletyps: ihren Auftrag laden, das Teil einlegen (die Lage ist
+egal), den Rotlicht-Rahmen von Hand richtig auf das Teil legen und **Lage als Soll merken**. Das Teil muss
+nicht neu eingelernt werden. Wird das Teil später neu eingelernt, behalten die anderen Vorlagen ihre Lage
+darauf. **Teil erkennen** nennt den Teiletyp und seine Vorlagen. **Runde Teile mit Griff**
 (Blenden, Steckscheiben): **Auf dem Griff einlernen** statt *Teil einlernen*, einmal für alle Größen; der Griff
 darf in jede Richtung zeigen. Welches Teil liegt da? Sobald ein Teil
 still liegt und das Rotlicht aus ist, zeigt das Bild es groß, grün umrandet, und darunter steht, welches es ist
@@ -82,6 +86,24 @@ verschoben ist. Ist auf dem Tisch zu wenig zu erkennen, zeigt es das Rotlicht: d
 beim Ausrichten kurz an einige Stellen im Feld.
 *Kamera am Laserkopf*: **erst Fokus, dann ausrichten** (ihr Bild ändert sich, solange die Säule fährt),
 das leere Feld je Vorlage in Fokushöhe aufnehmen.
+
+**Kamera einmessen** (Admin, einmal; wieder, wenn die Kamera umgebaut wurde): kein Auftrag nötig. Ein
+flaches Teil (Blech, Reststück, Karton) mittig in Fokushöhe einlegen, Tür zu. *Station → Kamera →
+Einmessen*, Breite und Höhe des Teils eingeben, **Kreuze brennen und einmessen**. Der Laser brennt ein
+Muster aus Kreuzen in diese Fläche, die Kamera findet sie im Bild. Je größer das Teil, desto genauer am
+Rand des Felds. Klappt es nicht, steht dort warum; nochmal auf einer frischen Stelle (auf alten Kreuzen
+fallen neue nicht auf). Danach das Teil herausnehmen. Vorher **Rotlicht zeigen**: das Rotlicht zeigt
+die eingegebene Fläche, so sieht man, ob die Kreuze auf dem Teil landen. Liegt es daneben, das Teil
+schieben oder die Größe ändern und noch einmal *Rotlicht zeigen*.
+
+**Mit Ausdruck einmessen** (ab 0.8.35, ohne zu brennen; *Station → Kamera → Mit Ausdruck einmessen*): das
+Messblatt drucken, **mit 100 %** (tatsächliche Größe, nicht „an Seite anpassen“). Mit dem Lineal
+nachmessen: der lange Maßstab muss genau 100 mm haben, der kurze 50 mm. Das Blatt flach in Fokushöhe in
+die Mitte legen, *Rotlicht zeigen* und das Blatt schieben, bis der rot gestrichelte Rahmen ungefähr
+unter dem Rotlicht liegt (auf 1–2 mm kommt es nicht an). Tür zu, **Einmessen**. Ist das Blatt nicht 1:1
+gedruckt, sagt das Portal es und misst nicht ein. Gemessen wird am Rotlicht, nicht am Strahl: sind die
+beiden in den Laser-Einstellungen gegeneinander verschoben, sind gebrannte Kreuze genauer. Danach das
+Blatt herausnehmen und das leere Feld aufnehmen.
 
 **Fokus prüfen** (eigener Knopf auf der Karte *Kamera*, hat mit dem Ausrichten nichts zu tun): die
 Kamera liest die beiden roten Fokuspunkte und zeigt groß an, wohin die Säule muss: **Kopf 2,4 mm ▲
@@ -414,7 +436,7 @@ the picture: the layout lies on the part, and the line below says how exactly. I
 reason is there. Once the part is moved the measurement no longer counts. After marking the camera takes a
 photo; it is kept with the job under *Attempts*.
 
-**Parts that are no plate** (pipes, condensate pots, round parts) are taught once per template, in the
+**Parts that are no plate** (pipes, condensate pots, round parts) are taught once per part type, in the
 *Align* window under **Teach a part**: 1. take the part out (the jig stays in), **Take the empty
 field**. 2. Put the part in, place the frame exactly with the arrows, **Teach the part**. 3. **Check**: put the
 part down as it says there (move it, turn it, the other way round), **Align and check**, and say whether the
@@ -422,8 +444,11 @@ marking sits right. If **No**: put the frame right and teach again. After that
 **Align automatically** finds every part of this template by its outline. If something else lies in
 the field the camera says so and moves nothing. A pipe looks the same turned by 180°: put the part in
 roughly as it was taught (turned by 45° at most). A part that fits one way only may lie any way round.
-Another part needs a template of its own and is taught there; plates are found by width and height without
-teaching. **Round parts with a handle** (orifice plates, blanks): **Teach on the handle** instead of *Teach
+Plates are found by width and height without teaching. **One part, several templates** (from 0.8.34): a part
+is taught once per **part type**, not per template. For each further template of the same part type: load
+its job, put the part in (anywhere), lay the red-light frame right on the part by hand and press **Keep
+this position as target**. The part need not be taught again. If the part is taught again later, the
+other templates keep their places on it. **Recognise the part** names the part type and its templates. **Round parts with a handle** (orifice plates, blanks): **Teach on the handle** instead of *Teach
 the part*, once for every size; the handle may point any way. Which part lies there? As soon as a part
 lies still and the red light is off, the picture zooms to it, outlines it in green and names it below
 (*Recognised: …*), also when it is another template's part. Nothing is moved until you press **Align
@@ -440,6 +465,23 @@ When there is too little to recognise on the table, the red light shows it: the 
 a few places in the field while aligning.
 *Camera on the laser head*: **focus first, then align** (its picture changes while the column moves),
 and take the empty field per template at focus height.
+
+**Calibrating the camera** (admin, once; again when the camera was mounted elsewhere): no job needed.
+Put a flat part (sheet, offcut, card) in the middle at focus height, close the door. *Station → Camera →
+Calibrate*, enter the part's width and height, **Burn crosses and calibrate**. The laser burns a pattern
+of crosses into that area and the camera finds them in the picture. The larger the part, the more
+accurate towards the edge of the field. If it fails, it says why; try again on a fresh spot (new crosses
+do not show on old ones). Take the part out afterwards. First **Show the red light**: it shows the
+entered area, so you see whether the crosses land on the part. If not, move the part or change the size
+and *Show the red light* again.
+
+**Calibrating with a printout** (from 0.8.35, nothing burnt; *Station → Camera → Calibrate with a printout*): print
+the sheet **at 100 %** (actual size, not "fit to page"). Measure with a ruler: the long ruler must be
+exactly 100 mm, the short one 50 mm. Lay the sheet flat at focus height in the middle, *Show the red
+light* and move the sheet until the dashed red frame lies roughly under the light (1–2 mm do not
+matter). Door shut, **Calibrate**. A sheet not printed 1:1 is noticed and refused. It measures the red
+light, not the beam: where the laser's settings shift one against the other, burnt crosses are more
+exact. Take the sheet out afterwards and take the empty field.
 
 **Check focus** (its own button on the *Camera* card; it has nothing to do with aligning): the camera
 reads the two red focus dots and shows in large letters where the column has to go: **Head 2.4 mm ▲

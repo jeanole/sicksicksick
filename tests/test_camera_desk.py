@@ -2,6 +2,7 @@
 light drawn into the pictures of a (here: drawn) real camera that shows none itself."""
 
 import re
+import time
 
 import pytest
 
@@ -129,15 +130,19 @@ def test_a_moved_camera_is_noticed_after_the_empty_field(desk):
     assert c.post("/api/camera/check-position").json()["moved"]
 
 
-def test_with_a_real_laser_the_sheet_is_neither_offered_nor_believed(desk, monkeypatch):
+def test_with_a_real_laser_the_desk_sheet_is_neither_offered_nor_believed(desk, monkeypatch):
     c, d, st = desk["client"], desk["desk"], desk["station"]
     d.sheet = True
     assert c.post("/api/camera/calibrate").status_code == 200
     monkeypatch.setattr(desk["ctl"].driver, "name", "ezcad")
     s = c.get("/api/camera").json()
     assert not s["desk"] and s["calibration"] is None
-    assert c.get("/api/camera/sheet").status_code == 409
+    page = c.get("/api/camera/sheet")               # the printed sheet for the red light, not the desk's
+    assert page.status_code == 200 and "Kamera-Einmessblatt" in page.text and "100 mm (cm)" in page.text
     img = np.full((720, 960, 3), 200, np.uint8)
+    end = time.monotonic() + 2.0                    # the light asks the laser every 50 ms, in a thread of its own
+    while st.desk_light(img) is not img and time.monotonic() < end:
+        time.sleep(0.05)
     assert st.desk_light(img) is img                # the pictures are left alone
     load_first(desk, c)
     assert "not calibrated yet" in c.post("/api/camera/measure").text

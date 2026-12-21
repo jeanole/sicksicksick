@@ -12,7 +12,7 @@ from laserportal.backend import vision as V  # noqa: E402
 from laserportal.backend.camera_scene import frame_corners  # noqa: E402
 from laserportal.backend.service import text_turn  # noqa: E402
 
-from test_camera import BOX, env, fixed_env, load_first, login  # noqa: E402,F401
+from test_camera import BOX, calibrated, env, fixed_env, load_first, login  # noqa: E402,F401
 
 
 def far(px, mm, scene):
@@ -28,7 +28,7 @@ def test_the_layout_is_drawn_where_the_laser_marks(fixed_env):
     sc.place_plate(50.0, 20.0, cx=9, cy=-6, angle=8)
     load_first(env, c)
     assert "not calibrated" in c.get("/api/camera/placement").text
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     c.post("/api/align", json={"dx": 12.0, "dy": -3.0, "angle": 20.0})
     r = c.get("/api/camera/placement").json()
     assert r["checked"] is None and r["part"] is None                   # computed only
@@ -51,7 +51,7 @@ def test_after_aligning_it_says_how_far_off_and_moving_ends_that(fixed_env):
     c = login(env["client"])
     sc.place_plate(50.0, 20.0, cx=9, cy=-6, angle=8)
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     assert c.post("/api/camera/auto-align").json()["ok"]
     r = c.get("/api/camera/placement").json()
     assert r["checked"]["ok"] and r["over_mm"] < 0.3
@@ -68,7 +68,7 @@ def test_a_run_of_several_plates_shows_each_with_its_own_values(fixed_env):
     env, sc = fixed_env, fixed_env["scene"]
     c = login(env["client"])
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     b = c.post("/api/batches", json={"refs": ["V1/10", "V1/20"], "template_id": env["template"]["id"]}).json()["batches"][0]
     assert c.post("/api/batches/%d/load" % b).status_code == 200
     c.post("/api/align", json={"dx": 2.0, "dy": 1.0, "angle": 5.0})
@@ -85,7 +85,7 @@ def test_it_goes_on_while_the_laser_marks(fixed_env):
     env = fixed_env
     c = login(env["client"])
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     st = env["ctl"].status()
     env["station"]._agent = lambda fn, *a: dict(st, state="Marking")
     assert env["station"].placement()["slots"]
@@ -118,7 +118,7 @@ def test_before_aligning_it_shows_where_the_plate_goes(fixed_env):
     c = login(env["client"])
     sc.place_plate(50.0, 20.0, cx=9, cy=-6, angle=8)
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     c.post("/api/align", json={"dx": 4.0, "dy": -3.0, "angle": 10.0})
     r = c.get("/api/camera/placement").json()
     mx, my = (BOX[0] + BOX[2]) / 2, (BOX[1] + BOX[3]) / 2
@@ -134,7 +134,7 @@ def test_a_measurement_counts_only_for_the_part_and_the_loading_it_was_made_of(f
     c = login(env["client"])
     sc.place_plate(50.0, 20.0, cx=9, cy=-6, angle=8)
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
 
     def checked():
         return c.get("/api/camera/placement").json()["checked"]
@@ -142,6 +142,7 @@ def test_a_measurement_counts_only_for_the_part_and_the_loading_it_was_made_of(f
     assert c.post("/api/camera/auto-align").json()["ok"]
     assert checked() and checked()                                      # the red light in the picture changes nothing
     sc.place_plate(50.0, 20.0, cx=-6, cy=4, angle=-12)
+    env["cam"].fresh(1)                                                 # a picture with the part where it lies now
     assert checked() is None                                            # another part, or moved
     assert c.post("/api/camera/auto-align").json()["ok"] and checked()
     a = env["ctl"].status()["job"]["align"]
@@ -157,7 +158,7 @@ def test_calibrating_takes_the_frame_s_middle_not_the_turning_point(fixed_env, m
     c = login(env["client"])
     monkeypatch.setattr(env["ctl"].driver, "layout_center", lambda: (3.0, 5.0))
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     h = np.array(env["station"].calibration()["h"])
     seen = V.to_mm(h, cv2.perspectiveTransform(np.array([[[0.0, 0.0]]]), np.array(env["scene"].m))[0])
     assert np.abs(seen).max() < 0.3, seen
@@ -173,7 +174,7 @@ def test_a_part_moved_a_little_or_taken_away_is_no_longer_measured(fixed_env, mo
             img, pts, (grey,) * 3 if colour == (188, 190, 186) else colour, *a))
     c = login(env["client"])
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     sc.place_plate(50.0, 20.0, cx=6, cy=-2, angle=8)
     r = c.post("/api/camera/auto-align")
     assert r.status_code == 200 and r.json()["ok"], r.text
@@ -199,7 +200,7 @@ def test_a_measurement_outlasts_a_knocked_camera(fixed_env):
     c = login(env["client"])
     sc.place_plate(50.0, 20.0, cx=9, cy=-6, angle=8)
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     assert c.post("/api/camera/auto-align").json()["ok"]
     r = c.get("/api/camera/placement").json()
     sc.bump_px, sc.bump_deg = (21.0, -13.0), 0.5
@@ -226,7 +227,7 @@ def test_a_part_put_there_is_found_without_a_button(fixed_env):
 
     env, sc, c = fixed_env, fixed_env["scene"], login(fixed_env["client"])
     plate_job = load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
 
     def looked(n=3):
         for _ in range(n):

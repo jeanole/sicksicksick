@@ -1001,6 +1001,10 @@ const DE_MESSAGES = [
   [/^(\S+) is not kept in versions\\$/, "$1 ist nicht in versions\\ aufbewahrt."],
   [/^camera: load a job first.*$/, "Kamera: zuerst einen Auftrag laden (der Laser muss „Geladen“ sein oder das Rotlicht zeigen)."],
   [/^camera: works for one plate per run so far.*$/, "Kamera: geht bisher nur mit einem Teil je Lauf; dieser Lauf hat mehrere."],
+  [/^camera: the red light's box is ([\d.]+) x ([\d.]+) mm on the sheet instead of (\d+) x (\d+) mm.*$/, "Kamera: der Rotlicht-Rahmen ist auf dem Blatt $1 × $2 mm groß statt $3 × $4 mm. Wurde das Blatt mit 100 % gedruckt? Maßstäbe nachmessen."],
+  [/^camera: the red light's half box is not where the whole one puts it \(([\d.]+) mm off\)$/, "Kamera: der halbe Rotlicht-Rahmen liegt $1 mm neben seinem Platz. Hat sich das Blatt bewegt? Noch einmal einmessen."],
+  [/^camera: the red light is not seen on the sheet.*$/, "Kamera: das Rotlicht ist auf dem Blatt nicht zu sehen. Liegt das Blatt unter dem Rotlicht-Rahmen?"],
+  [/^camera: the laser must be ready to show the red light \(it is (.+)\)$/, "Kamera: der Laser muss bereit sein, um das Rotlicht zu zeigen (er ist $1)."],
   [/^camera: only (\d+) of (\d+) markers of the calibration sheet are seen$/, "Kamera: nur $1 von $2 Marken des Messblatts zu sehen. Liegt es ganz im Bild, scharf und ohne Spiegelung?"],
   [/^camera: the markers seen do not fit together \(([\d.]+) mm off on average\).*$/, "Kamera: die Marken passen nicht zusammen (im Mittel $1 mm daneben). Liegt das Messblatt flach?"],
   [/^camera: calibrated from the sheet: take the empty field first.*$/, "Kamera: mit dem Messblatt eingemessen. Zuerst das leere Feld aufnehmen, ohne Messblatt."],
@@ -1027,10 +1031,20 @@ const DE_MESSAGES = [
   [/^camera: not calibrated yet.*$/, "Kamera: noch nicht eingemessen (Station → Kamera → Einmessen)."],
   [/^camera: the picture is (\d+) x (\d+) now but was (\d+) x (\d+) when calibrated.*$/, "Kamera: das Bild hat jetzt $1 × $2 Pixel, beim Einmessen waren es $3 × $4: neu einmessen."],
   [/^camera: another measurement is running$/, "Kamera: es läuft schon eine Messung."],
-  [/^camera: this layout fills the field.*$/, "Kamera: dieses Layout füllt das Feld, es lässt sich nicht verschieben: mit einem kleinen einmessen (Station → Testauftrag öffnen)."],
-  [/^camera: the red light was seen at only (\d+) of (\d+) places.*$/, "Kamera: das Rotlicht wurde nur an $1 von $2 Stellen gesehen. Ist das ganze Feld im Bild, und das Bild nicht zu hell?"],
-  [/^camera: the places seen do not fit together \(([\d.]+) mm off on average\).*$/, "Kamera: die gesehenen Stellen passen nicht zusammen (im Mittel $1 mm daneben). Hat sich etwas bewegt, oder spiegelt das Teil das Rotlicht?"],
+  [/^camera: the laser must be ready to burn the crosses \(it is (\S+)\)$/, "Kamera: der Laser muss bereit sein, um die Kreuze zu brennen (er ist $1)."],
+  [/^camera: the part for the crosses must be at least (\d+) x (\d+) mm$/, "Kamera: das Teil für die Kreuze muss mindestens $1 × $2 mm groß sein."],
+  [/^camera: (\d+) x (\d+) mm is larger than the field \((\d+) x (\d+) mm\)$/, "Kamera: $1 × $2 mm ist größer als das Feld ($3 × $4 mm)."],
+  [/^camera: the crosses were not burnt to the end \((.*)\)$/, "Kamera: die Kreuze wurden nicht zu Ende gebrannt ($1). Nicht eingemessen."],
+  [/^camera: only (\d+) of the (\d+) burnt crosses were found.*$/, "Kamera: nur $1 der $2 gebrannten Kreuze gefunden. Sind sie im Bild, und sieht man sie auf diesem Teil? Sonst mehr Leistung, ein anderes Teil oder eine frische Stelle nehmen."],
+  [/^camera: only (\d+) burnt crosses seen, of (\d+)$/, "Kamera: nur $1 von $2 gebrannten Kreuzen gesehen. Sieht man sie auf diesem Teil? Auf schon beschrifteten Stellen fallen neue Kreuze nicht auf: eine frische Stelle nehmen."],
+  [/^camera: the burnt crosses do not make up the target.*$/, "Kamera: die gebrannten Kreuze ergeben das Muster nicht: die Eckkreuze oder das Zusatzkreuz oben links sind nicht zu sehen (verdeckt, nicht im Bild oder zu schwach)."],
+  [/^camera: the picture changed all over, not only where the crosses were burnt.*$/, "Kamera: das Bild hat sich überall geändert, nicht nur bei den Kreuzen (Licht oder Teil bewegt?). Nochmal auf einer frischen Stelle."],
+  [/^camera: the crosses seen do not fit together \(([\d.]+) mm off on average\).*$/, "Kamera: die gesehenen Kreuze passen nicht zusammen (im Mittel $1 mm daneben). Hat sich etwas bewegt, oder liegt das Teil nicht flach?"],
   [/^camera: template (.+) has no plate size.*$/, "Kamera: Vorlage $1 hat keine Plattengröße (Vorlagen, Schritt 3) und kein eingelerntes Teil (Ausrichten → Teil einlernen)."],
+  [/^camera: part (.+) is taught, but template (.+) has no place on it yet: .*$/, "Kamera: Teil $1 ist eingelernt, aber für Vorlage $2 ist darauf noch keine Lage gemerkt: Rotlicht-Rahmen von Hand auf dem Teil ausrichten und „Lage als Soll merken“."],
+  [/^camera: this is part (.+), but template (.+) has no place on it yet: .*$/, "Erkannt: Teil $1. Für Vorlage $2 ist darauf noch keine Lage gemerkt: Rotlicht-Rahmen von Hand auf dem Teil ausrichten und „Lage als Soll merken“."],
+  [/^camera: this is part (.+) \(templates (.+)\), but (.+) is loaded$/, "Erkannt: Teil $1 (Vorlagen $2). Geladen ist aber $3."],
+  [/^camera: what lies in the field does not look like part (.+) \(outlines ([\d.]+) mm apart, (\d+) % of its area\).*$/, "Kamera: was im Feld liegt, sieht nicht aus wie Teil $1 (Umrisse $2 mm auseinander, $3 % seiner Fläche). Ist es das richtige Teil, mit derselben Seite nach oben? Ist das Teil selbst anders als eingelernt: „Teil einlernen“ lernt es neu, die Lagen der anderen Vorlagen bleiben."],
   [/^camera: this is the part of template (.+), but (.+) is loaded$/, "Erkannt: Teil der Vorlage $1. Geladen ist aber $2."],
   [/^camera: what lies in the field does not look like the part taught for template (.+) \(outlines ([\d.]+) mm apart, (\d+) % of its area\).*$/, "Kamera: was im Feld liegt, sieht nicht aus wie das für Vorlage $1 eingelernte Teil (Umrisse $2 mm auseinander, $3 % seiner Fläche). Ist es das richtige Teil, mit derselben Seite nach oben, und steht der Kopf auf Fokushöhe?"],
   [/^camera: no picture of the empty field for template (.+) yet.*$/, "Kamera: für Vorlage $1 gibt es noch kein Bild des leeren Felds (Ausrichten → Teil einlernen, Schritt 1)."],
@@ -2250,9 +2264,22 @@ Object.assign(T.de, {
   camTaught: "Soll für Vorlage {t} gemerkt (X {x} mm, Y {y} mm, {a}° zur Teilmitte).",
   camLegend: "grün: Teil · gestrichelt: Soll des Rahmens · rot: Rahmen",
   camCal: "Einmessen", camCalTitle: "Kamera einmessen",
-  camCalAsk: "Der Rotlicht-Rahmen des geladenen Auftrags wandert an neun Stellen durch das Feld; die Kamera merkt sich, wo sie ihn sieht. Es wird nichts gelasert. Vorher: einen Auftrag mit einem Teil laden (z. B. Testauftrag), ein flaches Teil in Fokushöhe einlegen, Tür schließen. Dauert etwa 15 Sekunden.",
-  camCalDone: "Eingemessen: {n} Stellen, im Mittel {rms} mm genau, 1 Pixel = {px} mm.",
-  camCalInfo: "Eingemessen am {at} von {by} mit Vorlage {t}: {n} Stellen, im Mittel {rms} mm (größte Abweichung {max} mm), 1 Pixel = {px} mm.",
+  camCalAsk: "Der Laser brennt ein Muster aus Kreuzen in die Mitte des Felds, die Kamera sucht sie im Bild. Kein Auftrag nötig: immer dasselbe Muster für dieselbe Größe. Vorher: ein flaches Teil (Blech, Reststück, Karton) mittig in Fokushöhe einlegen, Tür schließen. Größe des Teils eingeben: das Muster bleibt darin. Je größer, desto genauer am Rand des Felds.",
+  camCalW: "Breite (mm)", camCalH: "Höhe (mm)", camCalBurn: "Kreuze brennen und einmessen",
+  camCalLight: "Rotlicht zeigen",
+  camCalLit: "Das Rotlicht zeigt jetzt die {w} × {h} mm, in die gebrannt wird. Liegt das Teil darunter? Dann brennen. Größe geändert: noch einmal „Rotlicht zeigen“.",
+  camPrBtn: "Mit Ausdruck einmessen", camPrTitle: "Kamera mit Ausdruck einmessen",
+  camPr1: "Messblatt mit 100 % drucken (tatsächliche Größe). Nachmessen: der lange Maßstab muss 100 mm, der kurze 50 mm haben.",
+  camPr2: "Blatt flach in Fokushöhe in die Mitte legen. Rotlicht zeigen und das Blatt so schieben, dass der gestrichelte Rahmen ungefähr unter dem Rotlicht liegt (auf 1–2 mm kommt es nicht an).",
+  camPr3: "Tür zu, Hände weg, dann „Einmessen“: die Kamera liest die Marken und wo das Rotlicht auf dem Blatt liegt.",
+  camPrNote: "Gemessen wird am Rotlicht, nicht am Strahl. Sind die beiden in den Laser-Einstellungen gegeneinander verschoben, ist das Einmessen mit gebrannten Kreuzen genauer. Danach: Blatt raus und das leere Feld aufnehmen (Ausrichten → Teil einlernen).",
+  camPrGo: "Einmessen", camPrLit: "Das Rotlicht zeigt den Rahmen des Blatts.",
+  camPrDone: "Mit dem Ausdruck eingemessen: {n} Marken, im Mittel {rms} mm genau, 1 Pixel = {px} mm, Druck {s} %. Das Blatt kann raus.",
+  camPrInfo: "Eingemessen am {at} von {by} mit dem Ausdruck und dem Rotlicht: {n} Marken, im Mittel {rms} mm (größte Abweichung {max} mm), Druck {s} %, 1 Pixel = {px} mm.",
+  camCalSize: "{nx} × {ny} Kreuze, etwa {p} mm auseinander. Feld: {fw} × {fh} mm, mindestens 20 × 20 mm.",
+  camCalDone: "Eingemessen: {n} Kreuze, im Mittel {rms} mm genau, 1 Pixel = {px} mm. Das Teil mit den Kreuzen kann raus.",
+  camCalInfo: "Eingemessen am {at} von {by} mit {w} × {h} mm Kreuzen: {n} gefunden, im Mittel {rms} mm (größte Abweichung {max} mm), 1 Pixel = {px} mm.",
+  camCalInfoOld: "Eingemessen am {at} von {by} mit dem Rotlicht (Vorlage {t}): {n} Stellen, im Mittel {rms} mm. Besser neu einmessen: mit gebrannten Kreuzen.",
   camCalNone: "Noch nicht eingemessen: Livebild geht, Messen und Ausrichten nicht.",
   camSheet: "Messblatt drucken", camSheetAsk: "Test ohne Laser: das gedruckte Messblatt flach in die Mitte des Kamerabildes legen, alle Marken sichtbar. Das Lineal auf dem Blatt muss genau 100 mm lang sein. Danach das Blatt wegnehmen; die Kamera darf sich nicht mehr bewegen.",
   camSheetDone: "Mit dem Messblatt eingemessen: {n} Marken, im Mittel {rms} mm genau, 1 Pixel = {px} mm.",
@@ -2272,10 +2299,16 @@ Object.assign(T.de, {
   ckAsk: "Sitzt die Markierung richtig auf dem Teil?", ckYes: "Ja", ckNo: "Nein", ckSame: "Zu nah an einer früheren Lage.",
   ckOff: "Nicht genau genug ausgerichtet: noch einmal.", ckWrong: "Rahmen mit den Pfeilen richtig hinlegen, dann neu einlernen.",
   ckDone: "In {n} Lagen geprüft.", camWhich: "Teil erkennen",
-  camIs: "Erkannt: {t}.", camWhichIs: "Erkannt: Teil der Vorlage {t}.", camWhichOther: "Geladen ist aber {t}.",
+  camIs: "Erkannt: {t}.", camIsPart: "Erkannt: Teil {p}.", camWhichIsPart: "Erkannt: Teil {p} (Vorlagen {ts}).",
+  camPlaceDone: "Lage für Vorlage {t} auf Teil {p} gemerkt: das Teil selbst ist schon eingelernt.",
+  camForPart: "Das Teil gilt für alle Vorlagen des Teiletyps {p}: dort nur noch die Lage merken.",
+  camStPart: "Teil {p}: eingelernt am {at} von {by}, für die Vorlagen {ts}.",
+  camStPartKnown: "Teil {p} ist schon eingelernt: Rahmen von Hand ausrichten und „Lage als Soll merken“ – das Teil muss nicht neu eingelernt werden.",
+  camWhichIs: "Erkannt: Teil der Vorlage {t}.", camWhichOther: "Geladen ist aber {t}.",
   camWhichNone: "Keines der eingelernten Teile.", camWhichUnsure: "Nicht eindeutig: passt zu {a}.",
   camAlike: "Achtung: sieht aus wie das Teil von {a}.",
   camTeachBox: "Teil einlernen (Rohre, Behälter, runde Teile …)",
+  camTeachNeedsCal: "Erst die Kamera einmessen (Station → Kamera → Einmessen), dann geht es hier weiter. Rechteckige Schilder brauchen kein Einlernen: Plattengröße in der Vorlage eintragen (Vorlagen, Schritt 3).",
   camTeachWhy: "Für Teile, die keine Platte mit bekannter Größe sind: einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Danach findet die Kamera jedes Teil dieser Vorlage an seinem Umriss. Vorher den Fokus einstellen: sitzt die Kamera am Laserkopf, ändert sich ihr Bild mit der Höhe.",
   camTeachWhyFixed: "Für Teile, die keine Platte mit bekannter Größe sind: einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Danach findet die Kamera jedes Teil dieser Vorlage an seinem Umriss. Die Kamera ist fest: das leere Feld gilt für alle Vorlagen ohne eigenes (gleiche Vorrichtung), Platten werden ebenfalls daran gefunden.",
   camTeach1: "Teil herausnehmen (die Vorrichtung bleibt drin), Tür zu.", camEmpty: "Leeres Feld aufnehmen",
@@ -2294,7 +2327,7 @@ Object.assign(T.de, {
   camStEmpty: "Leeres Feld: aufgenommen am {at}.", camStNoEmpty: "Leeres Feld: noch nicht aufgenommen.", camStNoJob: "Kein Auftrag geladen.",
   demoHand: "Demo (was man an der Maschine von Hand tut):", demoOut: "Teil herausnehmen", demoIn: "Teil einlegen",
   demoNext: "Nächstes Teil", demoShape: "Andere Teileform", demoUp: "Säule ▲", demoDown: "Säule ▼",
-  demoGaugeOn: "Endmaß auflegen", demoGaugeOff: "Endmaß wegnehmen",
+  demoGaugeOn: "Endmaß auflegen", demoGaugeOff: "Endmaß wegnehmen", demoSheetIn: "Messblatt hinlegen", demoSheetOut: "Messblatt wegnehmen",
   focBtn: "Fokus prüfen", focTitle: "Fokus prüfen",
   focHint: "Die Kamera liest die beiden roten Fokuspunkte: auf der Oberfläche treffen sie sich genau im Fokusabstand. Die Säule mit ihrem Schalter fahren, bis hier „Im Fokus“ steht. Das Portal bewegt nichts.",
   focOk: "✔ Im Fokus", focUp: "Kopf {mm} mm ▲ hoch", focDown: "Kopf {mm} mm ▼ runter", focAbout: "etwa {mm} mm neben dem Fokus",
@@ -2344,9 +2377,22 @@ Object.assign(T.en, {
   camTaught: "Target kept for template {t} (X {x} mm, Y {y} mm, {a}° from the part's centre).",
   camLegend: "green: part · dashed: where the frame belongs · red: frame",
   camCal: "Calibrate", camCalTitle: "Calibrate the camera",
-  camCalAsk: "The red-light frame of the loaded job moves to nine places of the field; the camera notes where it sees it. Nothing is lasered. Before: load a job for one part (e.g. the test job), put a flat part in at focus height, close the door. Takes about 15 seconds.",
-  camCalDone: "Calibrated: {n} places, {rms} mm on average, 1 pixel = {px} mm.",
-  camCalInfo: "Calibrated on {at} by {by} with template {t}: {n} places, {rms} mm on average (largest {max} mm), 1 pixel = {px} mm.",
+  camCalAsk: "The laser burns a pattern of crosses into the middle of the field and the camera finds them in the picture. No job needed: the same size always gives the same pattern. Before: put a flat part (sheet, offcut, card) in the middle at focus height, close the door. Enter the part's size: the pattern stays inside it. The larger, the more accurate towards the edge of the field.",
+  camCalLight: "Show the red light",
+  camCalLit: "The red light now shows the {w} × {h} mm the crosses are burnt in. Does the part lie under it? Then burn. Changed the size: “Show the red light” again.",
+  camPrBtn: "Calibrate with a printout", camPrTitle: "Calibrate the camera with a printout",
+  camPr1: "Print the sheet at 100 % (actual size). Measure: the long ruler must be 100 mm, the short one 50 mm.",
+  camPr2: "Lay the sheet flat at focus height in the middle. Show the red light and move the sheet so that the dashed frame lies roughly under it (1–2 mm do not matter).",
+  camPr3: "Door shut, hands off, then “Calibrate”: the camera reads the markers and where the red light lies on the sheet.",
+  camPrNote: "The red light is measured, not the beam. Where the laser's settings shift one against the other, calibrating with burnt crosses is more exact. Afterwards: take the sheet out and take the empty field (Align → Teach a part).",
+  camPrGo: "Calibrate", camPrLit: "The red light shows the sheet's frame.",
+  camPrDone: "Calibrated with the printout: {n} markers, {rms} mm on average, 1 pixel = {px} mm, printed at {s} %. The sheet can come out.",
+  camPrInfo: "Calibrated on {at} by {by} with the printout and the red light: {n} markers, {rms} mm on average (largest {max} mm), printed at {s} %, 1 pixel = {px} mm.",
+  camCalW: "Width (mm)", camCalH: "Height (mm)", camCalBurn: "Burn crosses and calibrate",
+  camCalSize: "{nx} × {ny} crosses, about {p} mm apart. Field: {fw} × {fh} mm, at least 20 × 20 mm.",
+  camCalDone: "Calibrated: {n} crosses, {rms} mm on average, 1 pixel = {px} mm. The part with the crosses can come out.",
+  camCalInfo: "Calibrated on {at} by {by} with {w} × {h} mm of crosses: {n} found, {rms} mm on average (largest {max} mm), 1 pixel = {px} mm.",
+  camCalInfoOld: "Calibrated on {at} by {by} with the red light (template {t}): {n} places, {rms} mm on average. Better calibrate again: with burnt crosses.",
   camCalNone: "Not calibrated yet: the live picture works, measuring and aligning do not.",
   camSheet: "Print the sheet", camSheetAsk: "Test without a laser: lay the printed sheet flat in the middle of the camera picture, all markers visible. The ruler on it must be exactly 100 mm long. Take the sheet away afterwards; the camera must not move any more.",
   camSheetDone: "Calibrated with the sheet: {n} markers, {rms} mm on average, 1 pixel = {px} mm.",
@@ -2366,10 +2412,16 @@ Object.assign(T.en, {
   ckAsk: "Does the marking sit right on the part?", ckYes: "Yes", ckNo: "No", ckSame: "Too close to an earlier place.",
   ckOff: "Not aligned closely enough: once more.", ckWrong: "Put the frame right with the arrows, then teach again.",
   ckDone: "Checked in {n} places.", camWhich: "Recognise the part",
-  camIs: "Recognised: {t}.", camWhichIs: "Recognised: the part of template {t}.", camWhichOther: "But {t} is loaded.",
+  camIs: "Recognised: {t}.", camIsPart: "Recognised: part {p}.", camWhichIsPart: "Recognised: part {p} (templates {ts}).",
+  camPlaceDone: "Position kept for template {t} on part {p}: the part itself is already taught.",
+  camForPart: "The part holds for every template of part type {p}: there only keep the position.",
+  camStPart: "Part {p}: taught on {at} by {by}, for templates {ts}.",
+  camStPartKnown: "Part {p} is already taught: align the frame by hand and “Keep this position as target” – the part need not be taught again.",
+  camWhichIs: "Recognised: the part of template {t}.", camWhichOther: "But {t} is loaded.",
   camWhichNone: "None of the taught parts.", camWhichUnsure: "Not clear: it fits {a}.",
   camAlike: "Careful: it looks like the part of {a}.",
   camTeachBox: "Teach a part (pipes, vessels, round parts …)",
+  camTeachNeedsCal: "Calibrate the camera first (Station → Camera → Calibrate), then carry on here. Rectangular plates need no teaching: enter the plate size in the template (Templates, step 3).",
   camTeachWhy: "For parts that are no plate of a known size: show once what the part looks like and where the frame belongs. After that the camera finds every part of this template by its outline. Set the focus first: with the camera on the laser head its picture changes with the height.",
   camTeachWhyFixed: "For parts that are no plate of a known size: show once what the part looks like and where the frame belongs. After that the camera finds every part of this template by its outline. The camera is fixed: the empty field serves every template without one of its own (same jig), and plates are found against it too.",
   camTeach1: "Take the part out (the jig stays in), close the door.", camEmpty: "Take the empty field",
@@ -2388,7 +2440,7 @@ Object.assign(T.en, {
   camStEmpty: "Empty field: taken on {at}.", camStNoEmpty: "Empty field: not taken yet.", camStNoJob: "No job loaded.",
   demoHand: "Demo (what is done by hand on the machine):", demoOut: "Take the part out", demoIn: "Put the part in",
   demoNext: "Next part", demoShape: "Another kind of part", demoUp: "Column ▲", demoDown: "Column ▼",
-  demoGaugeOn: "Lay the gauge on", demoGaugeOff: "Take the gauge off",
+  demoGaugeOn: "Lay the gauge on", demoGaugeOff: "Take the gauge off", demoSheetIn: "Lay the sheet in", demoSheetOut: "Take the sheet out",
   focBtn: "Check focus", focTitle: "Check focus",
   focHint: "The camera reads the two red focus dots: on the surface they meet exactly at the focus distance. Move the column with its switch until this says “In focus”. The portal moves nothing.",
   focOk: "✔ In focus", focUp: "Head {mm} mm ▲ up", focDown: "Head {mm} mm ▼ down", focAbout: "about {mm} mm from focus",
@@ -2430,6 +2482,7 @@ async function loadCam() {
 }
 const fmt2 = (v) => Number(v).toLocaleString(lang === "de" ? "de-DE" : "en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmt1 = (v) => Number(v).toLocaleString(lang === "de" ? "de-DE" : "en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const fmt0 = (v) => Number(v).toLocaleString(lang === "de" ? "de-DE" : "en-GB", { maximumFractionDigits: 0 });
 
 // One live picture: the stream, the measurement drawn over it, a line of text under it.
 function camViewEl() {
@@ -2554,7 +2607,8 @@ const placeInner = (p) => `<image href="data:image/jpeg;base64,${p.jpg}" x="${p.
 // Which taught part was found, in front of what else is said of a measurement; "" for a plate.
 const camOtherPart = (m) => !!(m && m.recognised && m.recognised !== m.template);
 const camIsText = (m) => !m || !m.recognised ? ""
-  : (camOtherPart(m) ? camWhichText({ template: m.recognised, loaded: m.template }) : tf("camIs", { t: m.recognised })) + " ";
+  : (camOtherPart(m) ? camWhichText({ template: m.recognised, part: m.recognised_part, loaded: m.template })
+    : m.recognised_part ? tf("camIsPart", { p: m.recognised_part }) : tf("camIs", { t: m.recognised })) + " ";
 function placeNote(p) {
   if (p.over_mm > 0.3) return [camIsText(p) + tf("placeOver", { mm: fmt1(p.over_mm) }), "bad"];
   if (!p.checked && camOtherPart(p)) return [camIsText(p).trim(), "bad"];
@@ -2667,7 +2721,10 @@ function camFocusWarnText(m) {
 function camWhichText(w) {
   if (w.unsure) return tf("camWhichUnsure", { a: w.alike.join(", ") });
   if (!w.template) return t("camWhichNone");
-  return tf("camWhichIs", { t: w.template }) + (w.loaded && w.loaded !== w.template ? " " + tf("camWhichOther", { t: w.loaded }) : "");
+  const ts = w.templates || [w.template];
+  const other = w.loaded && w.loaded !== w.template && !ts.includes(w.loaded);
+  return (w.part ? tf("camWhichIsPart", { p: w.part, ts: (w.templates && w.templates.length ? w.templates : [w.template]).join(", ") })
+    : tf("camWhichIs", { t: w.template })) + (other ? " " + tf("camWhichOther", { t: w.loaded }) : "");
 }
 
 // The camera's part of the alignment window: live picture, and the three things it can do.
@@ -2689,12 +2746,14 @@ function camAlignHtml() {
         <li id="camCheck" role="status"></li></ol>
       <div class="row camrow"><button type="button" id="camWhich" class="small">${t("camWhich")}</button>
         <button type="button" id="camUnteach" class="small">${t("camUnteach")}</button></div>
-      ${demoHandHtml(["part", "next_part", "next_shape"])}</details>` : ""}</div>`;
+      ${demoHandHtml(["part", "next_part", "next_shape"])}</details>`
+    : `<details class="camteach"><summary>${t("camTeachBox")}</summary><p class="muted small-text">${t("camTeachNeedsCal")}</p></details>`}</div>`;
 }
 // The demo's drawn camera has no hands: buttons for what the operator does on the machine.
 function demoHandHtml(which) {
   if (!cam || !cam.mock || !stationOp()) return "";
   const m = cam.mock, label = { part: m.part_in ? t("demoOut") : t("demoIn"), next_part: t("demoNext"), next_shape: t("demoShape"),
+    sheet: m.sheet ? t("demoSheetOut") : t("demoSheetIn"),
     up: t("demoUp"), down: t("demoDown"), gauge: m.gauge ? t("demoGaugeOff") : t("demoGaugeOn") };
   return `<div class="row camrow demohand"><span class="muted small-text">${t("demoHand")}</span>
     ${which.map((w) => `<button type="button" class="small" data-demo="${w}">${label[w]}</button>`).join("")}</div>`;
@@ -2733,9 +2792,12 @@ function bindCamAlign() {
   });
   $("#camAuto").onclick = act("/api/camera/auto-align");
   $("#camMeasure").onclick = act("/api/camera/measure");
-  const taught = (r) => toast((r.alike && r.alike.length ? tf("camAlike", { a: r.alike.join(", ") }) + " " : "") + (r.target.kind === "handle" ? tf("camHandleDone", { t: r.template, w: fmt1(r.target.width_mm), d: fmt1(r.target.disc_mm) })
+  const taught = (r) => toast((r.alike && r.alike.length ? tf("camAlike", { a: r.alike.join(", ") }) + " " : "")
+    + (r.place_only ? tf("camPlaceDone", { t: r.template, p: r.part_type })
+    : r.target.kind === "handle" ? tf("camHandleDone", { t: r.template, w: fmt1(r.target.width_mm), d: fmt1(r.target.disc_mm) })
     : r.target.kind === "shape" ? tf("camShapeDone", { t: r.template, n: r.target.points, a: fmt1(r.target.area_mm2 / 100) })
-    : tf("camTaught", { t: r.template, x: fmtSigned(r.target.ox, 2), y: fmtSigned(r.target.oy, 2), a: fmtSigned(r.target.angle, 2) })), 7000);
+    : tf("camTaught", { t: r.template, x: fmtSigned(r.target.ox, 2), y: fmtSigned(r.target.oy, 2), a: fmtSigned(r.target.angle, 2) }))
+    + (r.part_type && !r.place_only ? " " + tf("camForPart", { p: r.part_type }) : ""), 9000);
   // What was taught for the loaded job's template, under "Teach a part".
   let teaching = null;
   // Step 3: the part is put down differently, aligned onto, and the operator says whether it is right.
@@ -2784,7 +2846,11 @@ function bindCamAlign() {
       : g && g.kind === "handle" ? tf("camStHandle", { at: fmtTime(g.at), by: g.by })
       : g && g.kind === "shape" ? tf("camStShape", { at: fmtTime(g.at), by: g.by, n: g.points, a: fmt1(g.area_mm2 / 100) })
       : !p ? t("camStNoPlate") : g ? tf("camStPlate", { w: p[0], h: p[1], at: fmtTime(g.at), by: g.by }) : tf("camStNone", { w: p[0], h: p[1] });
-    el.textContent = first + " " + (!teaching.template ? "" : !e ? t("camStNoEmpty")
+    const pt = teaching.part_type, pp = teaching.part;
+    const partSay = !teaching.template || !pt || !pp ? ""
+      : teaching.linked ? tf("camStPart", { p: pt, at: fmtTime(pp.at), by: pp.by, ts: teaching.templates.join(", ") }) + " "
+      : tf("camStPartKnown", { p: pt }) + " ";
+    el.textContent = partSay + first + " " + (!teaching.template ? "" : !e ? t("camStNoEmpty")
       : e.shared ? tf("camStEmptyShared", { at: fmtTime(e.at), t: e.from || "?" }) : tf("camStEmpty", { at: fmtTime(e.at) }));
     $("#camShape").disabled = $("#camHandle").disabled = !e;
     $("#camUnteach").disabled = !g && !e;
@@ -2818,7 +2884,7 @@ function bindCamAlign() {
       try {
         const w = await api("POST", "/api/camera/recognise");
         r.textContent = camWhichText(w);
-        r.className = "camresult " + (w.template && (!w.loaded || w.loaded === w.template) ? "good" : "warnish");
+        r.className = "camresult " + (w.template && (!w.loaded || w.loaded === w.template || (w.templates || []).includes(w.loaded)) ? "good" : "warnish");
       } catch (e) { r.textContent = ""; throw e; }
     });
     $("#camUnteach").onclick = run(async () => {
@@ -2943,6 +3009,72 @@ function camPosText(p) {
   return p.moved ? tf("camPosMoved", { px: fmt1(p.px), mm: fmt1(p.mm), at }) : p.sure ? tf("camPosOk", { at }) : tf("camPosUnsure", { at });
 }
 
+// Calibrating: the size of the part the crosses are burnt on (the last one's to begin with). The
+// crosses for a size: as common/target.py lays them out, to say how many there will be.
+const TARGET = { pitch: 18, minN: 3, maxN: 7, min: 20 };
+function targetCount(mm) { return Math.max(TARGET.minN, Math.min(TARGET.maxN, Math.round(mm / TARGET.pitch) + 1)); }
+function askCalSize() {
+  const d = $("#dlg");
+  if (d.open) return Promise.resolve(null);
+  const [w0, h0] = cam.target_size || [60, 60], [fw, fh] = cam.field || [0, 0];
+  d.innerHTML = `<form method="dialog"><h2>${esc(t("camCalTitle"))}</h2><p>${esc(t("camCalAsk"))}</p>
+    <div class="row"><label>${esc(t("camCalW"))} <input id="calW" type="number" min="${TARGET.min}" max="${fw || ""}" step="1" value="${esc(String(w0))}" required></label>
+      <label>${esc(t("camCalH"))} <input id="calH" type="number" min="${TARGET.min}" max="${fh || ""}" step="1" value="${esc(String(h0))}" required></label></div>
+    <p class="muted small-text" id="calHint"></p><p class="small-text" id="calLit" role="status"></p>
+    <div class="row"><button value="" formnovalidate>${esc(t("cancel"))}</button>
+      <button type="button" id="calLight">${esc(t("camCalLight"))}</button>
+      <button value="ok" class="primary">${esc(t("camCalBurn"))}</button></div></form>`;
+  let lit = false;
+  $("#calLight").onclick = run(async () => {
+    const w = +$("#calW").value, h = +$("#calH").value;
+    await api("POST", "/api/camera/calibrate/light", { which: "target", width_mm: w, height_mm: h });
+    lit = true;
+    $("#calLit").textContent = tf("camCalLit", { w: fmt0(w), h: fmt0(h) });
+  });
+  const hint = () => {
+    const w = +$("#calW").value, h = +$("#calH").value;
+    const nx = targetCount(w), ny = targetCount(h), p = Math.round(Math.min(w / (nx - 1), h / (ny - 1)));
+    $("#calHint").textContent = tf("camCalSize", { nx, ny, p: w && h ? p : "–", fw: fmt0(fw), fh: fmt0(fh) });
+  };
+  $("#calW").oninput = $("#calH").oninput = hint;
+  hint();
+  return new Promise((resolve) => {
+    d.onclose = () => {
+      if (!d.returnValue && lit) api("POST", "/api/preview/stop").catch(() => {});   // cancelled: the red light off again
+      resolve(d.returnValue ? { width_mm: +$("#calW").value, height_mm: +$("#calH").value } : null);
+    };
+    d.returnValue = "";
+    d.showModal();
+    $("#calW").focus();
+  });
+}
+
+// Calibrating from the printed sheet: print it, lay it under the red light's box, calibrate.
+function askPrinted() {
+  const d = $("#dlg");
+  if (d.open) return Promise.resolve(false);
+  d.innerHTML = `<form method="dialog"><h2>${esc(t("camPrTitle"))}</h2>
+    <ol class="small-text"><li>${esc(t("camPr1"))} <a class="btn small" href="/api/camera/sheet" target="_blank" rel="noopener">${esc(t("camSheet"))}</a></li>
+      <li>${esc(t("camPr2"))} <button type="button" id="prLight" class="small">${esc(t("camCalLight"))}</button></li>
+      <li>${esc(t("camPr3"))}</li></ol>
+    <p class="small-text" id="prLit" role="status"></p><p class="muted small-text">${esc(t("camPrNote"))}</p>
+    <div class="row"><button value="" formnovalidate>${esc(t("cancel"))}</button><button value="ok" class="primary">${esc(t("camPrGo"))}</button></div></form>`;
+  let lit = false;
+  $("#prLight").onclick = run(async () => {
+    await api("POST", "/api/camera/calibrate/light", { which: "sheet" });
+    lit = true;
+    $("#prLit").textContent = t("camPrLit");
+  });
+  return new Promise((resolve) => {
+    d.onclose = () => {
+      if (!d.returnValue && lit) api("POST", "/api/preview/stop").catch(() => {});
+      resolve(!!d.returnValue);
+    };
+    d.returnValue = "";
+    d.showModal();
+  });
+}
+
 // Station screen: the camera's card. The live picture is made once; the texts around it are redrawn.
 function camStationCard(station) {
   const box = $("#camBox");
@@ -2959,7 +3091,9 @@ function camStationCard(station) {
       if (!view) { view = camViewEl(); $("#camLive").appendChild(view); camStart(view); }
       const k = cam.calibration;
       $("#camInfo").innerHTML = `<p class="${k && cam.calibration_fits !== false ? "" : "warn"}">${!k ? t("camCalNone") : cam.calibration_fits === false ? t("camCalOld")
-          : esc(tf(k.sheet ? "camSheetInfo" : "camCalInfo", { at: fmtTime(k.at), by: k.by, t: k.template, n: k.points_used, rms: fmt2(k.rms_mm), max: fmt2(k.max_mm), px: fmt2(k.mm_per_px) }))}</p>
+          : esc(tf(k.sheet ? "camSheetInfo" : k.printed ? "camPrInfo" : k.burnt ? "camCalInfo" : "camCalInfoOld", { at: fmtTime(k.at), by: k.by, t: k.template, n: k.points_used, rms: fmt2(k.rms_mm), max: fmt2(k.max_mm), px: fmt2(k.mm_per_px),
+            w: k.burnt ? fmt0(k.burnt.width) : "", h: k.burnt ? fmt0(k.burnt.height) : "",
+            s: k.printed ? fmt1(k.printed.scale * 100) : "" }))}</p>
         ${cam.tolerance ? `<p class="muted small-text">${tf("camTol", { mm: fmt2(cam.tolerance.mm), deg: fmt2(cam.tolerance.deg) })}</p>` : ""}
         <p class="muted small-text">${t(cam.mount === "head" ? "camMountHead" : "camMountHousing")}</p>
         ${cam.mount !== "head" && k ? `<p id="camPos">${esc(camPosText(cam.position))}</p>
@@ -2967,11 +3101,14 @@ function camStationCard(station) {
         <p>${esc(focusInfoText(cam.focus, cam.tolerance ? cam.tolerance.focus_mm : 0.5))}</p>
         <div class="row" style="margin-bottom:12px"><button id="camFocus">${t("focBtn")}${isAdmin() && station ? " / " + t("focTeach") : ""}</button></div>
         ${isAdmin() ? `<div class="row"><button id="camCal" class="primary" ${station ? "" : "disabled"}>${t("camCal")}</button>
-          ${cam.desk ? `<a class="btn small" href="/api/camera/sheet" target="_blank" rel="noopener">${t("camSheet")}</a>` : ""}
+          ${cam.desk ? `<a class="btn small" href="/api/camera/sheet" target="_blank" rel="noopener">${t("camSheet")}</a>`
+            : `<button id="camCalPr" ${station ? "" : "disabled"}>${t("camPrBtn")}</button>`}
           ${k ? `<button id="camForget" class="small" ${station ? "" : "disabled"}>${t("camForget")}</button>` : ""}
           ${station ? "" : `<span class="muted small-text">${t("onlyStationHere")}</span>`}</div>
+          ${station ? demoHandHtml(["sheet"]) : ""}
           <details class="camteach" id="camPics"><summary>${t("camPics")}</summary><div id="camPicList" class="small-text">…</div></details>` : ""}`;
       camDraw(view);
+      bindDemoHand($("#camInfo"), ["sheet"]);
       if ($("#camPics")) $("#camPics").addEventListener("toggle", run(async () => {
         if (!$("#camPics").open) return;
         const r = await api("GET", "/api/camera/pictures"), shown = r.files.slice(0, 40);
@@ -2987,10 +3124,20 @@ function camStationCard(station) {
         : `<p class="muted">${t("camProbeNone")}</p>`;
     });
     if ($("#camCal")) $("#camCal").onclick = run(async () => {
-      if (!(await ask({ title: t("camCalTitle"), body: t(cam.desk ? "camSheetAsk" : "camCalAsk"), okLabel: t("camCal") }))) return;
-      cam = { ...(await api("POST", "/api/camera/calibrate")), is_station: cam.is_station };
+      let size = null;
+      if (cam.desk) {
+        if (!(await ask({ title: t("camCalTitle"), body: t("camSheetAsk"), okLabel: t("camCal") }))) return;
+      } else if (!(size = await askCalSize())) return;
+      cam = { ...(await api("POST", "/api/camera/calibrate", size || undefined)), is_station: cam.is_station };
       const k = cam.calibration;
       toast(tf(k.sheet ? "camSheetDone" : "camCalDone", { n: k.points_used, rms: fmt2(k.rms_mm), px: fmt2(k.mm_per_px) }), 7000);
+      draw();
+    });
+    if ($("#camCalPr")) $("#camCalPr").onclick = run(async () => {
+      if (!(await askPrinted())) return;
+      cam = { ...(await api("POST", "/api/camera/calibrate", { printed: true })), is_station: cam.is_station };
+      const k = cam.calibration;
+      toast(tf("camPrDone", { n: k.points_used, rms: fmt2(k.rms_mm), px: fmt2(k.mm_per_px), s: fmt1(k.printed.scale * 100) }), 9000);
       draw();
     });
     if ($("#camForget")) $("#camForget").onclick = run(async () => {

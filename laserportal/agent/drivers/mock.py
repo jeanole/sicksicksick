@@ -93,6 +93,7 @@ class MockDriver(Driver):
         self.laser_ready = bool(laser_ready)  # test hook: the laser source reports not ready
         self.red_lights: List[Tuple[str, Optional[str]]] = []  # every red-light pass (mode, object), for tests
         self.burns: List[Tuple] = []                           # every test burn, for tests
+        self.cross_seconds = 0.1                               # simulated laser time per test cross
         self.entity_marks: List[str] = []                      # every mark_entity call, for tests
         self._pen_off: Dict[str, bool] = {}                    # set_pen_disabled since the last load
         self.door_output_bit = door_output_bit
@@ -491,7 +492,7 @@ class MockDriver(Driver):
             self.burns.append(("point", float(x), float(y), float(ms), int(pen)))
 
     def mark_crosses(self, points, half: float) -> None:
-        if self._fire("mark_crosses", 0.1 * len(points)):
+        if self._fire("mark_crosses", self.cross_seconds * len(points)):
             self.burns.append(("crosses", [tuple(map(float, p)) for p in points], float(half)))
 
     def mark_check_lines(self) -> None:

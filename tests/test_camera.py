@@ -1,5 +1,5 @@
 """Camera in the laser compartment: the vision maths, the capture service, and the station flow
-(calibrate with the red light, find the part, put the layout on it) against the simulated laser and a
+(calibrate with burnt crosses, find the part, put the layout on it) against the simulated laser and a
 drawn compartment that knows where the part really lies."""
 
 import json
@@ -29,6 +29,7 @@ from laserportal.backend.camera_station import CameraStation  # noqa: E402
 from laserportal.backend.db import Database  # noqa: E402
 from laserportal.backend.service import Portal  # noqa: E402
 from laserportal.backend.source import LocalSource  # noqa: E402
+from laserportal.common.target import burn_target  # noqa: E402
 
 FIELD = (120.0, 80.0)
 BOX = [-20.0, -7.0, 20.0, 7.0]     # the layout's frame
@@ -57,19 +58,68 @@ def calibrate(sc, state):
     return V.fit_calibration(px, mm)
 
 
-def test_calibration_from_the_red_light_matches_the_real_camera():
-    state = {"job": 1, "plate": PLATE}
-    sc = scene_with(state, cx=8, cy=-5, angle=7)
-    cal = calibrate(sc, state)
-    assert cal["rms_mm"] < 0.3
-    h = np.array(cal["h"])
-    # Against the truth the scene was drawn with: inside the area the red light visited, to a few
-    # tenths of a mm (further out it is extrapolated and gets worse: the alignment measures again).
-    truth = np.linalg.inv(camera_matrix(sc.size, FIELD))
+def burnt_target(sc, burns, w, h):
+    before = sc.render()
+    t = burn_target(w, h)
+    burns.append(("crosses", t["points"], t["arm"]))
+    return t, before, sc.render()
+
+
+def test_the_target_is_the_same_for_a_size_and_stays_inside_it():
+    for w, h in ((20, 20), (35, 60), (72, 48), (110, 75), (300, 300)):
+        t = burn_target(w, h)
+        assert t == burn_target(w, h)
+        assert 3 <= t["nx"] <= 7 and 3 <= t["ny"] <= 7 and len(t["points"]) == t["nx"] * t["ny"] + 1
+        xs, ys = [p[0] for p in t["points"]], [p[1] for p in t["points"]]
+        assert min(xs) - t["arm"] >= -w / 2 - 1e-6 and max(xs) + t["arm"] <= w / 2 + 1e-6
+        assert min(ys) - t["arm"] >= -h / 2 - 1e-6 and max(ys) + t["arm"] <= h / 2 + 1e-6
+    with pytest.raises(ValueError):
+        burn_target(19, 40)
+
+
+@pytest.mark.parametrize("turn", ["none", "mirror", "half", "quarter", "upside_down"])
+def test_burnt_crosses_calibrate_however_the_picture_is_turned(turn):
+    """The marker beside the top left cross tells which cross is which, also in a turned or mirrored picture."""
+    burns = []
+    sc = Scene(lambda: {"job": None}, field=FIELD, seed=5, burns=lambda: burns)
+    sc.place_plate(80, 60, 0, 0, 3)
+    t, before, after = burnt_target(sc, burns, 70, 50)
+    H, W = before.shape[:2]
+    f, back = {"none": (lambda i: i, lambda p: p),
+               "mirror": (lambda i: cv2.flip(i, 1), lambda p: [W - 1 - p[0], p[1]]),
+               "half": (lambda i: cv2.rotate(i, cv2.ROTATE_180), lambda p: [W - 1 - p[0], H - 1 - p[1]]),
+               "quarter": (lambda i: cv2.rotate(i, cv2.ROTATE_90_CLOCKWISE), lambda p: [p[1], H - 1 - p[0]]),
+               "upside_down": (lambda i: cv2.flip(i, 0), lambda p: [p[0], H - 1 - p[1]])}[turn]
+    m = V.match_target(V.find_crosses(f(before), f(after)), t)
+    assert m["found"] == m["of"] == 21 and m["extra"] == 0
+    truth = V.to_px(np.linalg.inv(sc.m), m["mm"])
+    assert np.abs(np.array([back(p) for p in m["px"]]) - truth).max() < 0.5
+
+
+def test_calibration_from_burnt_crosses_matches_the_real_camera():
+    burns = []
+    sc = Scene(lambda: {"job": None}, field=FIELD, seed=5, burns=lambda: burns)
+    t, before, after = burnt_target(sc, burns, 100, 70)
+    m = V.match_target(V.find_crosses(before, after), t)
+    cal = V.fit_calibration(m["px"], m["mm"])
+    assert cal["rms_mm"] < 0.1
+    h, truth = np.array(cal["h"]), np.linalg.inv(camera_matrix(sc.size, FIELD))
     pts = [[480, 360], [800, 600], [300, 500], [620, 250]]
-    assert np.abs(V.to_mm(h, pts) - V.to_mm(truth, pts)).max() < 0.5
+    assert np.abs(V.to_mm(h, pts) - V.to_mm(truth, pts)).max() < 0.1
     assert 0.1 < V.mm_per_px(h) < 0.3
-    assert np.allclose(V.to_px(h, V.to_mm(h, pts)), pts, atol=1e-6)
+
+
+def test_crosses_not_burnt_or_burnt_over_old_ones_are_refused():
+    burns = []
+    sc = Scene(lambda: {"job": None}, field=FIELD, seed=5, burns=lambda: burns)
+    t, before, after = burnt_target(sc, burns, 60, 40)
+    with pytest.raises(V.VisionError) as e:   # the same picture twice: nothing was burnt
+        V.match_target(V.find_crosses(before, before), t)
+    assert e.value.code == "few_crosses"
+    # Half the crosses covered (an arm, a clamp): the corners are missing, nothing is guessed.
+    seen = [c for c in V.find_crosses(before, after) if c["x"] < 480]
+    with pytest.raises(V.VisionError):
+        V.match_target(seen, t)
 
 
 def test_calibration_refuses_too_few_points_and_points_on_a_line():
@@ -422,13 +472,16 @@ def make_env(tmp_path, mount):
     def state():
         st = ctl.status()
         job = st.get("job")
+        box = (st.get("preview") or {}).get("box") if st["state"] == "Preview" else None   # the red light of a box
         if not job:
-            return {"job": None}
-        return {"job": job["job_id"], "red": st["state"] == "Preview", "marking": st["state"] == "Marking",
-                "frames": [frame_corners(BOX, shown_align(st), (sl["dx"], sl["dy"])) for sl in job["slots"]],
+            return {"job": None, "red": bool(box), "frames": [frame_corners(box, {})] if box else []}
+        return {"job": job["job_id"], "red": st["state"] == "Preview", "marking": st["state"] == "Marking" and bool(st.get("current_attempt")),   # a test burn marks no job
+                "frames": [frame_corners(box, {})] if box else
+                [frame_corners(BOX, shown_align(st), (sl["dx"], sl["dy"])) for sl in job["slots"]],
                 "plate": PLATE}
 
-    scene = Scene(state, field=FIELD, seed=5, mount=mount)
+    driver.cross_seconds = 0.005
+    scene = Scene(state, field=FIELD, seed=5, mount=mount, burns=lambda: driver.burns)
     cam = Camera(source="mock", fps=60, scene=scene)
     # Angle tolerance 0.3 degrees, not the station's 0.2: in this simulated 960 x 720 picture of a
     # 120 x 80 mm field, 0.2 degrees moves the ends of the 40 mm frame by about one pixel. The
@@ -441,6 +494,7 @@ def make_env(tmp_path, mount):
     office = TestClient(create_app(portal, auth, [], camera=station))
     env = {"ctl": ctl, "portal": portal, "scene": scene, "cam": cam, "station": station, "client": client,
            "office": office, "template": t, "db": db}
+    SCENES[id(client)] = SCENES[id(office)] = scene
 
     def close():
         cam.close()
@@ -463,6 +517,18 @@ def fixed_env(tmp_path):
     e, close = make_env(tmp_path, "housing")
     yield e
     close()
+
+
+SCENES = {}   # id(test client) -> its drawn compartment
+
+
+def calibrated(client, **size):
+    """Calibrate (the laser burns the target on what lies in the field), then the operator takes the
+    part with the crosses out and puts the next one in: a part like it, in the same place."""
+    r = client.post("/api/camera/calibrate", json=size or None)
+    assert r.status_code == 200, r.text
+    SCENES[id(client)].take_target_out()
+    return r
 
 
 def login(client, user="admin", pw="admin-pass"):
@@ -489,7 +555,7 @@ def test_calibrate_then_auto_align_puts_the_frame_on_the_part(env):
     r = c.post("/api/camera/calibrate")
     assert r.status_code == 200, r.text
     cal = r.json()["calibration"]
-    assert cal["points_used"] == 9 and cal["rms_mm"] < 0.4 and cal["by"] == "admin" and cal["template"] == "tag"
+    assert cal["points_used"] == 21 and cal["rms_mm"] < 0.2 and cal["by"] == "admin" and cal["burnt"]["width"] == 72
     assert r.json()["calibration_fits"] is True
     st = env["ctl"].status()
     assert st["state"] == "Loaded" and st["job"]["align"]["dx"] == 0 and st["job"]["align"]["dy"] == 0  # as before
@@ -521,7 +587,7 @@ def test_teach_keeps_where_the_operator_put_the_frame(env):
     c = login(env["client"])
     env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     # By hand: the frame 4 mm to the right of the plate's middle, 2 mm up.
     assert c.post("/api/align", json={"dx": 4.0, "dy": 2.0, "angle": 0.0}).status_code == 200
     r = c.post("/api/camera/teach")
@@ -544,12 +610,26 @@ def test_teach_keeps_where_the_operator_put_the_frame(env):
 
 def test_camera_refusals(env):
     c = login(env["client"])
-    # Nothing loaded.
+    burns = env["ctl"].driver.burns
+    # The target must fit on a part and in the field; nothing is burnt then.
+    for w, h in ((15, 40), (40, 15), (130, 40), (40, 90)):
+        r = c.post("/api/camera/calibrate", json={"width_mm": w, "height_mm": h})
+        assert r.status_code == 422, (w, h, r.text)
+    # The door open: the laser refuses to burn.
+    env["ctl"].driver.inputs = 1 << 0
     r = c.post("/api/camera/calibrate")
-    assert r.status_code == 409 and "load a job" in r.json()["error"]
+    assert r.status_code == 409 and "door" in r.json()["error"]
+    env["ctl"].driver.inputs = 0
+    assert burns == [] and env["station"].calibration() is None
+    # No job is needed, and the size is the operator's: the next calibration offers it again.
+    assert env["ctl"].status()["state"] == "Idle"
+    r = calibrated(c, width_mm=40, height_mm=30)
+    assert r.json()["target_size"] == [40, 30] and r.json()["calibration"]["burnt"]["width"] == 40
+    assert len(burns) == 1 and len(burns[0][1]) == 3 * 3 + 1
+    assert env["ctl"].status()["state"] == "Idle"
     env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     # A part too far off for the alignment: nothing is moved.
     env["scene"].place_plate(PLATE[0], PLATE[1], cx=20, cy=-12, angle=50)
     r = c.post("/api/camera/auto-align")
@@ -641,9 +721,10 @@ def test_a_part_taught_by_example_is_found_by_its_outline(env):
     sc = env["scene"]
     sc.place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     assert c.get("/api/camera/teaching").json() == {"template": "tag", "target": None, "empty": None, "plate": list(PLATE),
-                                                    "mount": "head"}
+                                                    "mount": "head", "part_type": "TAG", "part": None, "templates": ["tag"],
+                                                    "linked": False}
 
     # A condensate pot instead of a plate: the plate finder does not know it.
     sc.place_part(shape_vessel(), cx=2, cy=1, angle=0)
@@ -758,7 +839,7 @@ def test_alignment_works_with_the_focus_dots_apart_on_the_part(env):
     env["scene"].place_plate(PLATE[0], PLATE[1], cx=6, cy=-4, angle=-5)
     env["scene"].height_mm = 2.0
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     m = c.post("/api/camera/auto-align").json()
     assert m["converged"]
     a = env["ctl"].status()["job"]["align"]
@@ -795,7 +876,7 @@ def test_aligning_out_of_focus_says_so_but_still_aligns(env):
     sc = env["scene"]
     sc.place_plate(PLATE[0], PLATE[1], cx=6, cy=-4, angle=-5)
     load_first(env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     # Focus not taught: the alignment has nothing to say about it.
     assert c.post("/api/camera/measure").json()["focus"] is None
 
@@ -887,7 +968,7 @@ def test_fixed_camera_aligns_a_part_lying_higher_and_shares_its_empty_field(fixe
     sc.place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
     load_first(env, c)
     sc.part_in = False                       # calibrated on the table
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     st = c.get("/api/camera").json()
     assert st["mount"] == "housing" and st["position"] is None
 
@@ -920,7 +1001,7 @@ def test_a_knock_in_the_middle_of_a_measurement_is_looked_at_again(fixed_env, ca
     c, sc, st = login(fixed_env["client"]), fixed_env["scene"], fixed_env["station"]
     sc.place_plate(PLATE[0], PLATE[1], cx=5, cy=3, angle=2)
     load_first(fixed_env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     grab, knocks = st._on_frames, [(9.0, -6.0), (2.0, 5.0)]
 
     def on_frames(*a, **k):
@@ -943,7 +1024,7 @@ def test_a_knocked_camera_is_allowed_for(fixed_env, env, bump, turn):
     sc = fixed_env["scene"]
     sc.place_plate(PLATE[0], PLATE[1], cx=5, cy=3, angle=2)
     load_first(fixed_env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     r = c.post("/api/camera/check-position")
     assert r.status_code == 200 and r.json()["moved"] is False and r.json()["px"] < 0.5
     sc.part_in = False
@@ -968,7 +1049,7 @@ def test_a_knocked_camera_is_allowed_for(fixed_env, env, bump, turn):
     h = login(env["client"])
     env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
     load_first(env, h)
-    assert h.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(h)
     env["scene"].bump_px = (4.0, 3.0)
     assert h.post("/api/camera/check-position").status_code == 409
     assert h.post("/api/camera/measure").status_code == 200
@@ -984,7 +1065,7 @@ def test_on_a_plain_table_the_red_light_shows_how_the_camera_was_knocked(fixed_e
     sc.place_plate(PLATE[0], PLATE[1], cx=5, cy=3, angle=2)
     sc.part_in = False
     load_first(fixed_env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     assert c.post("/api/camera/empty").status_code == 200
     sc.part_in, sc.part_z = True, raised
     if slow:
@@ -1016,7 +1097,7 @@ def test_red_places_that_do_not_agree_leave_all_as_it_was(fixed_env, monkeypatch
     sc.plain = True
     sc.place_plate(PLATE[0], PLATE[1], cx=5, cy=3, angle=2)
     load_first(fixed_env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     start = fixed_env["ctl"].status()["job"]["align"]
     sc.bump_px = (45.0, -30.0)
     real, n = V.find_outline, [0]
@@ -1100,13 +1181,14 @@ def test_every_camera_action_is_logged_with_its_numbers_and_timings(fixed_env, c
     sc = fixed_env["scene"]
     sc.place_plate(PLATE[0], PLATE[1], cx=6, cy=-4, angle=5)
     load_first(fixed_env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     lines = camera_lines(caplog)
     cal = [x for x in lines if " calibrate: " in x]
     no = cal[0].split()[1]                                 # "#1"
     assert no.startswith("#") and all(x.split()[1] == no for x in cal)
-    assert sum("place " in x and "frame seen at" in x for x in cal) == 9
-    assert any("fit: 9 places, rms" in x for x in cal)
+    assert any("target 72 x 48 mm" in x and "5 x 4 crosses" in x for x in cal)
+    assert any("crosses taken: 21 of 21" in x for x in cal)
+    assert any("fit: 21 crosses, rms" in x for x in cal)
     assert cal[-1].split(": ", 1)[1].startswith("ok in ") and "pictures" in cal[-1] and "laser" in cal[-1]
 
     caplog.clear()
@@ -1128,7 +1210,7 @@ def test_a_refusal_keeps_its_pictures_and_numbers_for_later(fixed_env, caplog):
     sc = fixed_env["scene"]
     sc.place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
     load_first(fixed_env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     sc.part_in = False
     caplog.clear()
     assert c.post("/api/camera/measure").status_code == 409
@@ -1165,7 +1247,7 @@ def test_the_zip_to_send_can_carry_the_pictures(fixed_env, tmp_path, monkeypatch
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     c, sc = login(fixed_env["client"]), fixed_env["scene"]
     load_first(fixed_env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     assert c.get("/api/reports").json()["pictures_bytes"] == 0               # nothing went wrong yet: no button
     sc.part_in = False
     assert c.post("/api/camera/measure").status_code == 409
@@ -1191,7 +1273,7 @@ def test_kept_pictures_are_limited(fixed_env, monkeypatch):
     c = login(fixed_env["client"])
     fixed_env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
     load_first(fixed_env, c)
-    assert c.post("/api/camera/calibrate").status_code == 200
+    assert calibrated(c)
     for _ in range(3):
         assert c.post("/api/camera/measure").status_code == 200
     assert len(st.pictures()) == 5
@@ -1243,25 +1325,22 @@ def test_the_red_light_is_gathered_until_its_outline_is_whole():
     assert abs(whole["cx"] - V.find_outline([sc.render()], off)["cx"]) < 1.0
 
 
-def test_calibration_waits_for_the_red_light_at_each_place_not_a_fixed_time(fixed_env, caplog):
+def test_measuring_waits_for_the_red_light_not_a_fixed_time(fixed_env):
     """A slow red light (a pass of 0.25 s): the outline moves only with the pass after the move. The
-    station waits for that pass to begin, not for SETTLE_S (0.08 s here, far too short): every
-    place is still right, with few pictures each."""
-    import logging
-    caplog.set_level(logging.INFO, logger="laserportal.camera")
-    fixed_env["ctl"].driver.red_light_seconds = 0.25
+    station waits for that pass to begin, not for SETTLE_S (0.08 s here, far too short): the frame
+    is seen where it is, with few pictures."""
     c = login(fixed_env["client"])
     fixed_env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
     load_first(fixed_env, c)
-    r = c.post("/api/camera/calibrate")
-    assert r.status_code == 200, r.text
-    cal = r.json()["calibration"]
-    assert cal["points_used"] == 9 and cal["rms_mm"] < 0.4
-    places = [x for x in camera_lines(caplog) if " place " in x and "frame seen" in x]
-    assert len(places) == 9 and all("red light at its place after" in x for x in places)
-    per_place = [int(re.search(r"(\d+) pictures \(", x).group(1)) for x in places]
-    # A pass takes 15 pictures here: until the frame was drawn to its end, and no second time.
-    assert all(n <= 15 + 8 for n in per_place)
+    calibrated(c)
+    fixed_env["ctl"].driver.red_light_seconds = 0.25
+    for dx in (0.0, 6.0):
+        assert c.post("/api/align", json={"dx": dx, "dy": 0.0, "angle": 0.0}).status_code == 200
+        r = c.post("/api/camera/measure")
+        assert r.status_code == 200, r.text
+        g = fixed_env["station"].gathered
+        assert g["how"] == "drawn" and g["pictures"] <= 15 + 8, g   # a pass is 15 pictures here: to its end, not twice
+        assert abs(r.json()["correction"]["dx"] + dx) < 0.5, r.json()["correction"]
 
 
 def slow_red_light(env, seconds):
@@ -1282,19 +1361,19 @@ def test_a_slow_red_light_is_gathered_until_the_laser_has_drawn_it_to_the_end(fi
     c, sc, st = login(fixed_env["client"]), fixed_env["scene"], fixed_env["station"]
     sc.place_plate(PLATE[0], PLATE[1], cx=5, cy=3, angle=2)
     load_first(fixed_env, c)
+    calibrated(c)
     slow_red_light(fixed_env, 0.5)
-    r = c.post("/api/camera/calibrate")
-    assert r.status_code == 200 and r.json()["calibration"]["points_used"] == 9, r.text
-    assert r.json()["calibration"]["rms_mm"] < 0.4
     r = c.post("/api/camera/auto-align")
     assert r.status_code == 200 and r.json()["converged"], r.text
     a = fixed_env["ctl"].status()["job"]["align"]
     assert math.hypot(a["dx"] - 5, a["dy"] - 3) < 0.6 and st.gathered["whole"]
 
 
-def test_calibration_with_an_agent_that_does_not_tell_its_passes_waits_the_fixed_time(fixed_env, caplog, monkeypatch):
-    import logging
-    caplog.set_level(logging.INFO, logger="laserportal.camera")
+def test_measuring_with_an_agent_that_does_not_tell_its_passes_waits_the_fixed_time(fixed_env, monkeypatch):
+    c = login(fixed_env["client"])
+    fixed_env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
+    load_first(fixed_env, c)
+    calibrated(c)
     agent = fixed_env["portal"].agent
     real = agent.status
 
@@ -1306,45 +1385,32 @@ def test_calibration_with_an_agent_that_does_not_tell_its_passes_waits_the_fixed
         return st
 
     monkeypatch.setattr(agent, "status", old_status)
-    c = login(fixed_env["client"])
-    fixed_env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
-    load_first(fixed_env, c)
-    r = c.post("/api/camera/calibrate")
+    r = c.post("/api/camera/measure")
     assert r.status_code == 200, r.text
-    assert r.json()["calibration"]["points_used"] == 9 and r.json()["calibration"]["rms_mm"] < 0.4
-    places = [x for x in camera_lines(caplog) if " place " in x and "frame seen" in x]
-    waits = [float(re.search(r"fixed wait ([0-9.]+) s", x).group(1)) for x in places]
-    assert len(waits) == 9 and all(w >= 0.075 for w in waits)   # SETTLE_S, 0.08 s (a sleep may last longer)
+    g = fixed_env["station"].gathered
+    assert g["how"] == "fixed" and g["s"] >= 0.075   # SETTLE_S, 0.08 s (a sleep may last longer)
 
 
-def test_the_red_light_takes_two_pictures_when_each_shows_it_whole_and_more_when_not(fixed_env, caplog):
+def test_the_red_light_takes_two_pictures_when_each_shows_it_whole_and_more_when_not(fixed_env):
     """Each picture catches the whole frame: two alike suffice. A galvo caught part-way (each picture
-    one side): pictures are added up until the outline is whole, and the calibration is as good."""
-    import logging
-    caplog.set_level(logging.INFO, logger="laserportal.camera")
+    one side): pictures are added up until the outline is whole, and the measurement is as good."""
     st = fixed_env["station"]
     st.frames = 8
     c = login(fixed_env["client"])
     fixed_env["scene"].place_plate(PLATE[0], PLATE[1], cx=0, cy=0, angle=0)
     load_first(fixed_env, c)
-
-    def per_place():
-        places = [x for x in camera_lines(caplog) if " place " in x and "frame seen" in x]
-        caplog.clear()
-        assert len(places) == 9
-        return [int(re.search(r"(\d+) pictures \(", x).group(1)) for x in places]
-
-    r = c.post("/api/camera/calibrate")
-    assert r.status_code == 200 and r.json()["calibration"]["rms_mm"] < 0.4, r.text
-    assert per_place() == [2] * 9
-    whole_h = np.array(st.calibration()["h"])
+    calibrated(c)
+    r = c.post("/api/camera/measure")
+    assert r.status_code == 200, r.text
+    assert st.gathered["lit"] == 2 and st.gathered["whole"]
+    whole = r.json()["outline"]
 
     fixed_env["scene"].red_partial = True
-    r = c.post("/api/camera/calibrate")
-    assert r.status_code == 200 and r.json()["calibration"]["rms_mm"] < 0.4, r.text
-    assert all(5 <= n <= 8 for n in per_place())   # four sides, then two that add nothing
-    pts = [[480, 360], [700, 500], [300, 250]]
-    assert np.abs(V.to_mm(np.array(st.calibration()["h"]), pts) - V.to_mm(whole_h, pts)).max() < 0.3
+    r = c.post("/api/camera/measure")
+    assert r.status_code == 200, r.text
+    assert 5 <= st.gathered["lit"] <= 8 and st.gathered["whole"]   # four sides, then two that add nothing
+    part = r.json()["outline"]
+    assert all(abs(part[k] - whole[k]) < 0.3 for k in ("cx", "cy", "angle", "long", "short")), (part, whole)
 
 
 def test_the_picture_without_red_light_uses_the_one_the_camera_holds_when_nothing_changed():
@@ -1370,3 +1436,66 @@ def test_the_picture_without_red_light_uses_the_one_the_camera_holds_when_nothin
             assert cam._seq - seq0 == 3
     finally:
         cam.close()
+
+
+# ------------------------------------------------------------------------------ the printed sheet
+
+@pytest.mark.parametrize("dx,dy,angle", [(0, 0, 0), (3.5, -2.0, 6.0), (-2.0, 1.5, 178.0)])
+def test_the_printed_sheet_and_the_red_light_calibrate(env, dx, dy, angle):
+    """The other way to calibrate: the sheet laid under the red light's box (roughly: off by a few mm,
+    turned, even the other way round), its markers read, the light's box and half box found on it."""
+    c, sc = login(env["client"]), env["scene"]
+    load_first(env, c)
+    sc.part_in = False
+    r = c.post("/api/camera/calibrate/light", json={"which": "sheet"})
+    assert r.status_code == 200 and env["ctl"].status()["preview"]["box"] == r.json()["box"], r.text
+    sc.lay_sheet(dx, dy, angle)
+    r = c.post("/api/camera/calibrate", json={"printed": True})
+    assert r.status_code == 200, r.text
+    cal = r.json()["calibration"]
+    p = cal["printed"]
+    assert cal["rms_mm"] < 0.2 and abs(p["scale"] - 1) < 0.01 and p["half_off_mm"] < 1.0, cal
+    assert abs((p["turn"] - angle + 180) % 360 - 180) < 0.5, p
+    st = env["ctl"].status()
+    assert st["state"] == "Loaded" and st["preview"]["box"] is None    # the red light off, the job back
+    h, truth = np.array(env["station"]._get("calibration")["h"]), np.linalg.inv(camera_matrix(sc.size, FIELD))
+    pts = [[480, 360], [800, 600], [300, 500], [620, 250]]
+    assert np.abs(V.to_mm(h, pts) - V.to_mm(truth, pts)).max() < 0.35
+    # The sheet out: aligning works with it as with the burnt target.
+    sc.take_sheet_out()
+    sc.part_in = True
+    sc.place_plate(PLATE[0], PLATE[1], cx=9, cy=-6, angle=8)
+    m = c.post("/api/camera/auto-align").json()
+    a = env["ctl"].status()["job"]["align"]
+    assert m["ok"] and math.hypot(a["dx"] - 9, a["dy"] + 6) < 0.6 and abs(a["angle"] - 8) < 0.7, m
+
+
+def test_a_sheet_not_printed_at_100_percent_is_refused(env, monkeypatch):
+    from laserportal.backend import camera_sheet as P
+
+    c, sc = login(env["client"]), env["scene"]
+    load_first(env, c)
+    sc.part_in = False
+    real = P.layout
+
+    def shrunk(field):   # printed at 97 %: the markers lie nearer together than the sheet says
+        lay = real(field)
+        return dict(lay, markers={k: [[x * 0.97, y * 0.97] for x, y in v] for k, v in lay["markers"].items()})
+    img_layout = P.layout
+    monkeypatch.setattr(P, "layout", shrunk)
+    sc.lay_sheet(1, 1, 2)                                      # drawn from the 97 % layout
+    monkeypatch.setattr(P, "layout", img_layout)               # read as if printed 1:1
+    r = c.post("/api/camera/calibrate", json={"printed": True})
+    assert r.status_code == 409 and "printed at 100" in r.text, r.text
+
+
+def test_the_red_light_shows_where_the_target_goes(env):
+    c = login(env["client"])
+    load_first(env, c)
+    r = c.post("/api/camera/calibrate/light", json={"which": "target", "width_mm": 60, "height_mm": 40})
+    assert r.status_code == 200 and r.json()["box"] == [-30, -20, 30, 20], r.text
+    assert env["ctl"].status()["state"] == "Preview"
+    assert c.post("/api/camera/calibrate/light", json={"which": "target", "width_mm": 10, "height_mm": 40}).status_code == 422
+    r = c.post("/api/camera/calibrate", json={"width_mm": 60, "height_mm": 40})   # burning ends the light first
+    assert r.status_code == 200, r.text
+    assert env["ctl"].status()["state"] == "Loaded" and env["ctl"].status()["preview"]["box"] is None

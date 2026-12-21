@@ -72,6 +72,147 @@ def mm_per_px(h: np.ndarray, at_mm: Tuple[float, float] = (0.0, 0.0)) -> float:
     return float((np.linalg.norm(q[1] - q[0]) + np.linalg.norm(q[2] - q[0])) / 2)
 
 
+# ------------------------------------------------------------------------------ the burnt target
+
+CROSS_MIN_LEVEL = 12.0    # a pixel belongs to a burnt cross when it changed by this many grey levels ...
+CROSS_REL_LEVEL = 0.3     # ... and by this share of what the clearest crosses changed
+CROSS_MIN_PX = 5          # a cross is at least this many pixels across: smaller is noise
+CROSS_SIZE = (0.5, 2.0)   # ... and within this share of the typical cross's size: not a speck, not smoke
+CROSS_FILL_MAX = 0.65     # two thin lines fill little of their box: a blob that fills more is no cross
+CROSS_FILL_FROM_PX = 10   # ... told only from this size on (smaller ones are blurred into a blob)
+CROSS_NEAR = 0.3          # a cross counts for its place when it lies within this share of the step to the next one
+
+
+def find_crosses(before: np.ndarray, after: np.ndarray) -> List[Dict]:
+    """The crosses the laser burnt between two pictures of the same field: what changed, in thin
+    crossing lines of about one size. Dark marks on a light part or light ones on a dark part alike.
+
+    Returns [{"x", "y": middle in pixels (to a fraction of one: weighted by how much each pixel
+    changed), "size": across in pixels, "strength"}, ...], the clearest first."""
+    g0 = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    g1 = cv2.cvtColor(after, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    d = cv2.GaussianBlur(np.abs(g1 - g0), (3, 3), 0)
+    d = np.clip(d - float(np.median(d)), 0, None)
+    changed = float(np.mean(d > CROSS_MIN_LEVEL * 2))
+    if changed > LIGHT_CHANGED_SHARE:
+        raise VisionError("light_changed", "the picture changed all over, not only where the crosses were burnt",
+                          {"changed_share": round(changed, 3), "limit": LIGHT_CHANGED_SHARE})
+    top = float(np.percentile(d, 99.95))
+    level = max(CROSS_MIN_LEVEL, CROSS_REL_LEVEL * top)
+    mask = cv2.morphologyEx((d >= level).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    found = []
+    for i in range(1, n):
+        x, y, bw, bh, area = (int(v) for v in stats[i])
+        size = max(bw, bh)
+        if size < CROSS_MIN_PX:
+            continue
+        if size >= CROSS_FILL_FROM_PX and area > CROSS_FILL_MAX * bw * bh:
+            continue
+        wgt = d[y:y + bh, x:x + bw] * (lab[y:y + bh, x:x + bw] == i)
+        total = float(wgt.sum())
+        if total <= 0:
+            continue
+        yy, xx = np.mgrid[y:y + bh, x:x + bw]
+        found.append({"x": float((wgt * xx).sum() / total), "y": float((wgt * yy).sum() / total), "size": float(size),
+                      "strength": total})
+    if found:
+        typical = float(np.median(sorted(f["size"] for f in found)[-max(3, len(found) // 2):]))
+        found = [f for f in found if CROSS_SIZE[0] * typical <= f["size"] <= CROSS_SIZE[1] * typical]
+    return sorted(found, key=lambda f: -f["strength"])
+
+
+def _corner_quads(pts: np.ndarray) -> List[np.ndarray]:
+    """The four corners of a grid of points: the hull's four points that span the largest area."""
+    hull = cv2.convexHull(pts.astype(np.float32)).reshape(-1, 2).astype(np.float64)
+    if len(hull) > 12:   # the points along the edges: keep the ones where the hull turns most
+        keep = cv2.approxPolyDP(hull.astype(np.float32).reshape(-1, 1, 2), 0.005 * cv2.arcLength(hull.astype(np.float32), True), True)
+        hull = keep.reshape(-1, 2).astype(np.float64)
+    if len(hull) < 4:
+        return []
+    best, area = None, 0.0
+    idx = range(len(hull))
+    for a in idx:
+        for b in range(a + 1, len(hull)):
+            for c in range(b + 1, len(hull)):
+                for e in range(c + 1, len(hull)):
+                    q = hull[[a, b, c, e]]
+                    x, y = q[:, 0], q[:, 1]
+                    s = 0.5 * abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+                    if s > area:
+                        best, area = q, s
+    return [] if best is None else [best]
+
+
+def _nearest_apart(p: np.ndarray) -> np.ndarray:
+    """For each point, how far the nearest other one is."""
+    dist = np.linalg.norm(p[:, None, :] - p[None, :, :], axis=2)
+    np.fill_diagonal(dist, np.inf)
+    return dist.min(axis=1)
+
+
+def _assign(pred: np.ndarray, seen: np.ndarray) -> List[Tuple[int, int, float]]:
+    """(place, cross, distance) for each place a cross lies near enough to (and that cross nearest
+    to no other place)."""
+    dist = np.linalg.norm(pred[:, None, :] - seen[None, :, :], axis=2)
+    tol = CROSS_NEAR * _nearest_apart(pred)
+    out = []
+    for j in range(len(pred)):
+        i = int(np.argmin(dist[j]))
+        if dist[j, i] <= tol[j] and int(np.argmin(dist[:, i])) == j:
+            out.append((j, i, float(dist[j, i])))
+    return out
+
+
+def match_target(seen: Sequence[Dict], target: Dict) -> Dict:
+    """Which burnt cross is which: the crosses found in the picture (find_crosses) against the target
+    burnt (common/target.py). The grid's four corners and the marker beside its top left corner say
+    how the picture is turned or mirrored; then every cross is taken that lies near its place.
+
+    Returns {"px": [[x, y], ...], "mm": [[x, y], ...] the pairs, "found": how many of "of" places,
+    "extra": crosses seen that belong to no place}."""
+    pts = np.asarray([[f["x"], f["y"]] for f in seen], dtype=np.float64)
+    model = np.asarray(target["points"], dtype=np.float64)
+    nx, ny = int(target["nx"]), int(target["ny"])
+    n = len(model)
+    corners_mm = model[[0, nx - 1, nx * ny - 1, (ny - 1) * nx]].astype(np.float32)   # TL, TR, BR, BL
+    if len(pts) < 5:
+        raise VisionError("few_crosses", "only %d burnt crosses seen, of %d" % (len(pts), n),
+                          {"seen": len(pts), "burnt": n})
+    best = None
+    for m in range(len(pts)):   # which one is the marker: the rest is the grid
+        rest = np.delete(pts, m, axis=0)
+        for quad in _corner_quads(rest):
+            for rev in (False, True):
+                q = quad[::-1] if rev else quad
+                for k in range(4):
+                    corners = np.roll(q, -k, axis=0).astype(np.float32)
+                    mm_to_px = cv2.getPerspectiveTransform(corners_mm, corners)
+                    pred = cv2.perspectiveTransform(model.reshape(-1, 1, 2), mm_to_px).reshape(-1, 2)
+                    tol = CROSS_NEAR * _nearest_apart(pred)
+                    if np.linalg.norm(pred[-1] - pts[m]) > tol[-1]:
+                        continue
+                    pairs = _assign(pred, pts)
+                    score = (len(pairs), -sum(p[2] for p in pairs))
+                    if best is None or score > best[0]:
+                        best = (score, pairs)
+    if best is None:
+        raise VisionError("no_target", "the burnt crosses do not make up the target: its corners or the marker "
+                                       "beside the top left corner are not seen", {"seen": len(pts), "burnt": n})
+    pairs = best[1]
+    # Once more with all the pairs: the corners alone do not allow for the lens.
+    if len(pairs) >= 4:
+        h, _ = cv2.findHomography(model[[j for j, _, _ in pairs]], pts[[i for _, i, _ in pairs]], 0)
+        if h is not None and np.all(np.isfinite(h)):
+            pred = cv2.perspectiveTransform(model.reshape(-1, 1, 2), h).reshape(-1, 2)
+            again = _assign(pred, pts)
+            if len(again) >= len(pairs):
+                pairs = again
+    pairs.sort()
+    return {"px": [[float(pts[i][0]), float(pts[i][1])] for _, i, _ in pairs], "mm": [model[j].tolist() for j, _, _ in pairs],
+            "found": len(pairs), "of": n, "extra": len(pts) - len(pairs)}
+
+
 # ------------------------------------------------------------------------------ red light
 
 RED_MIN_LEVEL = 50        # a pixel counts as red light when its red channel rose by at least this (0..255)

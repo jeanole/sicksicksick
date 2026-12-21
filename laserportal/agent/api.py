@@ -73,8 +73,12 @@ class RedLightModel(BaseModel):
     entity: Optional[str] = None  # one named object; "" the whole layout; None keeps what is shown
 
 
+class BoxModel(BaseModel):
+    box: List[float]   # [x0, y0, x1, y1] field mm
+
+
 class BurnModel(BaseModel):
-    kind: str                     # line, point, crosses, check_lines
+    kind: str                     # line, point, crosses, check_lines, target (the camera's calibration crosses)
     params: Dict[str, float] = {}
 
 
@@ -234,6 +238,12 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     def preview_start(body: Optional[RedLightModel] = None):
         """Red light on; while on, the same call switches mode or object."""
         return c.preview_start(body.mode if body else None, body.entity if body else None)
+
+    @app.post("/preview/box", dependencies=auth)
+    def preview_box(body: BoxModel):
+        """Red light on a box of the field, with or without a job (the camera's calibration); off with
+        /preview/stop, which puts the loaded job back."""
+        return c.preview_box(body.box)
 
     @app.post("/preview/stop", dependencies=auth)
     def preview_stop():

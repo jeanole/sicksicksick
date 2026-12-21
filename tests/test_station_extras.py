@@ -12,6 +12,7 @@ import pytest
 from laserportal.agent.controller import AgentError, Controller
 from laserportal.agent.drivers.mock import MockDriver
 from laserportal.common import states as S
+from laserportal.common.target import burn_target
 
 from test_template_files import portal_client
 
@@ -53,7 +54,7 @@ def test_status_tells_what_the_driver_can(ctl):
     assert st["job"]["objects"] == ["SERIAL", "DM", "LOGO"] and st["job"]["used_pens"] == [1, 2, 3]
     assert st["job"]["pen_objects"] == {"1": ["SERIAL"], "2": ["DM"], "3": ["LOGO"]}
     assert st["board"] == {"laser_ready": True, "board_type": 1, "card_sn": 92252, "demo": False, "field_mm": 110.0}
-    assert st["preview"] == {"mode": "frame", "entity": None, "drawing": None, "shown": None}
+    assert st["preview"] == {"mode": "frame", "entity": None, "box": None, "drawing": None, "shown": None}
 
 
 def test_red_light_modes_and_one_object(ctl):
@@ -156,17 +157,21 @@ def test_test_burns(ctl):
     assert out["result"] == "done" and ctl.state == S.IDLE
     ctl.test_burn("point", {"x": 1, "y": 2, "ms": 20})
     ctl.test_burn("crosses", {"n": 3, "pitch": 20, "half": 2})
+    ctl.test_burn("target", {"width": 60, "height": 40})   # the camera's calibration crosses
+    t = burn_target(60, 40)
+    assert ctl.driver.burns[3] == ("crosses", [tuple(p) for p in t["points"]], t["arm"])
     assert ctl.driver.burns[0] == ("line", -5.0, 0.0, 5.0, 0.0, 1)
     assert ctl.driver.burns[1] == ("point", 1.0, 2.0, 20.0, 0)
     assert ctl.driver.burns[2][1] == [(x, y) for y in (-20.0, 0.0, 20.0) for x in (-20.0, 0.0, 20.0)]
     for kind, p in (("line", {"x1": -60, "y1": 0, "x2": 0, "y2": 0}),  # beyond the 110 mm field
                     ("line", {"x1": 1, "y1": 1, "x2": 1, "y2": 1}),
                     ("point", {"ms": 5000}), ("crosses", {"n": 9}), ("crosses", {"n": 5, "pitch": 30, "half": 2}),
-                    ("laser_on", {})):
+                    ("target", {"width": 15, "height": 40}), ("target", {"width": 120, "height": 40}),
+                    ("target", {"width": 40}), ("laser_on", {})):
         with pytest.raises(AgentError) as e:
             ctl.test_burn(kind, p)
         assert e.value.status_code == 422, (kind, p)
-    assert len(ctl.driver.burns) == 3
+    assert len(ctl.driver.burns) == 4
 
 
 def test_a_test_burn_stops_and_keeps_the_job(ctl):
@@ -182,6 +187,46 @@ def test_a_test_burn_stops_and_keeps_the_job(ctl):
     with pytest.raises(AgentError) as e:
         ctl.test_burn("point", {})
     assert e.value.status_code == 409
+
+
+def test_the_red_light_shows_a_box_with_or_without_a_job(ctl):
+    """The camera's calibration: the red light on a box of the field, with no job, or with one that is
+    loaded: that one comes back into the DLL, as it was, when the red light goes off."""
+    ctl.preview_box([-30, -20, 30, 20])
+    assert ctl.state == S.PREVIEW
+    time.sleep(0.1)
+    st = ctl.status()
+    assert st["preview"]["box"] == [-30, -20, 30, 20] and st["preview"]["shown"]["box"] == [-30, -20, 30, 20]
+    assert ctl.driver.entity_box(ctl.BOX_NAME) == [-30, -20, 30, 20]
+    assert ctl.driver.red_lights[-1] == ("frame", None)
+    ctl.preview_box([-10, -5, 25, 15])                 # another box while on
+    time.sleep(0.1)
+    assert ctl.status()["preview"]["shown"]["box"] == [-10, -5, 25, 15]
+    assert ctl.driver.entity_box(ctl.BOX_NAME) == [-10, -5, 25, 15]
+    assert ctl.preview_stop()["state"] == S.IDLE
+    # With a job: its texts and pens are back afterwards, and its own red light works as before.
+    load(ctl)
+    ctl.set_pens_off([3])
+    before = dict(ctl.driver._texts)
+    ctl.preview_start()
+    ctl.preview_box([-40, -30, 40, 30])                # the job's red light makes room for the box
+    time.sleep(0.1)
+    assert ctl.state == S.PREVIEW and ctl.status()["preview"]["box"] == [-40, -30, 40, 30]
+    assert {e.name for e in ctl.driver.entities()} == {ctl.BOX_NAME}  # in place of the job, for now
+    ctl.stop()                                         # Stop ends it as any red light
+    assert ctl.state == S.LOADED and ctl.status()["preview"]["box"] is None
+    assert ctl.driver._texts == before and {e.name for e in ctl.driver.entities()} == {"SERIAL", "DM", "LOGO"}
+    assert ctl.driver._pen_off.get("3") is True                                 # pens off kept
+    ctl.preview_box([-40, -30, 40, 30])
+    ctl.preview_start()                                # the job's red light again: the box goes
+    assert ctl.state == S.PREVIEW and ctl.status()["preview"]["box"] is None
+    ctl.preview_stop()
+    for bad in ([0, 0, 0.5, 10], [-80, -10, 0, 10], ["a", 0, 1, 1], [0, 0, 1]):
+        with pytest.raises(AgentError) as e:
+            ctl.preview_box(bad)
+        assert e.value.status_code == 422, bad
+    assert ctl.state == S.LOADED
+    assert "camera_box" not in {e.name for e in ctl.driver.entities()}
 
 
 def test_fonts(ctl):

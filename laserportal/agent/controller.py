@@ -32,6 +32,7 @@ from ..common import io_signals as io
 from ..common import pens as pen_rules
 from ..common import states as S
 from ..common.preview import layout_svg, values_svg
+from ..common.target import burn_target, reach
 from ..common.validation import FieldSpec, validate_fields
 from .driver_host import DIED, HUNG, LOAD_FAILED, NOT_RUNNING
 from .drivers.base import RED_LIGHT_MODES, TEST_TEXTS, Driver, DriverError, LaidText
@@ -44,7 +45,8 @@ ALIGN_LIMIT_DEG = 180.0  # any way round: a part with a handle may lie as it lik
 PLACE_LIMIT_MM = 1000.0  # a plate's place in a run: far beyond any lens field, but finite
 
 # Test burns (Station screen, admins): what may be fired without a template.
-BURN_KINDS = ("line", "point", "crosses", "check_lines")
+BURN_KINDS = ("line", "point", "crosses", "check_lines", "target")
+BOX_TOL_MM = 0.05  # the red light's box must lie this close to where it was asked for
 BURN_FIELD_FALLBACK_MM = 200.0  # half of it is the reach of a test burn when the board's field is unknown
 BURN_POINT_MAX_MS = 1000.0
 BURN_CROSS_MAX = 5              # crosses per row and column
@@ -70,6 +72,18 @@ LAID_TOL_MM = 0.3        # a shipped layout's texts must be this near to their p
 # Stop that the DLL answers although the mark does not end (lmc1_Mark waiting inside the
 # template's IO Input object): after this long the mark is given up and the driver process ended.
 STOP_ESCALATE_SECONDS = 10.0
+
+
+def box_dxf(box: List[float]) -> str:
+    """A DXF (R12) with one closed rectangle [x0, y0, x1, y1] mm, for the red light of a box."""
+    x0, y0, x1, y1 = box
+    pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    out = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
+    for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
+        out += ["0", "LINE", "8", "0", "10", "%.4f" % ax, "20", "%.4f" % ay, "30", "0.0",
+                "11", "%.4f" % bx, "21", "%.4f" % by, "31", "0.0"]
+    out += ["0", "ENDSEC", "0", "EOF"]
+    return "\n".join(out) + "\n"
 
 
 def _serialised(fn):
@@ -302,6 +316,9 @@ class Controller:
         # "entity"}; None before the first since the red light went on): the camera takes its
         # pictures once a pass at the alignment it set has begun, rather than after a fixed time.
         self._preview_drawing: Optional[Dict] = None
+        # The red light of a box of the field (preview_box), not of a job: [x0, y0, x1, y1] mm, None otherwise.
+        self._preview_box: Optional[List[float]] = None
+        self._box_restore: Optional[Callable] = None   # puts the loaded job back into the DLL afterwards
         self._preview_shown: Optional[Dict] = None
 
         self.worker = Worker()
@@ -456,6 +473,7 @@ class Controller:
         with self._lock:
             self.job = None
             was_preview = self.state == S.PREVIEW
+            self._preview_box = self._box_restore = None
         # A running red light must end with the fault: its loop would hold the worker (and the
         # board) and every later call, Reset included, would time out behind it.
         self._preview_stop.set()
@@ -1132,6 +1150,7 @@ class Controller:
             "red_light_modes": list(getattr(self.driver, "red_light_modes", ("frame",))),
             "entity_supported": bool(getattr(self.driver, "entity_supported", False)),
             "preview": {"mode": self._preview_mode, "entity": self._preview_entity,
+                        "box": list(self._preview_box) if self._preview_box and self.state == S.PREVIEW else None,
                         "drawing": dict(self._preview_drawing) if self._preview_drawing and self.state == S.PREVIEW else None,
                         "shown": dict(self._preview_shown) if self._preview_shown and self.state == S.PREVIEW else None},
             "board": None if self.board is None else dict(self.board),
@@ -1246,6 +1265,7 @@ class Controller:
                 return self.status()
         if self.state == S.PREVIEW:
             self._end_preview()
+            self._preview_box = self._box_restore = None
         elif self.state == S.ERROR:
             self._preview_stop.set()  # a red light still running after a fault
         try:
@@ -1284,13 +1304,14 @@ class Controller:
             raise AgentError(422, "output bit must be 0..15")
         with self._lock:
             self._require(S.IDLE, S.LOADED, S.PREVIEW)
-            resume_preview = self.state == S.PREVIEW
+            in_box = self.state == S.PREVIEW and self._preview_box is not None   # ended, not resumed
+            resume_preview = self.state == S.PREVIEW and not in_box
             stops = self._stop_seq
-        if resume_preview:
+        if resume_preview or in_box:
             # The red-light loop holds the one worker thread until it is stopped: queued behind
             # it the pulse would time out and fault the agent. Pause it, pulse, then go on.
             self.preview_stop()
-            if self.state != S.LOADED:
+            if self.state not in ((S.LOADED,) if resume_preview else (S.IDLE, S.LOADED)):
                 raise AgentError(409, "state changed to %s" % self.state)
         try:
             self._pulse_now(bit, ms, what)
@@ -2063,6 +2084,8 @@ class Controller:
         with self._lock:
             self._require(S.LOADED, S.PREVIEW)
             job = self.job
+            if job is None:   # the red light of a box, no job loaded
+                raise AgentError(409, "no job loaded")
             new = self._clean_align(dict(job.align, **{k: v for k, v in align.items() if v is not None}))
             if any(new[k] for k in ("dx", "dy", "angle")) and not getattr(self.driver, "layout_supported", False):
                 raise AgentError(409, "this laser DLL cannot move the layout (no lmc1_SetRotateMoveParam)")
@@ -2206,6 +2229,8 @@ class Controller:
         entity "" shows the whole layout, None keeps what is shown."""
         mode = mode or self._preview_mode
         entity = self._preview_entity if entity is None else (entity or None)
+        if self._preview_box is not None and self.state == S.PREVIEW:
+            self.preview_stop()   # the red light of a box: the job's own comes instead
         with self._lock:
             self._require(S.LOADED, S.PREVIEW)
             self._check_red_light(mode, entity)
@@ -2311,7 +2336,10 @@ class Controller:
     def preview_stop(self) -> Dict:
         with self._lock:
             self._require(S.PREVIEW)
+            box, restore = self._preview_box, self._box_restore
         self._end_preview()
+        if box is not None:
+            return self._box_ended(restore)
         with self._lock:
             # A pass that failed just now has faulted the agent (Error, no job): keep that. Checked
             # and set under one lock, so a fault or a disconnect in between is not overwritten.
@@ -2321,6 +2349,113 @@ class Controller:
         if back:
             log.info("state %s -> %s", old, S.LOADED)
             self._emit({"type": "state", **self.status()})
+        return self.status()
+
+    # -- the red light of a box of the field (camera calibration) ----------------------
+
+    BOX_NAME = "camera_box"
+
+    def preview_box(self, box: List[float]) -> Dict:
+        """Red light on a box of the field, [x0, y0, x1, y1] mm, with or without a job loaded: where the
+        camera's calibration target will be burnt, or the frame its calibration sheet is laid under.
+        Runs until preview_stop (or Stop); the loaded job is put back into the DLL then. Already
+        showing a box: shows this one instead."""
+        try:
+            x0, y0, x1, y1 = (float(v) for v in box)
+        except (TypeError, ValueError):
+            raise AgentError(422, "box must be [x0, y0, x1, y1] in mm")
+        if not all(math.isfinite(v) for v in (x0, y0, x1, y1)) or not (x1 - x0 >= 1.0 and y1 - y0 >= 1.0):
+            raise AgentError(422, "box must be [x0, y0, x1, y1] in mm, at least 1 mm each way")
+        half = float((self.board or {}).get("field_mm") or BURN_FIELD_FALLBACK_MM) / 2.0
+        if any(abs(c) > half + 1e-9 for c in (x0, y0, x1, y1)):
+            raise AgentError(422, "outside the lens field (+-%.1f mm)" % half)
+        new = [x0, y0, x1, y1]
+        if self.test_mode:
+            raise AgentError(409, self.TEST_MODE_REFUSAL)
+        with self._lock:
+            if self.state == S.PREVIEW and self._preview_box is not None:
+                self._preview_box = new   # the loop builds it on its next pass
+                switched = True
+            else:
+                switched = False
+        if switched:
+            self._emit({"type": "state", **self.status()})
+            return self.status()
+        if self.state == S.PREVIEW:
+            self.preview_stop()   # the job's red light
+        restore = self._keep_loaded_job()   # Idle or Loaded, else refused
+        with self._lock:
+            self._require(S.IDLE, S.LOADED)
+            self._preview_stop.clear()
+            self._preview_drawing = self._preview_shown = None
+            self._preview_box, self._box_restore = new, restore
+            self._set_state(S.PREVIEW)
+        tmp = os.path.join(self.template_dir, "_camera_box.dxf")
+
+        def build(b: List[float]) -> None:
+            d = self.driver
+            d.set_offset(0.0, 0.0)
+            d.new_file()
+            os.makedirs(self.template_dir, exist_ok=True)
+            with open(tmp, "w", encoding="ascii") as f:
+                f.write(box_dxf(b))
+            d.add_file(tmp, self.BOX_NAME, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, 8, 1.0, 0, False)
+            got = d.entity_box(self.BOX_NAME)
+            if got and max(abs(g - w) for g, w in zip(got, b)) > BOX_TOL_MM:   # the DLL placed it otherwise
+                if got[2] - got[0] > 1e-6 and got[3] - got[1] > 1e-6:
+                    d.scale_entity(self.BOX_NAME, got[0], got[1], (b[2] - b[0]) / (got[2] - got[0]),
+                                   (b[3] - b[1]) / (got[3] - got[1]))
+                got = d.entity_box(self.BOX_NAME) or got
+                d.move_entity(self.BOX_NAME, b[0] - got[0], b[1] - got[1])
+                got = d.entity_box(self.BOX_NAME)
+                if got and max(abs(g - w) for g, w in zip(got, b)) > BOX_TOL_MM:
+                    raise DriverError("add_file", -2, "the DLL does not put the box where it belongs (%s)" % got)
+
+        def loop():
+            built, passes = None, 0
+            try:
+                while not self._preview_stop.is_set():
+                    b = list(self._preview_box or new)
+                    if b != built:
+                        build(b)
+                        built = b
+                    shows = {"box": b, "mode": "frame", "entity": None, "align": None, "pass": passes + 1}
+                    self._preview_drawing = shows
+                    self.driver.red_light_once("frame", None)
+                    try:
+                        self.inputs = self.driver.read_inputs()
+                    except DriverError:
+                        pass
+                    if not self._preview_stop.is_set():
+                        passes += 1
+                        self._preview_shown = shows
+            finally:
+                with contextlib.suppress(OSError):
+                    os.remove(tmp)
+
+        log.info("red light on the box %s mm", ", ".join("%.2f" % v for v in new))
+        self._emit({"type": "state", **self.status()})
+        fut = self.worker.submit(loop)
+        self._preview_future = fut
+        fut.add_done_callback(self._preview_ended)
+        return self.status()
+
+    def _box_ended(self, restore: Optional[Callable]) -> Dict:
+        """After the red light of a box: the loaded job back into the DLL, the state as before."""
+        with self._lock:
+            self._preview_box = self._box_restore = None
+            if self.state != S.PREVIEW:   # a failed pass has faulted the agent: keep that
+                return self.status()
+        if restore is not None:
+            try:
+                self._dll(restore, calls=8)
+            except AgentError:
+                return self.status()   # faulted (Error, no job)
+        with self._lock:
+            if self.state == S.PREVIEW:
+                old, self.state = self.state, (S.LOADED if self.job is not None else S.IDLE)
+                log.info("state %s -> %s (red light of the box off)", old, self.state)
+        self._emit({"type": "state", **self.status()})
         return self.status()
 
     # -- marking ------------------------------------------------------------------
@@ -2717,6 +2852,15 @@ class Controller:
             pts = [(cx + dx, cy + dy) for dy in offs for dx in offs]
             inside(*[c + s for pt in pts for c in pt for s in (-arm, arm)])
             return lambda: self.driver.mark_crosses(pts, arm)
+        if kind == "target":
+            # The camera's calibration target (common/target.py): its crosses for a part of width x height.
+            try:
+                t = burn_target(num("width"), num("height"))
+            except ValueError as e:
+                raise AgentError(422, str(e))
+            inside(reach(t))
+            pts = [tuple(p) for p in t["points"]]
+            return lambda: self.driver.mark_crosses(pts, t["arm"])
         if kind == "check_lines":
             return self.driver.mark_check_lines
         raise AgentError(422, "test burn must be %s" % ", ".join(BURN_KINDS))
