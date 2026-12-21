@@ -124,7 +124,7 @@ def api(page, method, path, body=None):
     return out["body"]
 
 
-def loaded_job(env):
+def loaded_job(env, layout=PLATE):
     """Signed in at the station with one job made and loaded; returns its id."""
     page = env["page"]
     page.do(goto=env["url"] + "/")
@@ -134,7 +134,7 @@ def loaded_job(env):
       f.append("name", "plate");
       f.append("file", new File([%s], "plate.ezd"));
       return (await (await fetch("/api/templates", {method: "POST", body: f})).json()).id;
-    }""" % json.dumps(PLATE.decode())
+    }""" % json.dumps(layout.decode())
     tid = page.do(eval="(%s)()" % form)
     api(page, "PUT", "/api/templates/%d/fields" % tid, [
         {"object_name": "SERIAL", "source_column": "serial", "max_length": 12},
@@ -209,3 +209,41 @@ def test_start_as_acknowledgement_of_a_fault_marks_nothing_and_the_next_press_ma
     while status(env, jid) != "Marked":
         assert time.time() < end, "the second press did not mark"
         time.sleep(0.1)
+
+
+MARK_READY = "(() => { const b = document.querySelector('#bMark'); return b && !b.disabled; })()"
+TWO_PENS = json.dumps({"objects": [{"name": "SERIAL", "pen": 1}, {"name": "TAG", "pen": 2}],
+                       "pens": {"1": {"power": 80.0}, "2": {"power": 20.0}}}).encode()
+
+
+@pytest.mark.parametrize("size", [[1280, 800], [1024, 768]])
+def test_mark_and_stop_are_in_view_without_scrolling(env, size):
+    env["ctl"].pen_adjust = True
+    jid = loaded_job(env, TWO_PENS)
+    page = env["page"]
+    page.do(size=size)
+    open_page(env, "#/job/%d" % jid, MARK_READY)
+    page.do(eval="document.querySelector('#moreOpts').open = true")  # what is folded below must not push them out
+    page.do(eval="document.querySelector('#main').style.paddingBottom = '900px'")  # as with the camera picture
+    for down in (0, 200):
+        page.do(eval="window.scrollTo(0, %d)" % down)
+        for button in ("#bMark", "#bStop"):
+            seen = page.do(eval="""(() => { const b = document.querySelector('%s'), r = b.getBoundingClientRect();
+              return r.top >= 0 && r.bottom <= innerHeight
+                && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()""" % button)
+            assert seen, "%s is out of view or covered at %s, scrolled by %d" % (button, size, down)
+
+
+def test_a_pen_without_a_tick_is_not_lasered(env):
+    env["ctl"].pen_adjust = True
+    jid = loaded_job(env, TWO_PENS)
+    page = env["page"]
+    open_page(env, "#/job/%d" % jid, MARK_READY)
+    page.do(eval="document.querySelector('#moreOpts').open = true")
+    page.do(eval="document.querySelector('#bPensOff').click()")
+    ticks = "[...document.querySelectorAll('#penOffDlg .pon')].map((e) => [e.value, e.checked])"
+    assert page.do(eval=ticks) == [["1", True], ["2", True]]  # ticked = is lasered
+    page.do(eval="document.querySelector('#penOffDlg .pon[value=\"2\"]').click()")
+    page.do(eval="document.querySelector('#poApply').click()")
+    page.do(wait="!document.querySelector('#penOffDlg').open")
+    assert env["ctl"].job.pens_off == [2]

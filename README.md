@@ -333,7 +333,7 @@ settings) is written to the append-only `change_log` with time, user, old and ne
   with *Align* next to it (a window with the arrow pad, red light on), then *Mark* and *Stop*.
   Under the red light: what it shows (*Frame* or *Shapes*) and one *Object* of the layout; with an
   object chosen, *Mark this object only* marks just that object. The job stays loaded and does not
-  count as marked. The mark log notes the object. *Switch pens off …* leaves out the objects of
+  count as marked. The mark log notes the object. *Choose pens …* leaves out the objects of
   chosen pens for this run, e.g. a logo already on the part (needs `laser.pen_adjust`).
 - **Templates** (simplified in 0.7.7): an overview (newest version and its state, the active one when
   it is older, part types; test template and DXF under *Mehr*) and an editor per version with
@@ -354,12 +354,13 @@ settings) is written to the append-only `change_log` with time, user, old and ne
   **Not yet tried on the laser:** run the smoke test (it now checks the editor calls in memory)
   and try the first edits on scrap.
 - **Station → Test the laser:** open a logged test job (template `test`, made by the DLL), live
-  door state and *Close door*, the 16 inputs (the one that changes when the door moves can be
+  door state and *Close door*.
+- **Station → Set up the wiring:** the 16 inputs (the one that changes when the door moves can be
   saved as `door_input_bit`), and *Find an output*: switches one output briefly (confirmation
   first) and saves it as `door_close_output_bit` if it closed the door. *All outputs off* writes 0
   to all 16 outputs at once (`lmc1_WritePort(0)`, e.g. a relay that keeps clicking; logged in the
   change log). Saved settings take effect after a restart.
-- **Station → Test the laser → Buttons and switches** (`laser.io_signals`, `common/io_signals.py`):
+- **Station → Set up the wiring → Buttons and switches** (`laser.io_signals`, `common/io_signals.py`):
   assign which input is the door's closed/open end switch, Start, Stop, the auto door switch, the
   emergency-stop circuit, focus up/down or a custom signal, by pressing it while the inputs are
   polled every 0.05 s. Buttons (pressed and released), switches (stay) and the door's two end
@@ -608,7 +609,7 @@ parts at a desk, the laser simulated; not on the machine.
   finds a rectangle of the template's plate size; red light on, it finds the frame; the alignment is
   moved by what is missing and measured again until it is within `camera.tolerance_mm` /
   `tolerance_deg`. The red light stays on; the picture shows part (green), target (dashed) and frame
-  (red). *Nur messen* moves nothing. *Lage als Soll merken* keeps where the frame sits on a part
+  (red). *Nur messen* moves nothing. *Lage auf dem Teil merken* keeps where the frame sits on a part
   aligned by hand as the template's target (default: centred and parallel).
 - **Parts of any shape** (pipes, vessels, round parts): *Ausrichten → Teil einlernen*. Step 1, the part
   out: *Leeres Feld aufnehmen*. Step 2, one part in and the frame aligned by hand: *Teil einlernen*.
@@ -622,7 +623,7 @@ parts at a desk, the laser simulated; not on the machine.
 - **One part, several templates** (0.8.34): a part is taught once per **part type** (the job's part
   type), not per template. The outline or handle is kept as `part:<part type>`; each template keeps only
   where its layout sits on it (`target:<template>` with `"part"`). For a further template of the same
-  part type: load its job, align the red-light frame on the part by hand, *Lage als Soll merken*. The
+  part type: load its job, align the red-light frame on the part by hand, *Lage auf dem Teil merken*. The
   part need not lie where it lay before. Teaching the part again (*Teil einlernen*) keeps the other
   templates' places on it. If it looks like another part, they keep the old outline as their own.
   Recognition names the part type and its templates. Teaching taught before 0.8.34 stays per template

@@ -31,11 +31,11 @@ Oben rechts steht immer der Zustand: *Agent: Loaded / Marking / Idle / Error*, d
 
 ## Ausrichten
 
-Liegt das Teil nicht genau in der Vorrichtung, im Feld **Ausrichten** (unter den Tasten):
+Liegt das Teil nicht genau in der Vorrichtung, **Ausrichten** neben dem Rotlicht antippen:
 Pfeile verschieben die Markierung, ⟲ ⟳ drehen sie (auch mit den Pfeiltasten und [ ]).
 Das **Rotlicht** startet dabei von selbst und zeigt die neue Lage auf dem Teil.
-**Schritt** wählt 0,1 / 0,5 / 1 / 5 mm bzw. Grad. **0** setzt zurück.
-**Für Vorlage speichern** merkt sich die Ausrichtung: jedes weitere Teil dieser Vorlage
+**Schritt** wählt 0,1 / 0,5 / 1 / 5 mm bzw. Grad. **Zurücksetzen** geht auf 0 zurück.
+**Für alle Teile dieser Vorlage speichern** merkt sich die Ausrichtung: jedes weitere Teil dieser Vorlage
 startet damit (eine Vorrichtung muss nur einmal ausgerichtet werden).
 **Markieren** schaltet das Rotlicht ab und markiert an der gezeigten Stelle.
 Die Ausrichtung steht bei jedem Versuch im Verlauf.
@@ -45,7 +45,7 @@ links das Livebild das Teil. **Automatisch ausrichten** sucht das Teil und schie
 darauf; danach bleibt das Rotlicht an, im Bild ist das Teil grün umrandet, der Rahmen rot. Stimmt es,
 **Fertig** und dann **Markieren**; sonst mit den Pfeilen nachstellen. **Nur messen** zeigt nur, wie weit
 der Rahmen daneben liegt. Soll der Rahmen nicht mittig auf dem Teil sitzen: ein Teil von Hand
-ausrichten, dann **Lage als Soll merken** (gilt für die Vorlage). Die Kamera ändert nur die Lage, nicht
+ausrichten, dann **Lage auf dem Teil merken** (gilt für die Vorlage). Die Kamera ändert nur die Lage, nicht
 die Höhe. Geht bisher nur mit einem Teil je Lauf.
 
 **Schneller, ohne das Fenster:** Ist der Auftrag geladen, steht über *Markieren* das Bild **Platzierung auf
@@ -66,7 +66,7 @@ aus: das Teil ungefähr so einlegen wie beim Einlernen (höchstens 45° gedreht)
 Art passt, darf beliebig gedreht liegen. Platten findet die Kamera ohne Einlernen an Breite und Höhe.
 **Ein Teil, mehrere Vorlagen** (ab 0.8.34): Ein Teil wird einmal je **Teiletyp** eingelernt, nicht je
 Vorlage. Für jede weitere Vorlage desselben Teiletyps: ihren Auftrag laden, das Teil einlegen (die Lage ist
-egal), den Rotlicht-Rahmen von Hand richtig auf das Teil legen und **Lage als Soll merken**. Das Teil muss
+egal), den Rotlicht-Rahmen von Hand richtig auf das Teil legen und **Lage auf dem Teil merken**. Das Teil muss
 nicht neu eingelernt werden. Wird das Teil später neu eingelernt, behalten die anderen Vorlagen ihre Lage
 darauf. **Teil erkennen** nennt den Teiletyp und seine Vorlagen. **Runde Teile mit Griff**
 (Blenden, Steckscheiben): **Auf dem Griff einlernen** statt *Teil einlernen*, einmal für alle Größen; der Griff
@@ -116,10 +116,10 @@ Endmaß (*Fokus einlernen* im selben Fenster).
 ## Laserparameter für einen Lauf
 
 Markiert ein Teil zu schwach oder zu stark (anderes Material, andere Charge): nach **Laden**
-**Laserparameter …** antippen. Je Stift lassen sich die Einstellungen ändern, für die der Admin
+unter **Mehr Optionen** (unter Stopp) **Laserparameter …** antippen. Je Stift lassen sich die Einstellungen ändern, für die der Admin
 in der Vorlage einen Bereich hinterlegt hat (Leistung, Geschwindigkeit, Frequenz, Durchläufe),
 mit − / + oder eintippen, dann **Übernehmen**. Das Rotlicht geht dabei aus. Ein gelber Hinweis
-im Ablauf zeigt die geänderten Werte. Sie gelten nur für diesen Lauf (**Geladen – neu laden**
+im Ablauf zeigt die geänderten Werte. Sie gelten nur für diesen Lauf (**Neu laden**
 fragt deshalb vorher, ob sie verloren gehen dürfen): beim nächsten Laden
 gelten wieder die Werte der Vorlage, **Vorlage-Werte** setzt sie sofort zurück. Jeder Versuch
 im Verlauf nennt die benutzten Werte. Die Taste fehlt, wenn die Vorlage keine Bereiche hat oder
@@ -127,11 +127,11 @@ die Stiftänderung an diesem Laser ausgeschaltet ist.
 
 ## Rotlicht genauer, ein Objekt allein, Stifte aus
 
-Unter **Rotlicht** wählt **Rotlicht zeigt** den **Rahmen** um alles oder die **Konturen** selbst,
+Unter **Mehr Optionen** (unter Stopp) wählt **Rotlicht zeigt** den **Rahmen** um alles oder die **Konturen** selbst,
 **Objekt** ein einzelnes Objekt der Vorlage (oder alle). Läuft das Rotlicht, wechselt es sofort.
 Ist ein Objekt gewählt, lasert **Nur dieses Objekt lasern** nur dieses (z. B. ein Feld, das zu
 schwach kam). Der Auftrag bleibt geladen und gilt danach nicht als gelasert; der Verlauf nennt
-das Objekt. **Stifte ausschalten …** lässt für diesen Lauf alle Objekte eines Stifts weg
+das Objekt. **Stifte wählen …** lässt für diesen Lauf alle Objekte eines Stifts ohne Haken weg
 (z. B. ein Logo, das schon auf dem Teil ist); ein gelber Hinweis zeigt es, der Verlauf auch.
 
 ## Mehrere Schilder in einem Lauf
@@ -174,7 +174,7 @@ aus der Warteschlange; unter „erledigte zeigen“ bleiben sie sichtbar.
 | Quelldatenbank nicht erreichbar | Weiter mit **Manuelle Eingabe**. |
 | Auftrag soll nicht markiert werden | **Auftrag abbrechen** und die Rückfrage bestätigen. Auch **✓ Erledigt**, **Löschen** (Aufträge) und **Jetzt neu starten** fragen vorher nach. |
 | „Änderungen verwerfen?“ | Auf der Vorlagen-Seite ist etwas nicht gespeichert. **Hierbleiben** und speichern, oder **Verwerfen**. |
-| „Die Werte im Auftrag wurden geändert, nachdem er geladen wurde“ | Das Büro hat die Position geändert, während sie am Laser geladen war. Es wurde nichts markiert. **Laden** (bzw. **Geladen – neu laden**) tippen: der Laser bekommt die neuen Werte, dann markieren. |
+| „Die Werte im Auftrag wurden geändert, nachdem er geladen wurde“ | Das Büro hat die Position geändert, während sie am Laser geladen war. Es wurde nichts markiert. **Laden** (bzw. **Neu laden**) tippen: der Laser bekommt die neuen Werte, dann markieren. |
 | Vorlage: „Datei nicht lesbar“ | Die Laser-DLL kann die hochgeladene .ezd nicht lesen (beschädigt oder mit einer neueren EzCad-Version gespeichert). Der Laser und ein geladener Auftrag sind davon nicht betroffen. Datei in SIC Laser PC öffnen, speichern und als neue Version hochladen. |
 | „Tasten und Schalter lassen sich während des Markierens nicht ändern“ | Erst nach dem Markieren zuordnen. |
 | Station: „Die Werte dieses Auftrags wurden im Büro geändert“ | Das Büro hat die Position geändert, während sie geladen ist. **Neu laden** tippen; markiert wird nur mit den neuen Werten. Die Seite wird sonst nicht neu gezeichnet, wenn im Büro etwas anderes geändert wird. |
@@ -194,14 +194,14 @@ aus der Warteschlange; unter „erledigte zeigen“ bleiben sie sichtbar.
 | Tür bleibt offen, Start schließt sie nicht | Nach dem Einschalten ist die Tür im **Handbetrieb** (Modus-Lampe aus). Wahlschalter am Bedienfeld **nach links** drehen: Automatik, blaue Lampe an. Im Handbetrieb: Wahlschalter nach rechts öffnet/schließt die Tür. |
 | **Modus-Lampe blinkt** (es klickt) | Störung der XL-BOX: Not-Aus-Kreis nicht initialisiert (am Bildschirm der Lasereinheit **E-STOP RESET** drücken), Fehler der Laserquelle, Stopp im Automatikzyklus, Tür schließt nicht rechtzeitig, Tür während des Markierens geöffnet. **START drücken quittiert die Störung.** |
 | „Tür hängt" | Die Tür steht zwischen auf und zu. Nicht in den Türweg greifen. Druckluft prüfen (mind. 5 bar), blinkt die Modus-Lampe: START. |
-| Ein Relais klickt dauerhaft | Zuerst die **Modus-Lampe** ansehen (siehe oben). Sonst **NOT-AUS**. Admin an der Maschine: Station → Laser testen → **Alle Ausgänge aus**. Klickt es weiter, auch nach Aus- und Einschalten der XLbox: XLbox aus lassen, SIC Marking anrufen. |
+| Ein Relais klickt dauerhaft | Zuerst die **Modus-Lampe** ansehen (siehe oben). Sonst **NOT-AUS**. Admin an der Maschine: Station → Anschlüsse einrichten → **Alle Ausgänge aus**. Klickt es weiter, auch nach Aus- und Einschalten der XLbox: XLbox aus lassen, SIC Marking anrufen. |
 
 Nur der Browser an der Maschine kann markieren. Im Büro lassen sich Aufträge vorbereiten
 und der **Verlauf** (mit CSV-Export) ansehen.
 
 ## Tasten und Schalter zuordnen (Admin, einmal an der Maschine)
 
-Station → Laser testen → **Tasten und Schalter**. Für jede Zeile **Zuordnen** und den Anweisungen
+Station → Anschlüsse einrichten → **Tasten und Schalter**. Für jede Zeile **Zuordnen** und den Anweisungen
 folgen: das Portal beobachtet die Eingänge der Steuerkarte, während man die Taste drückt oder den
 Schalter umlegt, und erkennt den Eingang selbst.
 
@@ -319,7 +319,7 @@ Platten je Lauf, Stifte, DXF und Export. Die Zahl daneben zählt die Hinweise da
   änderbar. Neue Versionen übernehmen die Bereiche. Wirkt nur, wenn `laser.pen_adjust` in
   `sickshitserver.json` eingeschaltet ist (erst nach dem Stift-Schritt des Smoke-Tests).
 
-**DXF übernehmen:** Vorlagen → **Mehr** → **Aus DXF …** (oder in einer Vorlage Erweitert → **DXF hinzufügen**).
+**DXF übernehmen:** Vorlagen → **Testvorlage und DXF** → **Aus DXF …** (oder in einer Vorlage Erweitert → **DXF hinzufügen**).
 
 1. **Basisvorlage** wählen: eine vorhandene Version mit eingestellten Stiften und Textfeldern.
 2. **.dxf-Datei** wählen. Das Portal liest sie sofort (ohne Laser) und zeigt Größe, Einheit,
@@ -417,7 +417,7 @@ only **Replace** takes it off the laser.
 If the part does not sit exactly in the jig, use the **Align** panel below the buttons: arrows
 move the mark, ⟲ ⟳ rotate it (also the arrow keys and [ ]). The **red light** starts by
 itself and shows the new position on the part. **Step** chooses 0.1 / 0.5 / 1 / 5 mm or degrees;
-**0** resets. **Save for template** keeps the alignment: every further part of this template
+**Reset** goes back to 0. **Save for all parts of this template** keeps the alignment: every further part of this template
 starts with it (a jig needs aligning only once). **Mark** switches the red light off and marks
 where it showed. History lists the alignment of every attempt.
 
@@ -426,7 +426,7 @@ shows the part in a live picture on the left. **Align automatically** finds the 
 turns the layout onto it; the red light then stays on, and the picture outlines the part in green and
 the frame in red. If it is right, **Done** and then **Mark**; otherwise adjust with the arrows.
 **Measure only** just tells how far the frame is off. If the frame should not sit in the middle of
-the part: align one part by hand, then **Keep this position as target** (kept for the template). The
+the part: align one part by hand, then **Remember position on the part** (kept for the template). The
 camera changes the position only, not the height. One part per run for now.
 
 **Quicker, without the window:** once the job is loaded, the picture **Placement on the part** above *Mark*
@@ -446,8 +446,8 @@ the field the camera says so and moves nothing. A pipe looks the same turned by 
 roughly as it was taught (turned by 45° at most). A part that fits one way only may lie any way round.
 Plates are found by width and height without teaching. **One part, several templates** (from 0.8.34): a part
 is taught once per **part type**, not per template. For each further template of the same part type: load
-its job, put the part in (anywhere), lay the red-light frame right on the part by hand and press **Keep
-this position as target**. The part need not be taught again. If the part is taught again later, the
+its job, put the part in (anywhere), lay the red-light frame right on the part by hand and press **Remember
+position on the part**. The part need not be taught again. If the part is taught again later, the
 other templates keep their places on it. **Recognise the part** names the part type and its templates. **Round parts with a handle** (orifice plates, blanks): **Teach on the handle** instead of *Teach
 the part*, once for every size; the handle may point any way. Which part lies there? As soon as a part
 lies still and the red light is off, the picture zooms to it, outlines it in green and names it below
@@ -492,19 +492,19 @@ the line below then says **Right direction: keep going** or **Wrong direction**.
 window).
 
 **Laser settings for one run.** If a part marks too faint or too strong (another material or
-batch): after **Load**, tap **Laser settings …**. Per pen you can change the settings the admin
+batch): after **Load**, open **More options** (below Stop) and tap **Laser settings …**. Per pen you can change the settings the admin
 gave a range for in the template (power, speed, frequency, loops), with − / + or by typing, then
 **Apply**. The red light switches off. A yellow note in the steps shows the changed values. They
-apply to this run only (so **Loaded – load again** asks before they are lost): the next load has
+apply to this run only (so **Load again** asks before they are lost): the next load has
 the template's values again, and **Template values**
 resets them at once. Every attempt in history lists the values used. The button is missing when
 the template has no ranges or pen changes are switched off for this laser.
 
-**Red light, one object, pens off.** Under **Red light**, **Red light shows** chooses the
+**Red light, one object, pens off.** Under **More options** (below Stop), **Red light shows** chooses the
 **Frame** around everything or the **Shapes** themselves, **Object** a single object of the
 template (or all). While the red light runs it switches at once. With an object chosen, **Mark
 this object only** marks just that one (e.g. a field that came out too faint). The job stays
-loaded and does not count as marked; history names the object. **Switch pens off …** leaves out
+loaded and does not count as marked; history names the object. **Choose pens …** leaves out
 every object of a pen for this run (e.g. a logo already on the part); a yellow note shows it,
 and so does history.
 
@@ -548,7 +548,7 @@ values, **Save** – or **import** a CSV file from Excel. Marked positions leave
 | Source database unreachable | Carry on with **Manual entry**. |
 | Job must not be marked | **Cancel job** and confirm. **✓ Done**, **Delete** (Orders) and **Restart now** also ask first. |
 | "Discard the changes?" | Something on the template page is not saved. **Stay here** and save, or **Discard**. |
-| "The order's values were changed after it was loaded" | The office changed the position while it was loaded on the laser. Nothing was marked. Tap **Load** (or **Loaded – load again**): the laser gets the new values; then mark. |
+| "The order's values were changed after it was loaded" | The office changed the position while it was loaded on the laser. Nothing was marked. Tap **Load** (or **Load again**): the laser gets the new values; then mark. |
 | Template: "File unreadable" | The laser DLL cannot read the uploaded .ezd (damaged, or saved by a newer EzCad). The laser and a loaded job are not affected. Open the file in SIC Laser PC, save it and upload it as a new version. |
 | "Buttons and switches cannot be changed while marking" | Assign them after the mark. |
 | Station: "The values of this job were changed in the office" | The office changed the position while it is loaded. Tap **Load again**; only the new values are marked. Other changes in the office no longer redraw the page. |
@@ -567,14 +567,14 @@ values, **Save** – or **import** a CSV file from Excel. Marked positions leave
 | Door stays open, Start does not close it | After switching on, the door is in **manual mode** (mode lamp off). Turn the selector on the panel **to the left**: automatic, blue lamp on. In manual mode, turning the selector to the right opens/closes the door. |
 | **Mode lamp flashing** (clicking) | XL-BOX fault: emergency-stop line not initialised (press **E-STOP RESET** on the laser unit's screen), laser source fault, Stop during the automatic cycle, door closing timeout, door opened during marking. **Pressing START acknowledges the fault.** |
 | "Door stuck" | The door is between open and closed. Keep out of the door's path. Check the compressed air (5 bar min.); if the mode lamp flashes: START. |
-| A relay keeps clicking | First look at the **mode lamp** (above). Otherwise **emergency stop**. Admin at the machine: Station → Test the laser → **All outputs off**. If it keeps clicking, also after switching the XLbox off and on: leave the XLbox off, call SIC Marking. |
+| A relay keeps clicking | First look at the **mode lamp** (above). Otherwise **emergency stop**. Admin at the machine: Station → Set up the wiring → **All outputs off**. If it keeps clicking, also after switching the XLbox off and on: leave the XLbox off, call SIC Marking. |
 
 Only the browser at the machine can mark. Office PCs can prepare jobs and read **History**
 (with CSV export).
 
 ## Assigning buttons and switches (admin, once at the machine)
 
-Station → Test the laser → **Buttons and switches**. For each row press **Assign** and follow the
+Station → Set up the wiring → **Buttons and switches**. For each row press **Assign** and follow the
 steps: the portal watches the controller's inputs while you press the button or flip the switch,
 and finds the input itself.
 
@@ -688,7 +688,7 @@ per run, pens, DXF and export. The number next to it counts the hints inside.
   ranges. Works only when `laser.pen_adjust` is switched on in `sickshitserver.json` (only after the
   smoke test's pen step).
 
-**Take a DXF:** Templates → **More** → **From DXF …** (or Advanced → **Add DXF** in a template).
+**Take a DXF:** Templates → **Test template and DXF** → **From DXF …** (or Advanced → **Add DXF** in a template).
 
 1. Choose the **base template**: an existing version with its tuned pens and text fields.
 2. Choose the **.dxf file**. The portal reads it at once (no laser needed) and shows its size,
