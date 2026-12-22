@@ -286,8 +286,16 @@ class CameraStation:
         """How a part type is found (taught once, for all its templates): outline or handle; None if not taught."""
         return self._get_real("part:" + part_type) if part_type else None
 
+    def _link(self, template_name: str) -> Optional[str]:
+        """The taught part a template was connected to by hand while its place on it is still to be taught."""
+        return (self._get("link:" + template_name) or {}).get("part")
+
     def _part_type(self, st: Dict, t: Dict) -> Optional[str]:
-        """The loaded job's part type; without one, the only part type the template is for (None if several)."""
+        """The part the template was connected to by hand; else the loaded job's part type; without one, the
+        only part type the template is for (None if several)."""
+        link = self._link(t["name"])
+        if link:
+            return link
         jid = str(st["job"]["job_id"])
         try:
             if jid.startswith("B"):
@@ -312,7 +320,93 @@ class CameraStation:
             for r in conn.execute("SELECT key, value FROM camera_data WHERE key LIKE 'target:%'"):
                 if json.loads(r["value"]).get("part") == part_type:
                     names.add(r["key"][len("target:"):])
+            for r in conn.execute("SELECT key, value FROM camera_data WHERE key LIKE 'link:%'"):
+                if json.loads(r["value"]).get("part") == part_type:
+                    names.add(r["key"][len("link:"):])
         return sorted(names)
+
+    # -- which template is for which taught part (the Templates page) -----------------------
+
+    def _outline_brief(self, t: Dict) -> Dict:
+        pts = (t.get("ref") or {}).get("points") or []
+        return {"kind": t["kind"], "at": t.get("at"), "by": t.get("by"), "area_mm2": (t.get("ref") or {}).get("area_mm2"),
+                "width_mm": t.get("width_mm"), "disc_mm": t.get("disc_mm"), "points": pts[::max(1, len(pts) // 90)]}
+
+    def parts(self) -> Dict:
+        """Every taught part: {"parts": [{"part", "kind", "at", "by", "points": its outline in mm, "templates":
+        [{"name", "placed": whether its place on the part is taught}]}], "own": the same for those taught for
+        one template alone ("template")}."""
+        with self.portal.db.connect() as conn:
+            keys = [r["key"] for r in conn.execute("SELECT key FROM camera_data WHERE key LIKE 'part:%' OR key LIKE 'target:%' "
+                                                   "ORDER BY key")]
+        parts, own = [], []
+        for key in keys:
+            kind, name = key.split(":", 1)
+            v = self._get_real(key)
+            if not v or v.get("kind") not in TAUGHT_PARTS or v.get("part"):
+                continue
+            if kind == "target":
+                own.append(dict(self._outline_brief(v), template=name))
+            else:
+                parts.append(dict(self._outline_brief(v), part=name, templates=[
+                    {"name": n, "placed": self._part_of(n) == name} for n in self._part_templates(name)]))
+        return {"parts": parts, "own": own}
+
+    def _same_layout(self, a: Dict, b: Dict) -> bool:
+        """Whether two templates have the same objects at the same places: then their frames belong at the same place."""
+        a, b = self.portal.object_boxes(a), self.portal.object_boxes(b)
+        return bool(a) and set(a) == set(b) and all(abs(x - y) < 0.1 for n in a for x, y in zip(a[n], b[n]))
+
+    def connect(self, template_name: str, part: Optional[str], user: Optional[Dict] = None) -> Dict:
+        """Connect a template to a part taught before, or (PART None) to none: then a plate of its size is looked
+        for. Where the layout sits on the part is each template's own: taken over from one with the same layout,
+        else still to be taught (its frame put in place by hand, the part itself not again)."""
+        with self.portal.db.connect() as conn:
+            row = conn.execute("SELECT id FROM template WHERE name = ? ORDER BY active DESC, version DESC",
+                               (template_name,)).fetchone()
+            t = self.portal._template(conn, row["id"]) if row else None
+        if t is None:
+            raise PortalError(404, "template %s not found" % template_name)
+        if part and (self.part(part) or {}).get("kind") not in TAUGHT_PARTS:
+            raise PortalError(404, "camera: no part %s is taught" % part)
+        if part and self._part_of(template_name) == part:
+            return self.teaching(template_name)
+        place, source = None, None
+        for n in self._part_templates(part) if part else []:
+            raw = self._get_real("target:" + n)
+            if n == template_name or not raw or raw.get("part") != part:
+                continue
+            with self.portal.db.connect() as conn:
+                row = conn.execute("SELECT id FROM template WHERE name = ? ORDER BY active DESC, version DESC", (n,)).fetchone()
+                other = self.portal._template(conn, row["id"]) if row else None
+            if other and self._same_layout(t, other):
+                place, source = {k: v for k, v in raw.items() if k != "checks"}, n
+                break
+        if place:
+            place.update(at=time.time(), by=_uname(user))
+        note = ("connected to part %s%s" % (part, ", place as template %s" % source if source else ", place still to be taught")
+                if part else "connected to no part")
+        log.info("camera: template %s %s by %s", template_name, note, _uname(user))
+        if place or self._get("target:" + template_name) is not None:
+            self._put("target:" + template_name, place, user, note=note)
+        if (part and not place) or self._get("link:" + template_name) is not None:
+            self._put("link:" + template_name, {"part": part, "at": time.time(), "by": _uname(user)} if part and not place else None,
+                      user, note=note)
+        self.last = None
+        return self.teaching(template_name)
+
+    def forget_part(self, part: str, user: Optional[Dict] = None) -> Dict:
+        """Delete a taught part, and with it the place of every template on it: those look for a plate again."""
+        if self._get("part:" + part) is None:
+            raise PortalError(404, "camera: no part %s is taught" % part)
+        log.info("camera: part %s deleted by %s", part, _uname(user))
+        with self.portal.db.connect() as conn:
+            keys = [r["key"] for r in conn.execute("SELECT key, value FROM camera_data WHERE key LIKE 'target:%' OR key LIKE 'link:%'")
+                    if json.loads(r["value"]).get("part") == part]
+        for key in keys + ["part:" + part]:
+            self._put(key, None, user, note="part %s deleted" % part)
+        self.last = None
+        return self.parts()
 
     def focus_calibration(self) -> Optional[Dict]:
         return self._get("focus")
@@ -1260,14 +1354,15 @@ class CameraStation:
         shape = bool(target) and target.get("kind") in TAUGHT_PARTS
         if as_plate and shape:
             target, shape = None, False
-        if not shape and (not t.get("plate_width_mm") or not t.get("plate_height_mm")):
+        if not shape and not as_plate and self._link(t["name"]) or \
+                not shape and (not t.get("plate_width_mm") or not t.get("plate_height_mm")):
             pt = self._part_type(st, t)
             known = self.part(pt)
             if known and known.get("kind") in TAUGHT_PARTS:
                 raise PortalError(409, "camera: part %s is taught, but template %s has no place on it yet: align the "
                                        "frame on it by hand and keep that position" % (pt, t["name"]))
-            raise PortalError(409, "camera: template %s has no plate size (Templates, step 3) and no part was taught "
-                                   "for it (Align > Teach a part)" % t["name"])
+            raise PortalError(409, "camera: template %s has no plate size (Templates, step 4) and no part was taught "
+                                   "for it (Templates > Part and camera)" % t["name"])
         off = self._off_frame()
         h = self._h(off)
         if self._red_due:
@@ -1972,7 +2067,7 @@ class CameraStation:
         before = self._agent(self.portal.agent.status)
         taught = self._taught_parts()
         if not taught:
-            raise PortalError(409, "camera: no part was taught yet (Align > Teach a part)")
+            raise PortalError(409, "camera: no part was taught yet (Templates > Part and camera)")
         try:
             off = self._off_frame()
         finally:
@@ -1995,7 +2090,7 @@ class CameraStation:
         if not rows:
             if problem is not None:
                 raise self._refusal(problem)
-            raise PortalError(409, "camera: no picture of the empty field yet (Align > Teach a part, step 1)")
+            raise PortalError(409, "camera: no picture of the empty field yet (Templates > Part and camera, step 1)")
         out = self._best_match(rows)
         self._log("part compared with %d taught: %s", len(rows), json.dumps(out, sort_keys=True))
         try:
@@ -2451,6 +2546,8 @@ class CameraStation:
                 self._put("part:" + pt, taught, user, note="part %s taught with template %s" % (pt, t["name"]))
             target = dict({k: v for k, v in target.items() if k not in PART_KEYS}, part=pt)
         self._put("target:" + t["name"], target, user)
+        if self._link(t["name"]):
+            self._put("link:" + t["name"], None, user)   # connected and taught now
         brief = self._target_brief(self.target(t["name"]))
         self._log("kept for template %s%s: %s", t["name"], " on part %s" % pt if target.get("part") else "",
                   json.dumps({k: v for k, v in brief.items() if k not in ("at", "by")}, sort_keys=True))
@@ -2509,7 +2606,7 @@ class CameraStation:
     def forget_target(self, template_name: str, user: Optional[Dict] = None) -> Dict:
         """Forget what was taught for a template: the target, and the picture of the empty field."""
         log.info("camera: teaching for template %s deleted by %s", template_name, _uname(user))
-        for key in ("target:", "bg:"):
+        for key in ("target:", "link:", "bg:"):
             if self._get(key + template_name) is not None:
                 self._put(key + template_name, None, user)
         self.last = None
@@ -2586,8 +2683,8 @@ class CameraStation:
         without one."""
         bg, whose = self._empty_record(template_name)
         if bg is None:
-            raise PortalError(409, "camera: no picture of the empty field for template %s yet (Align > Teach a part, "
-                                   "step 1)" % template_name)
+            raise PortalError(409, "camera: no picture of the empty field for template %s yet (Templates > Part and "
+                                   "camera, step 1)" % template_name)
         return self._fitted(self._unpack(bg["jpg"]), frame, bg), whose
 
     def _empty_or_none(self, template_name: str, frame):
@@ -2617,7 +2714,7 @@ class CameraStation:
                 pass
             if template_name is None:
                 return {"template": None, "target": None, "empty": None, "plate": None, "part_type": None, "part": None,
-                        "templates": [], "linked": False}
+                        "templates": [], "linked": False, "place_missing": False}
         else:
             with self.portal.db.connect() as conn:
                 row = conn.execute("SELECT id FROM template WHERE name = ? ORDER BY active DESC, version DESC",
@@ -2625,7 +2722,8 @@ class CameraStation:
                 t = self.portal._template(conn, row["id"]) if row else None
         bg, whose = self._empty_record(template_name)
         plate = [t["plate_width_mm"], t["plate_height_mm"]] if t and t.get("plate_width_mm") and t.get("plate_height_mm") else None
-        pt = self._part_of(template_name)
+        link = self._link(template_name)
+        pt = link or self._part_of(template_name)
         if pt is None and st_job:
             pt = self._part_type(st_job, t)
         elif pt is None:
@@ -2639,7 +2737,7 @@ class CameraStation:
                                                   "from": bg.get("template")},
                 "plate": plate, "part_type": pt, "part": part,
                 "templates": self._part_templates(pt) if pt else [],
-                "linked": bool(pt) and self._part_of(template_name) == pt}
+                "linked": bool(pt) and self._part_of(template_name) == pt, "place_missing": bool(link)}
 
     # -- focus: the two red pointer dots --------------------------------------------------
 

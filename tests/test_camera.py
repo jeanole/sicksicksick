@@ -739,7 +739,7 @@ def test_a_part_taught_by_example_is_found_by_its_outline(env):
     assert calibrated(c)
     assert c.get("/api/camera/teaching").json() == {"template": "tag", "target": None, "empty": None, "plate": list(PLATE),
                                                     "mount": "head", "part_type": "TAG", "part": None, "templates": ["tag"],
-                                                    "linked": False}
+                                                    "linked": False, "place_missing": False}
 
     # A condensate pot instead of a plate: the plate finder does not know it.
     sc.place_part(shape_vessel(), cx=2, cy=1, angle=0)

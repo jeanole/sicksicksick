@@ -619,8 +619,16 @@ parts at a desk, the laser simulated; not on the machine.
   `tolerance_deg`. The red light stays on; the picture shows part (green), target (dashed) and frame
   (red). *Nur messen* moves nothing. *Lage auf dem Teil merken* keeps where the frame sits on a part
   aligned by hand as the template's target (default: centred and parallel).
-- **Parts of any shape** (pipes, vessels, round parts): *Ausrichten → Teil einlernen*. Step 1, the part
-  out: *Leeres Feld aufnehmen*. Step 2, one part in and the frame aligned by hand: *Teil einlernen*.
+- **Which part a template is for** (0.8.41): *Vorlagen* → the template → *Teil und Kamera*. There is its
+  plate size, and what the camera looks for: a plate of this size, or a taught part. A template connected
+  to a part takes the place of the layout over from another template with the same layout on that part;
+  otherwise only the place is still to be kept (*Lage auf dem Teil merken*), and until then it is not
+  aligned. *Vorlagen → Eingelernte Teile* lists every taught part with its outline and its templates, to
+  connect, disconnect or delete. Connections can be changed at any PC, teaching needs the laser PC. The
+  *Ausrichten* window is for the daily work and links there; operators, who have no *Vorlagen* page, still
+  find the teaching steps in it.
+- **Parts of any shape** (pipes, vessels, round parts): *Vorlagen* → the template → *Teil und Kamera* →
+  *Teil einlernen und prüfen* (offers to load an open job with the template). Step 1, the part out: *Leeres Feld aufnehmen*. Step 2, one part in and the frame aligned by hand: *Teil einlernen*.
   Step 3, *Prüfen*: the part is moved, turned and put down the other way round, aligned onto each time, and
   the operator says whether the marking sits right. Only turns that show on the part are asked for; the
   answers are kept with the taught part. Step 3 is no condition for marking.

@@ -53,6 +53,7 @@ BURN_CROSS_MAX = 5              # crosses per row and column
 BURN_TIMEOUT = 120.0            # longest test burn (the check pattern covers the whole field)
 BOARD_POLL_SECONDS = 10.0       # how often the laser-ready flag is read while Idle or Loaded
 FAST_POLL_SECONDS = 0.05        # input poll while buttons are being assigned at the station
+STOP_CONFIRM_SECONDS = 0.005    # a mark's Stop button seen pressed once is read again after this, not a poll later
 BUTTON_POLL_SECONDS = 0.05      # input poll with a start or stop button assigned: a 0.1 s tap is read twice
 # A door the input watch saw shut this short a time before lmc1_Mark returned, and open right after,
 # was opened after the mark (the machine opens it when a mark ends), not while the laser ran.
@@ -692,7 +693,9 @@ class Controller:
         log.info("watching the inputs while the laser runs (every %.0f ms): %s",
                  BUTTON_POLL_SECONDS * 1000, self._describe_inputs())
         try:
-            while not done.wait(BUTTON_POLL_SECONDS):
+            # Stop counts after two reads: the second comes at once, so a short tap is not lost when the
+            # PC is busy and the next poll late.
+            while not done.wait(STOP_CONFIRM_SECONDS if self._pressed_reads.get("stop") == 1 else BUTTON_POLL_SECONDS):
                 t0 = time.monotonic()
                 try:
                     value = self.driver.read_inputs_live()

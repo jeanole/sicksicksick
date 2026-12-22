@@ -345,7 +345,7 @@ Object.assign(T.de, {
   "area.order": "Auftrag", "area.queue": "Warteschlange", "area.template": "Vorlage", "area.user": "Benutzer", "area.setting": "Einstellung", "area.job": "Markierauftrag",
   planRun: "Lauf {n}", planPlate1: "1 Platte", planPlates: "{k} Platten", planFull: "voll", planFree: "noch {n} frei", planPos: "{n} Pos.", runOne: "Lauf", runMany: "Läufe", planCap: "{c} Platten je Lauf", planCap1: "1 Platte je Lauf",
   noTplGroup: "Ohne Vorlage", noTplGroupHint: "Diese Positionen haben noch keine Vorlage: auf eine Vorlage ziehen oder über ⋯ eine wählen.",
-  noPlateRun: "Plattengröße fehlt (Vorlagen → Schritt 3): jede Position ist ein eigener Lauf.",
+  noPlateRun: "Plattengröße fehlt (Vorlagen → Schritt 4): jede Position ist ein eigener Lauf.",
   splitOf: "{k} von {n} Pos.", byHand: "von Hand", overdue: "überfällig", todayDue: "heute", noDate: "ohne Datum",
   onceBadge: "nur diese Markierung", ownTplBadge: "eigene Vorlage", moveUp: "Nach oben", moveDown: "Nach unten", more: "Mehr",
   queueHint: "Position antippen, um sie zu markieren. Am ⠿ ziehen, um die Reihenfolge zu ändern.",
@@ -405,7 +405,7 @@ Object.assign(T.en, {
   "area.order": "Order", "area.queue": "Queue", "area.template": "Template", "area.user": "User", "area.setting": "Setting", "area.job": "Marking job",
   planRun: "Run {n}", planPlate1: "1 plate", planPlates: "{k} plates", planFull: "full", planFree: "{n} free", planPos: "{n} pos.", runOne: "run", runMany: "runs", planCap: "{c} plates per run", planCap1: "1 plate per run",
   noTplGroup: "No template", noTplGroupHint: "These positions have no template yet: drag them onto a template or choose one with ⋯.",
-  noPlateRun: "Plate size missing (Templates → step 3): every position is a run of its own.",
+  noPlateRun: "Plate size missing (Templates → step 4): every position is a run of its own.",
   splitOf: "{k} of {n} pos.", byHand: "by hand", overdue: "overdue", todayDue: "today", noDate: "no date",
   onceBadge: "this marking only", ownTplBadge: "own template", moveUp: "Move up", moveDown: "Move down", more: "More",
   queueHint: "Tap a position to mark it. Drag by ⠿ to change the order.",
@@ -1018,8 +1018,9 @@ const DE_MESSAGES = [
   [/^camera: the markers seen do not fit together \(([\d.]+) mm off on average\).*$/, "Kamera: die Marken passen nicht zusammen (im Mittel $1 mm daneben). Liegt das Messblatt flach?"],
   [/^camera: calibrated from the sheet: take the empty field first.*$/, "Kamera: mit dem Messblatt eingemessen. Zuerst das leere Feld aufnehmen, ohne Messblatt."],
   [/^camera: the sizes of template (.+)'s objects are not known.*$/, "Kamera: die Maße der Objekte von Vorlage $1 sind nicht bekannt (Vorlagen: Felder neu lesen)."],
-  [/^camera: no part was taught yet.*$/, "Kamera: es ist noch kein Teil eingelernt (Ausrichten > Teil einlernen)."],
-  [/^camera: no picture of the empty field yet.*$/, "Kamera: noch kein Bild des leeren Felds (Ausrichten > Teil einlernen, Schritt 1)."],
+  [/^camera: no part (.+) is taught$/, "Kamera: ein Teil $1 ist nicht eingelernt."],
+  [/^camera: no part was taught yet.*$/, "Kamera: es ist noch kein Teil eingelernt (Vorlagen → Teil und Kamera)."],
+  [/^camera: no picture of the empty field yet.*$/, "Kamera: noch kein Bild des leeren Felds (Vorlagen → Teil und Kamera, Schritt 1)."],
   [/^camera: no handle is seen on the part.*$/, "Kamera: am Teil ist kein Griff zu erkennen. Hand oder Arm aus dem Bild?"],
   [/^camera: template (.+) is another layout than the one its part was taught with \(its frame differs by ([\d.]+) mm\).*$/, (m) =>
     `Kamera: Die Vorlage ${m[1]} hat ein anderes Layout als das, mit dem ihr Teil eingelernt wurde (der Rahmen weicht um ${m[2].replace(".", ",")} mm ab). Von Hand ausrichten und das Teil neu einlernen.`],
@@ -1049,14 +1050,14 @@ const DE_MESSAGES = [
   [/^camera: the burnt crosses do not make up the target.*$/, "Kamera: die gebrannten Kreuze ergeben das Muster nicht: die Eckkreuze oder das Zusatzkreuz oben links sind nicht zu sehen (verdeckt, nicht im Bild oder zu schwach)."],
   [/^camera: the picture changed all over, not only where the crosses were burnt.*$/, "Kamera: das Bild hat sich überall geändert, nicht nur bei den Kreuzen (Licht oder Teil bewegt?). Nochmal auf einer frischen Stelle."],
   [/^camera: the crosses seen do not fit together \(([\d.]+) mm off on average\).*$/, "Kamera: die gesehenen Kreuze passen nicht zusammen (im Mittel $1 mm daneben). Hat sich etwas bewegt, oder liegt das Teil nicht flach?"],
-  [/^camera: template (.+) has no plate size.*$/, "Kamera: Vorlage $1 hat keine Plattengröße (Vorlagen, Schritt 3) und kein eingelerntes Teil (Ausrichten → Teil einlernen)."],
-  [/^camera: part (.+) is taught, but template (.+) has no place on it yet: .*$/, "Kamera: Teil $1 ist eingelernt, aber für Vorlage $2 ist darauf noch keine Lage gemerkt: Rotlicht-Rahmen von Hand auf dem Teil ausrichten und „Lage als Soll merken“."],
-  [/^camera: this is part (.+), but template (.+) has no place on it yet: .*$/, "Erkannt: Teil $1. Für Vorlage $2 ist darauf noch keine Lage gemerkt: Rotlicht-Rahmen von Hand auf dem Teil ausrichten und „Lage als Soll merken“."],
+  [/^camera: template (.+) has no plate size.*$/, "Kamera: Vorlage $1 hat keine Plattengröße und kein eingelerntes Teil (Vorlagen → Teil und Kamera)."],
+  [/^camera: part (.+) is taught, but template (.+) has no place on it yet: .*$/, "Kamera: Teil $1 ist eingelernt, aber für Vorlage $2 ist darauf noch keine Lage gemerkt: Rotlicht-Rahmen von Hand auf dem Teil ausrichten und „Lage auf dem Teil merken“ (Vorlagen → Teil und Kamera)."],
+  [/^camera: this is part (.+), but template (.+) has no place on it yet: .*$/, "Erkannt: Teil $1. Für Vorlage $2 ist darauf noch keine Lage gemerkt: Rotlicht-Rahmen von Hand auf dem Teil ausrichten und „Lage auf dem Teil merken“ (Vorlagen → Teil und Kamera)."],
   [/^camera: this is part (.+) \(templates (.+)\), but (.+) is loaded$/, "Erkannt: Teil $1 (Vorlagen $2). Geladen ist aber $3."],
   [/^camera: what lies in the field does not look like part (.+) \(outlines ([\d.]+) mm apart, (\d+) % of its area\).*$/, "Kamera: was im Feld liegt, sieht nicht aus wie Teil $1 (Umrisse $2 mm auseinander, $3 % seiner Fläche). Ist es das richtige Teil, mit derselben Seite nach oben? Ist das Teil selbst anders als eingelernt: „Teil einlernen“ lernt es neu, die Lagen der anderen Vorlagen bleiben."],
   [/^camera: this is the part of template (.+), but (.+) is loaded$/, "Erkannt: Teil der Vorlage $1. Geladen ist aber $2."],
   [/^camera: what lies in the field does not look like the part taught for template (.+) \(outlines ([\d.]+) mm apart, (\d+) % of its area\).*$/, "Kamera: was im Feld liegt, sieht nicht aus wie das für Vorlage $1 eingelernte Teil (Umrisse $2 mm auseinander, $3 % seiner Fläche). Ist es das richtige Teil, mit derselben Seite nach oben, und steht der Kopf auf Fokushöhe?"],
-  [/^camera: no picture of the empty field for template (.+) yet.*$/, "Kamera: für Vorlage $1 gibt es noch kein Bild des leeren Felds (Ausrichten → Teil einlernen, Schritt 1)."],
+  [/^camera: no picture of the empty field for template (.+) yet.*$/, "Kamera: für Vorlage $1 gibt es noch kein Bild des leeren Felds (Vorlagen → Teil und Kamera, Schritt 1)."],
   [/^camera: no part is seen in the field$/, "Kamera: im Feld ist kein Teil zu sehen."],
   [/^camera: the part fills the picture.*$/, "Kamera: das Teil füllt das Bild, sein Umriss ist nicht zu sehen."],
   [/^camera: nearly the whole picture differs from the empty field.*$/, "Kamera: fast das ganze Bild ist anders als das leere Feld: das Licht hat sich geändert, oder die Kamera wurde verstellt (Kamera am Laserkopf: steht der Kopf auf Fokushöhe? Zuerst den Fokus prüfen). Sonst das leere Feld neu aufnehmen."],
@@ -1147,7 +1148,7 @@ const DE_MESSAGES = [
   [/^a (.+) mm plate does not fit the (.+) mm field$/, "Eine Platte $1 mm passt nicht ins Markierfeld $2 mm."],
   [/^no template assigned to part type '?(.+?)'?; choose one$/, "Dem Teiletyp $1 ist keine Vorlage zugeordnet: oben eine Vorlage wählen."],
   [/^template '?(.+?)'? has no active version$/, "Die Vorlage $1 hat keine aktive Version (Vorlagen → Aktivieren)."],
-  [/^template (.+) has no plate size.*$/, "Die Vorlage $1 hat keine Plattengröße (Vorlagen → Schritt 3)."],
+  [/^template (.+) has no plate size.*$/, "Die Vorlage $1 hat keine Plattengröße (Vorlagen → Schritt 4)."],
   [/^template version is not active$/, "Diese Vorlagenversion ist nicht aktiv."],
   [/^template file changed outside the portal$/, "Die .ezd wurde außerhalb des Portals geändert: als neue Version hochladen."],
   [/^the \.ezd file is missing.*$/, "Die .ezd-Datei fehlt oder wurde außerhalb des Portals geändert: als neue Version hochladen."],
@@ -2141,16 +2142,18 @@ const alignText = (a) => `X ${fmtSigned(a.dx, 2)} mm, Y ${fmtSigned(a.dy, 2)} mm
 
 // "Ausrichten" next to the red light: a window with the pad. Opening it switches the red light on;
 // the readout follows every nudge (refreshAlign from the page's draw); it closes when the job is unloaded.
-function openAlign(templateId) {
+// TEACH: the same window with the steps for teaching the template's part, opened from its Templates page.
+// Operators have no Templates page: they find the steps in the alignment window. CLOSED: called after closing.
+function openAlign(templateId, { teach = !isAdmin(), title = t("align"), closed = null } = {}) {
   let d = $("#alDlg");
   if (!d) { d = document.createElement("dialog"); d.id = "alDlg"; d.className = "aldlg"; document.body.appendChild(d); }
-  const camHtml = camAlignHtml();
+  const camHtml = camAlignHtml(templateId, teach);
   d.className = camHtml ? "aldlg wide" : "aldlg";
-  d.innerHTML = `<form method="dialog"><h2>${t("align")}</h2><p class="muted">${t("alignHint")}</p>
-    <div class="${camHtml ? "alcols" : ""}">${camHtml}${alignHtml()}</div>
+  d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><p class="muted">${t("alignHint")}</p>
+    <div class="${camHtml ? "alcols" : ""}">${camHtml}<div>${alignHtml()}${camHtml && teach && isAdmin() ? camTeachHtml() : ""}</div></div>
     <div class="row alfoot"><button type="button" id="alRed"></button><span class="spacer"></span>
       <button value="done" class="primary">${t("alignDone")}</button></div></form>`;
-  d.onclose = () => { stopAllCams(); if (current.camEl && current.camEl.open) camStart(current.camEl.querySelector(".camview")); d.innerHTML = ""; current.align = null; };
+  d.onclose = () => { stopAllCams(); if (current.camEl && current.camEl.open) camStart(current.camEl.querySelector(".camview")); d.innerHTML = ""; current.align = null; if (closed) closed(); };
   d.showModal();
   bindAlign(templateId);
   bindCamAlign();
@@ -2301,7 +2304,7 @@ Object.assign(T.de, {
   camPr1: "Messblatt mit 100 % drucken (tatsächliche Größe). Nachmessen: der lange Maßstab muss 100 mm, der kurze 50 mm haben.",
   camPr2: "Blatt flach in Fokushöhe in die Mitte legen. Rotlicht zeigen und das Blatt so schieben, dass der gestrichelte Rahmen ungefähr unter dem Rotlicht liegt (auf 1–2 mm kommt es nicht an).",
   camPr3: "Tür zu, Hände weg, dann „Einmessen“: die Kamera liest die Marken und wo das Rotlicht auf dem Blatt liegt.",
-  camPrNote: "Gemessen wird am Rotlicht, nicht am Strahl. Sind die beiden in den Laser-Einstellungen gegeneinander verschoben, ist das Einmessen mit gebrannten Kreuzen genauer. Danach: Blatt raus und das leere Feld aufnehmen (Ausrichten → Teil einlernen).",
+  camPrNote: "Gemessen wird am Rotlicht, nicht am Strahl. Sind die beiden in den Laser-Einstellungen gegeneinander verschoben, ist das Einmessen mit gebrannten Kreuzen genauer. Danach: Blatt raus und das leere Feld aufnehmen (Vorlagen → Teil und Kamera).",
   camPrGo: "Einmessen", camPrLit: "Das Rotlicht zeigt den Rahmen des Blatts.",
   camPrDone: "Mit dem Ausdruck eingemessen: {n} Marken, im Mittel {rms} mm genau, 1 Pixel = {px} mm. Das Rotlicht zeichnet {s} % der Sollgröße. Das Blatt kann raus.",
   camPrInfo: "Eingemessen am {at} von {by} mit dem Ausdruck und dem Rotlicht: {n} Marken, im Mittel {rms} mm (größte Abweichung {max} mm), 1 Pixel = {px} mm. Das Rotlicht zeichnet {s} % der Sollgröße.",
@@ -2340,7 +2343,7 @@ Object.assign(T.de, {
   camWhichNone: "Keines der eingelernten Teile.", camWhichUnsure: "Nicht eindeutig: passt zu {a}.",
   camAlike: "Achtung: sieht aus wie das Teil von {a}.",
   camTeachBox: "Teil einlernen (Rohre, Behälter, runde Teile …)",
-  camTeachNeedsCal: "Erst die Kamera einmessen (Station → Kamera → Einmessen), dann geht es hier weiter. Rechteckige Schilder brauchen kein Einlernen: Plattengröße in der Vorlage eintragen (Vorlagen, Schritt 3).",
+  camTeachNeedsCal: "Erst die Kamera einmessen (Station → Kamera → Einmessen), dann geht es hier weiter. Rechteckige Schilder brauchen kein Einlernen: dafür reicht die Plattengröße.",
   camTeachWhy: "Für Teile, die keine Platte mit bekannter Größe sind: einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Danach findet die Kamera jedes Teil dieser Vorlage an seinem Umriss. Vorher den Fokus einstellen: sitzt die Kamera am Laserkopf, ändert sich ihr Bild mit der Höhe.",
   camTeachWhyFixed: "Für Teile, die keine Platte mit bekannter Größe sind: einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Danach findet die Kamera jedes Teil dieser Vorlage an seinem Umriss. Die Kamera ist fest: das leere Feld gilt für alle Vorlagen ohne eigenes (gleiche Vorrichtung), Platten werden ebenfalls daran gefunden.",
   camTeach1: "Teil herausnehmen (die Vorrichtung bleibt drin), Tür zu.", camEmpty: "Leeres Feld aufnehmen",
@@ -2415,7 +2418,7 @@ Object.assign(T.en, {
   camPr1: "Print the sheet at 100 % (actual size). Measure: the long ruler must be 100 mm, the short one 50 mm.",
   camPr2: "Lay the sheet flat at focus height in the middle. Show the red light and move the sheet so that the dashed frame lies roughly under it (1–2 mm do not matter).",
   camPr3: "Door shut, hands off, then “Calibrate”: the camera reads the markers and where the red light lies on the sheet.",
-  camPrNote: "The red light is measured, not the beam. Where the laser's settings shift one against the other, calibrating with burnt crosses is more exact. Afterwards: take the sheet out and take the empty field (Align → Teach a part).",
+  camPrNote: "The red light is measured, not the beam. Where the laser's settings shift one against the other, calibrating with burnt crosses is more exact. Afterwards: take the sheet out and take the empty field (Templates → Part and camera).",
   camPrGo: "Calibrate", camPrLit: "The red light shows the sheet's frame.",
   camPrDone: "Calibrated with the printout: {n} markers, {rms} mm on average, 1 pixel = {px} mm. The red light draws {s} % of the size asked for. The sheet can come out.",
   camPrInfo: "Calibrated on {at} by {by} with the printout and the red light: {n} markers, {rms} mm on average (largest {max} mm), 1 pixel = {px} mm. The red light draws {s} % of the size asked for.",
@@ -2458,7 +2461,7 @@ Object.assign(T.en, {
   camWhichNone: "None of the taught parts.", camWhichUnsure: "Not clear: it fits {a}.",
   camAlike: "Careful: it looks like the part of {a}.",
   camTeachBox: "Teach a part (pipes, vessels, round parts …)",
-  camTeachNeedsCal: "Calibrate the camera first (Station → Camera → Calibrate), then carry on here. Rectangular plates need no teaching: enter the plate size in the template (Templates, step 3).",
+  camTeachNeedsCal: "Calibrate the camera first (Station → Camera → Calibrate), then carry on here. Rectangular plates need no teaching: their plate size is enough.",
   camTeachWhy: "For parts that are no plate of a known size: show once what the part looks like and where the frame belongs. After that the camera finds every part of this template by its outline. Set the focus first: with the camera on the laser head its picture changes with the height.",
   camTeachWhyFixed: "For parts that are no plate of a known size: show once what the part looks like and where the frame belongs. After that the camera finds every part of this template by its outline. The camera is fixed: the empty field serves every template without one of its own (same jig), and plates are found against it too.",
   camTeach1: "Take the part out (the jig stays in), close the door.", camEmpty: "Take the empty field",
@@ -2767,17 +2770,26 @@ function camWhichText(w) {
 // Calibrating is on the Station page, which only administrators have.
 const camNoCalText = () => t(isAdmin() ? "camNoCal" : "camNoCalOp");
 // The camera's part of the alignment window: live picture, and the three things it can do.
-function camAlignHtml() {
+function camAlignHtml(templateId, teach) {
   if (!camOn() || !stationOp()) return "";
   const ok = camReady();
   return `<div class="camside"><div id="alCam"></div>
     <div class="row camrow"><button type="button" id="camAuto" class="primary" ${ok ? "" : "disabled"}>${t("camAuto")}</button>
       <button type="button" id="camMeasure" ${ok ? "" : "disabled"}>${t("camMeasure")}</button>
-      <button type="button" id="camTeach" class="small" ${ok ? "" : "disabled"}>${t("camTeach")}</button></div>
+      ${teach ? `<button type="button" id="camTeach" class="small" ${ok ? "" : "disabled"}>${t("camTeach")}</button>` : ""}</div>
     <p class="muted small-text">${ok ? t("camAutoHint") : !cam.calibration ? camNoCalText() : t("camCalOld")}</p>
     <div id="camResult" class="camresult" role="status"></div>
     <div id="camFocusWarn" class="warn" role="status" hidden></div>
-    ${ok ? `<details class="camteach"><summary>${t("camTeachBox")}</summary>
+    ${!teach ? `<div class="row camrow"><a class="btn small" href="#/templates/${templateId}">${t("camToTpl")}</a>
+        ${ok ? `<button type="button" id="camWhich" class="small">${t("camWhich")}</button>` : ""}</div>
+      ${ok ? demoHandHtml(["part", "next_part", "next_shape"]) : ""}`
+    : isAdmin() ? "" : camTeachHtml()}</div>`;
+}
+// The steps for teaching: beside the picture when opened from the Templates page, else to unfold under it.
+function camTeachHtml() {
+  const open = isAdmin();
+  if (!camReady()) return `<details class="camteach" ${open ? "open" : ""}><summary>${t("camTeachBox")}</summary><p class="muted small-text">${isAdmin() ? t("camTeachNeedsCal") : camNoCalText()}</p></details>`;
+  return `<details class="camteach" ${open ? "open" : ""}><summary>${t("camTeachBox")}</summary>
       <p class="muted small-text">${t(cam.mount === "head" ? "camTeachWhy" : "camTeachWhyFixed")}</p>
       <p class="small-text" id="camTeachState"></p>
       <ol class="small-text"><li>${t("camTeach1")} <button type="button" id="camEmpty" class="small">${t("camEmpty")}</button></li>
@@ -2785,8 +2797,7 @@ function camAlignHtml() {
         <li id="camCheck" role="status"></li></ol>
       <div class="row camrow"><button type="button" id="camWhich" class="small">${t("camWhich")}</button>
         <button type="button" id="camUnteach" class="small">${t("camUnteach")}</button></div>
-      ${demoHandHtml(["part", "next_part", "next_shape"])}</details>`
-    : `<details class="camteach"><summary>${t("camTeachBox")}</summary><p class="muted small-text">${isAdmin() ? t("camTeachNeedsCal") : camNoCalText()}</p></details>`}</div>`;
+      ${demoHandHtml(["part", "next_part", "next_shape"])}</details>`;
 }
 // The demo's drawn camera has no hands: buttons for what the operator does on the machine.
 function demoHandHtml(which) {
@@ -2881,7 +2892,7 @@ function bindCamAlign() {
     try { teaching = await api("GET", "/api/camera/teaching"); } catch (e) { return; }
     const el = $("#camTeachState"), g = teaching.target, p = teaching.plate, e = teaching.empty;
     if (!el) return;
-    const first = !teaching.template ? t("camStNoJob")
+    const first = !teaching.template ? t("camStNoJob") : teaching.place_missing ? ""
       : g && g.kind === "handle" ? tf("camStHandle", { at: fmtTime(g.at), by: g.by })
       : g && g.kind === "shape" ? tf("camStShape", { at: fmtTime(g.at), by: g.by, n: g.points, a: fmt1(g.area_mm2 / 100) })
       : !p ? t("camStNoPlate") : g ? tf("camStPlate", { w: p[0], h: p[1], at: fmtTime(g.at), by: g.by }) : tf("camStNone", { w: p[0], h: p[1] });
@@ -2896,7 +2907,7 @@ function bindCamAlign() {
     checkDraw();
   };
   const after = async () => { await loadCam(); camDraw(v); await teachState(); };
-  $("#camTeach").onclick = run(async () => {
+  if ($("#camTeach")) $("#camTeach").onclick = run(async () => {
     if (!(await ask({ title: t("camTeach"), body: t("camTeachAsk"), okLabel: t("camTeach") }))) return;
     taught(await api("POST", "/api/camera/teach"));
     await after();
@@ -2917,24 +2928,24 @@ function bindCamAlign() {
       taught(await api("POST", "/api/camera/teach", { handle: true }));
       await after();
     });
-    $("#camWhich").onclick = run(async () => {
-      const r = $("#camResult");
-      r.textContent = "…"; r.className = "camresult";
-      try {
-        const w = await api("POST", "/api/camera/recognise");
-        r.textContent = camWhichText(w);
-        r.className = "camresult " + (w.template && (!w.loaded || w.loaded === w.template || (w.templates || []).includes(w.loaded)) ? "good" : "warnish");
-      } catch (e) { r.textContent = ""; throw e; }
-    });
     $("#camUnteach").onclick = run(async () => {
       if (!teaching || !teaching.template) return;
       if (!(await ask({ title: t("camUnteach"), body: tf("camUnteachAsk", { t: teaching.template }), okLabel: t("camUnteach"), danger: true }))) return;
       await api("DELETE", "/api/camera/target?template=" + encodeURIComponent(teaching.template));
       await after();
     });
-    bindDemoHand($("#alDlg"), ["part", "next_part", "next_shape"]);
     teachState();
   }
+  if ($("#camWhich")) $("#camWhich").onclick = run(async () => {
+    const r = $("#camResult");
+    r.textContent = "…"; r.className = "camresult";
+    try {
+      const w = await api("POST", "/api/camera/recognise");
+      r.textContent = camWhichText(w);
+      r.className = "camresult " + (w.template && (!w.loaded || w.loaded === w.template || (w.templates || []).includes(w.loaded)) ? "good" : "warnish");
+    } catch (e) { r.textContent = ""; throw e; }
+  });
+  bindDemoHand($("#alDlg"), ["part", "next_part", "next_shape"]);
   return v;
 }
 
@@ -4473,6 +4484,7 @@ async function viewTemplates() {
             <td>${newest.fields.length}</td>
             <td><a class="btn small" href="#/templates/${newest.id}">${t("tplOpen")}</a></td></tr>`;
         }).join("")}</tbody></table></div>` : `<p class="muted">${t("tplEmpty")}</p>`}</div>
+    <div id="taughtParts"></div>
     ${isAdmin() ? varsCard(vars, src.columns) : ""}
     <div class="grid2">
       <div class="card"><h2>${t("tplNew")}</h2><p class="muted">${t("tplNewHint")}</p>
@@ -4490,6 +4502,7 @@ async function viewTemplates() {
     if (!e.target.closest("a")) location.hash = "#/templates/" + tr.dataset.open;
   }));
   bindVarsCard(main, viewTemplates);
+  taughtPartsDraw(groups, here);
   $("#uf").onsubmit = run(async (e) => { e.preventDefault(); await uploadTemplate(new FormData(e.target)); });
   main.querySelectorAll("[data-shipped]").forEach((b) => (b.onclick = run(async () => {
     await ensureConnected();
@@ -4501,6 +4514,138 @@ async function viewTemplates() {
     const out = await api("POST", "/api/templates/test");
     toast(`${t("testTplDone")}: ${out.name} v${out.version}`);
     location.hash = "#/templates/" + out.id;
+  });
+}
+
+/* ------------------------------------------------------------ templates: the parts the camera was taught */
+
+Object.assign(T.de, {
+  camToTpl: "Teil einlernen, Vorlage verbinden …",
+  tplPart: "Teil und Kamera", tplPlateHint: "Größe des Schilds. Damit findet die Kamera rechteckige Schilder, und danach richtet sich, wie viele in einen Lauf passen.",
+  tpFind: "Die Kamera sucht", tpPlate: "eine Platte dieser Größe", tpPart: "Teil {p}", tpOwn: "das nur für diese Vorlage eingelernte Teil",
+  tpIsPlate: "Der Rahmen kommt mittig auf die Platte.", tpIsPlateAt: "Der Rahmen kommt an die gemerkte Lage ({at}, {by}).",
+  tpNoPlate: "Noch nichts eingestellt: Plattengröße eintragen oder ein Teil einlernen.",
+  tpIsPart: "Eingelernt am {at} von {by}. Lage der Markierung auf dem Teil: gemerkt.",
+  tpNoPlace: "Verbunden, aber wo die Markierung auf dem Teil sitzt, fehlt noch: „Teil einlernen“ öffnen, Rahmen ausrichten, „Lage auf dem Teil merken“. Das Teil selbst muss nicht neu eingelernt werden.",
+  tpTeach: "Teil einlernen und prüfen …", tpTeachTitle: "Teil einlernen: {t}", tpOnlyStation: "Einlernen geht nur am Laser-PC.",
+  tpNoJob: "Zum Einlernen muss ein Auftrag mit dieser Vorlage geladen sein, und es gibt keinen offenen. Erst einen anlegen (Aufträge).",
+  tpLoadQ: "Auftrag laden?", tpLoadBody: "Zum Einlernen wird Auftrag {job} mit dieser Vorlage auf den Laser geladen. Markiert wird dabei nichts.", tpLoadOk: "Laden",
+  tpNotLoaded: "Der Auftrag wurde nicht geladen. Zustand des Lasers oben prüfen.",
+  tpChangeQ: "Verbindung ändern?", tpChangeBody: "Die gemerkte Lage der Markierung für Vorlage {t} geht dabei verloren.", tpChangeOwn: "Das nur für Vorlage {t} eingelernte Teil wird dabei gelöscht.", tpChangeOk: "Ändern",
+  tpDone: "Vorlage {t} mit Teil {p} verbunden.", tpDonePlace: "Vorlage {t} mit Teil {p} verbunden. Jetzt noch die Lage auf dem Teil merken.", tpDoneOff: "Vorlage {t}: die Kamera sucht jetzt eine Platte.",
+  tpTitle: "Eingelernte Teile", tpNone: "Noch kein Teil eingelernt. Rechteckige Schilder brauchen nur die Plattengröße; für alle anderen die Vorlage öffnen, dort „Teil und Kamera“.",
+  tpUsed: "Vorlagen", tpKindShape: "Umriss, {a} cm²", tpKindHandle: "Griff, {w} mm breit, jede Größe", tpPlaceMissing: "Lage fehlt", tpAdd: "Vorlage verbinden …",
+  tpOwnName: "nur für {t}", tpDel: "Teil löschen", tpDelBody: "Eingelerntes Teil {p} löschen?", tpDelUsed: "Eingelerntes Teil {p} löschen? Es wird noch gebraucht von: {ts}. Diese Vorlagen suchen danach wieder eine Platte.", tpOff: "Verbindung lösen",
+});
+Object.assign(T.en, {
+  camToTpl: "Teach a part, connect the template …",
+  tplPart: "Part and camera", tplPlateHint: "Size of the plate. The camera finds rectangular plates by it, and it decides how many fit in one run.",
+  tpFind: "The camera looks for", tpPlate: "a plate of this size", tpPart: "part {p}", tpOwn: "the part taught for this template alone",
+  tpIsPlate: "The frame goes in the middle of the plate.", tpIsPlateAt: "The frame goes to the kept position ({at}, {by}).",
+  tpNoPlate: "Nothing set yet: enter the plate size or teach a part.",
+  tpIsPart: "Taught on {at} by {by}. Position of the marking on the part: kept.",
+  tpNoPlace: "Connected, but where the marking sits on the part is still missing: open “Teach the part”, align the frame, “Remember position on the part”. The part itself need not be taught again.",
+  tpTeach: "Teach and check the part …", tpTeachTitle: "Teach the part: {t}", tpOnlyStation: "Teaching is only possible at the laser PC.",
+  tpNoJob: "Teaching needs a job with this template loaded, and there is no open one. Create one first (Orders).",
+  tpLoadQ: "Load the job?", tpLoadBody: "For teaching, job {job} with this template is loaded on the laser. Nothing is marked.", tpLoadOk: "Load",
+  tpNotLoaded: "The job was not loaded. Check the state of the laser at the top.",
+  tpChangeQ: "Change the connection?", tpChangeBody: "The kept position of the marking for template {t} is lost.", tpChangeOwn: "The part taught for template {t} alone is deleted.", tpChangeOk: "Change",
+  tpDone: "Template {t} connected to part {p}.", tpDonePlace: "Template {t} connected to part {p}. Now keep the position on the part.", tpDoneOff: "Template {t}: the camera looks for a plate now.",
+  tpTitle: "Taught parts", tpNone: "No part taught yet. Rectangular plates only need their plate size; for all others open the template and go to “Part and camera”.",
+  tpUsed: "Templates", tpKindShape: "Outline, {a} cm²", tpKindHandle: "Handle, {w} mm wide, any size", tpPlaceMissing: "position missing", tpAdd: "Connect a template …",
+  tpOwnName: "only for {t}", tpDel: "Delete part", tpDelBody: "Delete taught part {p}?", tpDelUsed: "Delete taught part {p}? It is still used by: {ts}. Those templates will look for a plate again.", tpOff: "Disconnect",
+});
+
+function outlineSvg(p) {
+  const pts = p.points || [];
+  if (pts.length < 3) return "";
+  const xs = pts.map((q) => q[0]), ys = pts.map((q) => -q[1]), x = Math.min(...xs), y = Math.min(...ys);
+  const w = Math.max(...xs) - x, h = Math.max(...ys) - y, m = Math.max(w, h) * 0.06;
+  return `<svg class="partpic" viewBox="${x - m} ${y - m} ${w + 2 * m} ${h + 2 * m}" aria-hidden="true"><polygon points="${pts.map((q) => `${q[0]},${-q[1]}`).join(" ")}"/></svg>`;
+}
+
+// PART null: back to a plate. TARGET: what is kept for the template now, asked about before it is lost.
+async function connectPart(template, part, target) {
+  if (target && !(await ask({ title: t("tpChangeQ"), body: tf(target.kind !== "plate" && !target.part ? "tpChangeOwn" : "tpChangeBody", { t: template }), okLabel: t("tpChangeOk"), danger: true }))) return null;
+  const r = await api("PUT", "/api/camera/connection", { template, part });
+  toast(tf(!part ? "tpDoneOff" : r.place_missing ? "tpDonePlace" : "tpDone", { t: template, p: part }), 7000);
+  return r;
+}
+
+const teachingOf = (name) => api("GET", "/api/camera/teaching" + (name ? "?template=" + encodeURIComponent(name) : ""));
+
+// "Part and camera" on a template's page. LOADV: the version whose jobs can be loaded. SAVED: saves what was typed.
+async function tplPartDraw(tp, loadV, here, saved) {
+  await loadCam();
+  if (!camOn()) { if (!left(here) && $("#tplPart")) $("#tplPart").innerHTML = ""; return; }
+  const [st, all] = await Promise.all([teachingOf(tp.name), api("GET", "/api/camera/parts")]);
+  const el = $("#tplPart");
+  if (left(here) || !el) return;
+  const again = () => (left(here) ? null : tplPartDraw(tp, loadV, here, saved));
+  const own = all.own.find((o) => o.template === tp.name);
+  const pt = st.linked || st.place_missing ? st.part_type : null, part = all.parts.find((p) => p.part === pt);
+  const say = own ? tf("tpIsPart", { at: fmtTime(own.at), by: own.by })
+    : part ? (st.place_missing ? t("tpNoPlace") : tf("tpIsPart", { at: fmtTime(part.at), by: part.by }))
+    : !st.plate ? t("tpNoPlate") : st.target ? tf("tpIsPlateAt", { at: fmtTime(st.target.at), by: st.target.by }) : t("tpIsPlate");
+  el.innerHTML = `<label>${t("tpFind")} <select id="tpSel"><option value="">${t("tpPlate")}</option>
+      ${own ? `<option value="own" selected>${t("tpOwn")}</option>` : ""}
+      ${all.parts.map((p) => `<option value="p:${esc(p.part)}" ${p.part === pt ? "selected" : ""}>${esc(tf("tpPart", { p: p.part }))}</option>`).join("")}</select></label>
+    <div class="partrow">${own || part ? outlineSvg(own || part) : ""}<p class="${st.place_missing || (!part && !own && !st.plate) ? "warn" : ""}" id="tpSay">${esc(say)}</p></div>
+    ${!camReady() ? `<p class="muted small-text">${t("camTeachNeedsCal")}</p>`
+      : stationOp() ? `<button type="button" id="tpTeach">${t("tpTeach")}</button>` : `<p class="muted small-text">${t("tpOnlyStation")}</p>`}`;
+  const sel = $("#tpSel"), was = sel.value;
+  sel.oninput = (e) => e.stopPropagation();   // kept at once: not one of the page's unsaved fields
+  sel.onchange = run(async () => {
+    const to = sel.value.startsWith("p:") ? sel.value.slice(2) : null;
+    sel.disabled = true;
+    try { if (!(await connectPart(tp.name, to, st.target))) sel.value = was; else await again(); }
+    catch (e) { sel.value = was; throw e; }
+    finally { sel.disabled = false; }
+  });
+  if ($("#tpTeach")) $("#tpTeach").onclick = run(async () => {
+    await saved();
+    await ensureConnected();
+    const ready = () => agent && agent.job && ["Loaded", "Preview"].includes(agent.state);
+    if (!ready() || (await teachingOf()).template !== tp.name) {
+      const jobs = await api("GET", "/api/jobs?template_id=" + loadV.id), j = jobs[0];
+      if (!j) { toast(t("tpNoJob"), 9000); return; }
+      const name = j.order_no ? `${j.order_no}${j.position ? " / " + j.position : ""}` : "#" + j.id;
+      if (!(await ask({ title: t("tpLoadQ"), body: tf("tpLoadBody", { job: name }), okLabel: t("tpLoadOk") }))) return;
+      if (!(await loadOnLaser(`/api/jobs/${j.id}/load`))) return;
+      for (let i = 0; i < 100 && !(ready() && String(agent.job.job_id) === String(j.id)); i++) await new Promise((r) => setTimeout(r, 100));
+      if (!ready() || String(agent.job.job_id) !== String(j.id)) { toast(t("tpNotLoaded"), 7000); return; }
+    }
+    if (!left(here)) openAlign(loadV.id, { teach: true, title: tf("tpTeachTitle", { t: tp.name }), closed: run(again) });
+  });
+}
+
+// All taught parts, on the Templates page. GROUPS: name -> its versions, newest first.
+async function taughtPartsDraw(groups, here) {
+  await loadCam();
+  if (!camOn()) return;
+  const all = await api("GET", "/api/camera/parts"), el = $("#taughtParts");
+  if (left(here) || !el) return;
+  const again = () => (left(here) ? null : taughtPartsDraw(groups, here));
+  const href = (n) => (groups[n] ? `#/templates/${groups[n][0].id}` : "#/templates");
+  const kind = (p) => (p.kind === "handle" ? tf("tpKindHandle", { w: fmt1(p.width_mm) }) : tf("tpKindShape", { a: fmt1((p.area_mm2 || 0) / 100) }));
+  const row = (p, name, uses, del) => `<tr><td>${outlineSvg(p)}</td><td><b>${esc(name)}</b><div class="muted small-text">${esc(kind(p))}<br>${esc(fmtTime(p.at))}, ${esc(p.by || "")}</div></td>
+    <td>${uses}</td><td><button type="button" class="small" ${del}>${t("tpDel")}</button></td></tr>`;
+  const rows = all.parts.map((p, i) => row(p, p.part, `<div class="pchips">${p.templates.map((x) => `<span class="pchip"><a href="${href(x.name)}">${esc(x.name)}</a>${x.placed ? "" : ` <span class="badge b-Unknown">${t("tpPlaceMissing")}</span>`}
+        <button type="button" class="small icon" data-off="${esc(x.name)}" aria-label="${t("tpOff")}: ${esc(x.name)}" title="${t("tpOff")}">×</button></span>`).join("")}
+      <select data-add="${i}" aria-label="${t("tpAdd")}"><option value="">${t("tpAdd")}</option>${Object.keys(groups).sort().filter((n) => !p.templates.some((x) => x.name === n)).map((n) => `<option>${esc(n)}</option>`).join("")}</select></div>`, `data-del="${i}"`))
+    .concat(all.own.map((p) => row(p, tf("tpOwnName", { t: p.template }), `<div class="pchips"><span class="pchip"><a href="${href(p.template)}">${esc(p.template)}</a>&nbsp;</span></div>`, `data-own="${esc(p.template)}"`)));
+  el.innerHTML = `<div class="card"><h2>${t("tpTitle")}</h2>${rows.length ? `<div class="scrollx"><table class="taught"><thead><tr><th></th><th>${t("part")}</th><th>${t("tpUsed")}</th><th></th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`
+    : `<p class="muted">${t("tpNone")}</p>`}</div>`;
+  const on = (attr, f) => el.querySelectorAll(`[data-${attr}]`).forEach((b) => (b[b.tagName === "SELECT" ? "onchange" : "onclick"] = run(async () => { await f(b); await again(); })));
+  on("off", async (b) => connectPart(b.dataset.off, null, (await teachingOf(b.dataset.off)).target));
+  on("add", async (b) => { if (b.value) await connectPart(b.value, all.parts[b.dataset.add].part, (await teachingOf(b.value)).target); });
+  const sure = (body) => ask({ title: t("tpDel"), body, okLabel: t("tpDel"), danger: true });
+  on("del", async (b) => {
+    const p = all.parts[b.dataset.del], ts = p.templates.map((x) => x.name).join(", ");
+    if (await sure(tf(ts ? "tpDelUsed" : "tpDelBody", { p: p.part, ts }))) await api("DELETE", "/api/camera/part?part=" + encodeURIComponent(p.part));
+  });
+  on("own", async (b) => {
+    if (await sure(tf("tpDelUsed", { p: tf("tpOwnName", { t: b.dataset.own }), ts: b.dataset.own }))) await api("PUT", "/api/camera/connection", { template: b.dataset.own, part: null });
   });
 }
 
@@ -4558,7 +4703,8 @@ async function viewTemplate(id) {
   const names = new Set(tp.fields.map((f) => f.object_name));
   const lost = prevV && tp.fields_read ? prevV.fields.filter((f) => f.source_column && !names.has(f.object_name)) : [];
   const gp = generalProblems(tp);
-  const lay = [["plate_width_mm", "plateW"], ["plate_height_mm", "plateH"], ["gap_mm", "gap"], ["max_cols", "maxCols"], ["max_rows", "maxRows"]];
+  const layInput = ([k, l]) => `<label>${t(l)}<br><input class="lay" name="${k}" type="number" min="0" step="any" style="width:110px" value="${tp[k] == null ? "" : tp[k]}"></label>`;
+  const lay = [["gap_mm", "gap"], ["max_cols", "maxCols"], ["max_rows", "maxRows"]];
   const insp = tp.inspection || {};
 
   // Hints in the advanced part (layout, pens): counted on its toggle, so they are not missed while it is closed.
@@ -4613,11 +4759,15 @@ async function viewTemplate(id) {
         <p class="pchips">${parts.length ? parts.map((p) => `<span class="pchip">${esc(p)}<button type="button" class="small icon prm" data-pt="${esc(p)}" aria-label="${t("removeAssign")}: ${esc(p)}" title="${t("removeAssign")}">×</button></span>`).join("") : `<span class="muted">${t("partTypesNone")}</span>`}</p>
         <form id="pf" class="row"><input name="pt" list="allParts" placeholder="${t("part")}" aria-label="${t("part")}" autocomplete="off" required><button class="small">${t("partTypeAssign")}</button></form>
         <datalist id="allParts">${[...new Set(data.part_types.map((p) => p.part_type))].filter((p) => !parts.includes(p)).map((p) => `<option value="${esc(p)}">`).join("")}</datalist></section>
+      <section class="card">${stepHead(4, "tplPart")}
+        <div class="row">${[["plate_width_mm", "plateW"], ["plate_height_mm", "plateH"]].map(layInput).join("")}</div>
+        <p class="muted small-text">${t("tplPlateHint")}</p>
+        <div id="tplPart"></div></section>
       <button type="button" id="advToggle" class="advtoggle" aria-expanded="${advOpen}">${advOpen ? "▾" : "▸"} ${t("tplAdvanced")}${advHints ? ` <span class="badge b-Unknown">${tf("tplAdvHints", { n: advHints })}</span>` : ""}</button>
       <div class="adv">
         <p class="muted small-text">${t("tplAdvancedHint")}</p>
         <section class="card"><h2>${t("tplStep3")}</h2><p class="muted">${t("layoutHint")}</p>
-          <div class="row">${lay.map(([k, l]) => `<label>${t(l)}<br><input class="lay" name="${k}" type="number" min="0" step="any" style="width:110px" value="${tp[k] == null ? "" : tp[k]}"></label>`).join("")}</div>
+          <div class="row">${lay.map(layInput).join("")}</div>
           <p style="margin-top:10px">${tp.layout ? `<b>${tp.layout.capacity} ${t("perRun")}</b> (${tp.layout.cols} × ${tp.layout.rows})` : `<span class="muted">${t("noPlateSize")}</span>`}</p>
           ${(tp.layout_warnings || []).length ? `<div class="warn"><b>${t("layoutWarn")}</b>${warnList(tp.layout_warnings)}<p class="muted small-text">${t("layoutWarnHint")}</p></div>` : ""}</section>
         ${penCard(tp)}
@@ -4729,6 +4879,13 @@ async function viewTemplate(id) {
     viewTemplate(tp.id);
   });
   bindPenLimits(tp, async () => { if (fieldsDirty) await saveFields(); });
+  here.onAgent = () => refreshAlign();   // the teaching window opened from here follows the laser
+  tplPartDraw(tp, activeV || tp, here, async () => {
+    if (!dirty) return;
+    await save();
+    dirty = fieldsDirty = limDirty = false;
+    $("#dirty").textContent = "";
+  });
   $("#nvFile").onchange = run(async (e) => {
     const inp = e.target;
     if (!inp.files.length) return;

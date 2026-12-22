@@ -349,6 +349,7 @@ details.camdock > summary { cursor:pointer; }
 details.camdock > summary h2 { display:inline; margin:0; }
 details.camdock[open] > summary { margin-bottom:12px; }
 .alcols { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:24px; align-items:start; }
+.alcols:has(> div > .camteach) { grid-template-columns:minmax(0, 5fr) minmax(0, 7fr); }
 @media (max-width: 900px) { .alcols { grid-template-columns:minmax(0, 1fr); } }
 dialog .row.camrow { justify-content:flex-start; margin-top:12px; }
 .camresult { min-height:1.4em; font-weight:600; }
@@ -382,6 +383,10 @@ ol.steps li > div { margin-top:8px; }
 .calsize label { display:flex; align-items:center; gap:8px; }
 .calsize input { width:92px; }
 .penpick { display:flex; align-items:center; gap:10px; min-height:44px; }
+.partrow { display:flex; align-items:center; gap:14px; margin:10px 0; }
+.partpic { width:96px; height:64px; flex:none; }
+.partpic polygon { fill:#e3e8ec; stroke:#1b6e3c; stroke-width:2; vector-effect:non-scaling-stroke; }
+.taught td { vertical-align:middle; }
 .camteach { margin-top:14px; border-top:1px solid var(--line, #d5d9dd); padding-top:10px; }
 .camteach > summary { cursor:pointer; font-weight:600; }
 .camteach ol { padding-left:22px; margin:8px 0; }

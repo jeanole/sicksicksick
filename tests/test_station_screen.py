@@ -322,3 +322,39 @@ def test_the_station_page_opens_whatever_the_camera_is_calibrated_with(env):
     page.do(eval="void run(async () => { await askPrinted(); })()")
     page.do(wait="document.querySelector('#dlg').open && !!document.querySelector('#prLight')")
     page.do(eval="document.querySelector('#dlg').close('')")
+
+
+@pytest.mark.parametrize("env", ["camera"], indirect=True)
+def test_a_template_is_connected_to_a_taught_part_on_its_page(env):
+    page, cam = env["page"], env["camera"]
+    page.do(goto=env["url"])
+    api(page, "POST", "/api/login", {"username": "admin", "password": "admin-pass"})
+    tid = page.do(eval="""(async () => {
+      const f = new FormData();
+      f.append("name", "schild");
+      f.append("file", new File([%s], "s.ezd"));
+      return (await (await fetch("/api/templates", {method: "POST", body: f})).json()).id;
+    })()""" % json.dumps(PLATE.decode()))
+    square = [[-20.0, -5.0], [20.0, -5.0], [20.0, 5.0], [-20.0, 5.0]]
+    cam._put("part:ROHR", {"kind": "shape", "ref": {"points": square, "area_mm2": 400.0, "long": 40.0}, "at": time.time(), "by": "admin"}, None)
+
+    page.do(goto=env["url"] + "/#/templates/%d" % tid)
+    page.do(eval="location.reload()")
+    page.do(wait="!!document.querySelector('#tpSel')")
+    assert page.do(eval="document.querySelector('#tpSel').value") == ""
+    page.do(eval="(() => { const s = document.querySelector('#tpSel'); s.value = 'p:ROHR'; s.dispatchEvent(new Event('input', {bubbles: true}));"
+                 " s.dispatchEvent(new Event('change', {bubbles: true})); })()")
+    page.do(wait="!!document.querySelector('#tplPart .partpic')")   # its outline, and that its place is missing
+    assert page.do(eval="document.querySelector('#tpSay').className") == "warn"
+    assert page.do(eval="document.querySelector('#dirty').textContent") == ""   # kept at once, nothing left to save
+    assert api(page, "GET", "/api/camera/teaching?template=schild")["place_missing"] is True
+
+    page.do(goto=env["url"] + "/#/templates")
+    page.do(wait="!!document.querySelector('#taughtParts [data-off]')")
+    page.do(eval="document.querySelector('#taughtParts [data-off]').click()")
+    page.do(wait="!document.querySelector('#taughtParts [data-off]')")
+    page.do(eval="document.querySelector('#taughtParts [data-del]').click()")
+    page.do(wait="!!document.querySelector('#dlg[open] button[value=ok]')")
+    page.do(eval="document.querySelector('#dlg button[value=ok]').click()")
+    page.do(wait="!!document.querySelector('#taughtParts') && !document.querySelector('#taughtParts [data-del]')")
+    assert api(page, "GET", "/api/camera/parts") == {"parts": [], "own": []}

@@ -259,6 +259,37 @@ def test_stop_button_stops_a_mark(tdir, made):
     assert [e["button"] for e in got] == ["stop"]
 
 
+def test_a_stop_tap_shorter_than_the_poll_stops_a_mark(tdir, made):
+    """Seen pressed once, it is read again at once: with the next poll only, a tap released by then was lost."""
+    c, d = made(tdir, io_signals={"stop": {"bit": STOP, "level": 1}}, inputs_while_marking=True, mark_seconds=3)
+    load(c)
+    read, seen = d.read_inputs_live, []
+
+    def tapped():
+        if c.state != S.MARKING:
+            return read()
+        seen.append(time.monotonic())
+        return read() | (1 << STOP if seen[-1] - seen[0] < 0.03 else 0)   # released 30 ms after it was first read
+
+    d.read_inputs_live = tapped
+    c.mark("a1")
+    assert c.get_attempt("a1", wait=5)["result"] == S.RESULT_STOPPED
+
+
+def test_one_stray_reading_of_stop_does_not_stop_a_mark(tdir, made):
+    c, d = made(tdir, io_signals={"stop": {"bit": STOP, "level": 1}}, inputs_while_marking=True, mark_seconds=0.4)
+    load(c)
+    read, n = d.read_inputs_live, []
+
+    def stray():
+        n.append(1)
+        return read() | (1 << STOP if len(n) == 3 else 0)
+
+    d.read_inputs_live = stray
+    c.mark("a1")
+    assert c.get_attempt("a1", wait=5)["result"] == S.RESULT_MARKED and len(n) > 3
+
+
 def test_stop_button_ends_the_red_light(tdir, made):
     c, d = made(tdir, io_signals={"stop": {"bit": STOP, "level": 1}}, inputs_while_marking=True)
     load(c)

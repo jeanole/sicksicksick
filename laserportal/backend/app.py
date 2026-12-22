@@ -584,10 +584,11 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return portal.manual_job(body.template_id, body.values, body.order_no, user, body.units)
 
     @app.get("/api/jobs")
-    def jobs(status: str = "Open", _u: Dict = Depends(current_user)):
+    def jobs(status: str = "Open", template_id: Optional[int] = None, _u: Dict = Depends(current_user)):
         with portal.db.connect() as conn:
             rows = conn.execute("SELECT id, order_no, position, source_ref, status, manual, created_at FROM job "
-                                "WHERE status = ? ORDER BY id DESC LIMIT 200", (status,))
+                                "WHERE status = ? AND (? IS NULL OR template_id = ?) ORDER BY id DESC LIMIT 200",
+                                (status, template_id, template_id))
             return [dict(r) for r in rows]
 
     @app.get("/api/jobs/{job_id}")
@@ -1114,6 +1115,23 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     @app.delete("/api/camera/target")
     def camera_untarget(template: str, user: Dict = Depends(station_operator)):
         return cam_station().forget_target(template, user)
+
+    @app.get("/api/camera/parts")
+    def camera_parts(_u: Dict = Depends(current_user)):
+        """Every taught part and the templates connected to it."""
+        return camera.parts() if camera is not None else {"parts": [], "own": []}
+
+    @app.put("/api/camera/connection")
+    def camera_connect(body: Dict = Body(...), user: Dict = Depends(role("admin"))):
+        """{"template": name, "part": a taught part, or null for a plate of the template's size}."""
+        name, part = body.get("template"), body.get("part")
+        if not isinstance(name, str) or not name or not (part is None or isinstance(part, str) and part):
+            raise PortalError(422, "template must be a template's name, part a taught part's or null")
+        return cam_station().connect(name, part, user)
+
+    @app.delete("/api/camera/part")
+    def camera_part_forget(part: str, user: Dict = Depends(role("admin"))):
+        return cam_station().forget_part(part, user)
 
     @app.get("/api/camera/teaching")
     def camera_teaching(template: Optional[str] = None, _u: Dict = Depends(current_user)):
