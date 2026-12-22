@@ -627,6 +627,13 @@ parts at a desk, the laser simulated; not on the machine.
   connect, disconnect or delete. Connections can be changed at any PC, teaching needs the laser PC. The
   *Ausrichten* window is for the daily work and links there; operators, who have no *Vorlagen* page, still
   find the teaching steps in it.
+- **Library of detections** (0.8.42): every aligning, measuring, teaching, checking and *Teil erkennen* is
+  kept, the good ones as well as the failed, with its picture (part green, red-light frame red, where the
+  frame belongs dashed yellow) and all its numbers next to their limits. *Vorlagen → Eingelernte Teile →
+  Erkennungen* or the template's *Teil und Kamera* shows those of one part, with what was taught for it;
+  *Alle Erkennungen* shows all. The newest 200 of each part (or of each template without one) are kept:
+  numbers in the portal's database, pictures in the data folder's `logs\camera\library`, about 200 KB each.
+  With `camera.keep_pictures: "off"` only the numbers are kept. The zip with camera pictures contains them.
 - **Parts of any shape** (pipes, vessels, round parts): *Vorlagen* → the template → *Teil und Kamera* →
   *Teil einlernen und prüfen* (offers to load an open job with the template). Step 1, the part out: *Leeres Feld aufnehmen*. Step 2, one part in and the frame aligned by hand: *Teil einlernen*.
   Step 3, *Prüfen*: the part is moved, turned and put down the other way round, aligned onto each time, and

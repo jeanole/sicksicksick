@@ -69,6 +69,7 @@ from typing import Dict, List, Optional, Tuple
 
 from ..common import states as S
 from .camera import Camera, CameraError
+from .camera_library import Library
 from .changelog import log_change
 from .service import Portal, PortalError, _uname
 
@@ -142,6 +143,7 @@ FOCUS_TREND_S = 1.5        # the focus readings of this long show the direction 
 FOCUS_TREND_MM = 0.15      # ... nearer or further when the line through them changed by more than this
 SHARED_EMPTY = "*"         # the empty field of a fixed camera, for every template that has none of its own
 KEEP_PICTURES = ("failures", "all", "off")
+DETECTIONS = ("measure", "auto-align", "teach", "teach-check", "recognise")   # what the library of detections keeps
 KEPT_ANYWAY = ("teach", "teach-check")   # with "failures" too: what a part was taught from tells why it is not found later
 PICTURES_SENT_BYTES = 150 * 1024 * 1024   # of them in the zip to send, the newest first
 PICTURES_KEPT = 400        # files in the picture folder at most (the oldest go): about 60 actions
@@ -180,6 +182,7 @@ class CameraStation:
             raise ValueError("camera.keep_pictures must be one of %s, not %r" % (", ".join(KEEP_PICTURES), keep_pictures))
         self.picture_dir = picture_dir
         self.keep_pictures = keep_pictures if picture_dir else "off"
+        self.library = Library(portal.db, os.path.join(picture_dir, "library") if picture_dir else None)
         self._numbers = itertools.count(1)
         self._looks = itertools.count(1)
         self._act: Optional[Dict] = None      # the action running now (under self._busy)
@@ -331,6 +334,18 @@ class CameraStation:
         pts = (t.get("ref") or {}).get("points") or []
         return {"kind": t["kind"], "at": t.get("at"), "by": t.get("by"), "area_mm2": (t.get("ref") or {}).get("area_mm2"),
                 "width_mm": t.get("width_mm"), "disc_mm": t.get("disc_mm"), "points": pts[::max(1, len(pts) // 90)]}
+
+    def detections(self, part: Optional[str] = None, template: Optional[str] = None, **kw) -> Dict:
+        """The library's rows (Library.rows), and with a PART or TEMPLATE what was taught for it: "taught" with its
+        outline and every number, "templates": where each one's layout sits on the part."""
+        out = self.library.rows(part, template, **kw)
+        names = self._part_templates(part) if part else [template] if template else []
+        v = self.part(part) if part else self.target(template) if template else None
+        out["taught"] = v and {**self._target_brief(v), **{k: v.get(k) for k in ("turns", "clipped", "hole", "reach")},
+                               **self._outline_brief(v), "outline_points": len((v.get("ref") or {}).get("points") or [])}
+        out["templates"] = [{"name": n, "place": {k: g.get(k) for k in ("f", "a", "ox", "oy", "angle", "at", "by") if k in g},
+                             "checks": g.get("checks") or []} for n in names for g in [self._get_real("target:" + n) or {}]]
+        return out
 
     def parts(self) -> Dict:
         """Every taught part: {"parts": [{"part", "kind", "at", "by", "points": its outline in mm, "templates":
@@ -867,7 +882,7 @@ class CameraStation:
         ended and where the time went; its pictures are kept when it failed (or always)."""
         act = {"no": next(self._numbers), "name": name, "t0": time.monotonic(), "at": time.time(),
                "capture_s": 0.0, "wait_s": 0.0, "laser_s": 0.0, "shots": 0, "pictures": {}, "notes": [], "outcome": "ok",
-               "message": None, "detail": None}
+               "message": None, "detail": None, "by": about.get("by"), "values": {}, "template": None, "part": None}
         self._act = act
         self._log("start: %s", ", ".join("%s=%s" % kv for kv in about.items()) or "-", mount=self.mount)
         try:
@@ -884,6 +899,7 @@ class CameraStation:
             total = time.monotonic() - act["t0"]
             rest = max(0.0, total - act["capture_s"] - act["wait_s"] - act["laser_s"])
             kept = self._keep(act)
+            self._to_library(act, total)
             line = ("%s in %.2f s (%d pictures %.2f s, waiting for the red light %.2f s, laser %.2f s, analysis and rest %.2f s)"
                     % (act["outcome"], total, act["shots"], act["capture_s"], act["wait_s"], act["laser_s"], rest))
             if act["message"]:
@@ -905,6 +921,36 @@ class CameraStation:
             log.log(level, "camera #%d %s: %s", act["no"], act["name"], text)
         else:
             log.log(level, "camera: %s", text)
+
+    def _tell(self, **values) -> None:
+        """Numbers of the running detection, for the library."""
+        if self._act is not None:
+            self._act["values"].update(values)
+
+    def _about(self, template_name: Optional[str], part: Optional[str] = None) -> None:
+        """What the running detection is for, for the library."""
+        if self._act is not None:
+            self._act.update(template=template_name, part=part or (self._part_of(template_name) if template_name else None))
+
+    def _to_library(self, act: Dict, seconds: float) -> None:
+        """Every detection, the good ones too, with its picture and numbers. Never fails the action."""
+        if act["name"] not in DETECTIONS or not (act["pictures"] or act["values"]):
+            return   # refused before the camera looked (no job loaded, not calibrated): no detection
+        try:
+            cal = self.calibration() or {}
+            target = (self.target(act["template"]) if act["template"] else None) or (self.part(act["part"]) if act["part"] else None)
+            data = dict(act["values"], notes=act["notes"], detail=act["detail"], seconds=seconds, pictures=act["shots"],
+                        mount=self.mount, red=self.gathered or None,
+                        calibration={k: cal.get(k) for k in ("at", "rms_mm", "max_mm", "mm_per_px", "size")},
+                        taught=self._target_brief(target) if target else None,
+                        limits={"fit_mm": SHAPE_MAX_RMS_MM, "area": SHAPE_AREA, "off_mm": self.tol_mm, "off_deg": self.tol_deg,
+                                "focus_mm": self.focus_tol_mm})
+            found, off = act.get("found"), next((act["pictures"][n] for n in reversed(list(act["pictures"])) if n.startswith("off")), None)
+            draw = (lambda: self._found_picture(found)) if found else (lambda: off) if off is not None else None
+            self.library.add({"at": act["at"], "part": act["part"], "template": act["template"], "action": act["name"],
+                              "outcome": act["outcome"], "message": act["message"], "by": act["by"], "data": data}, draw)
+        except Exception as e:  # noqa: BLE001
+            log.warning("camera #%d %s: not kept in the library: %s", act["no"], act["name"], e)
 
     def _picture(self, name: str, img) -> None:
         """Keep a picture the running action looked at (written to disk at its end, if wanted)."""
@@ -1008,9 +1054,21 @@ class CameraStation:
                 out.append({"name": n, "size": st.st_size, "at": st.st_mtime})
         return sorted(out, key=lambda x: x["name"], reverse=True)
 
-    def pictures_to_send(self) -> List[str]:
-        """The newest kept pictures with their numbers, PICTURES_SENT_BYTES at most: for the zip."""
-        out, total = [], 0
+    def to_send(self) -> Dict:
+        """For the zip: "rows" of the library, its newest pictures "library", and the kept "pictures" with their
+        numbers; PICTURES_SENT_BYTES at most in all."""
+        lib, files, total = self.library.to_send(), [], 0
+        for p in lib["files"]:
+            size = os.path.getsize(p) if os.path.isfile(p) else 0   # an older one may just have made room for a new one
+            if total + size > PICTURES_SENT_BYTES:
+                break
+            total += size
+            files.append(p)
+        return {"rows": lib["rows"], "library": files, "pictures": self.pictures_to_send(total)}
+
+    def pictures_to_send(self, total: int = 0) -> List[str]:
+        """The newest kept pictures with their numbers, PICTURES_SENT_BYTES at most with the TOTAL there is already."""
+        out = []
         for p in self.pictures():
             total += p["size"]
             if total > PICTURES_SENT_BYTES:
@@ -1351,6 +1409,7 @@ class CameraStation:
         V = self._vision()
         t = self._template(st)
         target = self.target(t["name"])
+        self._about(t["name"], self._link(t["name"]))
         shape = bool(target) and target.get("kind") in TAUGHT_PARTS
         if as_plate and shape:
             target, shape = None, False
@@ -1380,6 +1439,8 @@ class CameraStation:
                   "not taught" if look["focus"] is None else "%s mm%s%s" % (
                       _f(look["focus"]["mm"], 2), "" if look["focus"]["sure"] else " (direction unknown)",
                       ", in focus" if look["focus"]["ok"] else ", OUT of focus"))
+        self._tell(focus=look["focus"], looked_for="outline" if shape else "plate",
+                   expected=None if shape else [t["plate_width_mm"], t["plate_height_mm"]])
         try:
             return self._find_part(look, field)
         except PortalError as e:
@@ -1453,6 +1514,7 @@ class CameraStation:
                     self._found(off, h, part=part["points"])
                     hole = g["hole"] = self._same_hole(g["holes"], taught) if taught else g["hole"]
                     self._log_handle(whose, part, g)
+                    self._tell(area_share=None, **self._part_values(part, whose))
                     if taught and g["holes"] and not hole:
                         self._log("none of the holes seen is the taught one (%s mm, %s mm to the side): placed from the "
                                   "handle's end; seen: %s", _f(taught["d"], 1), _f(taught["across"], 1),
@@ -1468,6 +1530,8 @@ class CameraStation:
                 self._found(off, h, part=part["points"])
                 lay = V.lay_over(target["ref"], part)
                 grown = part["area_mm2"] / max(target["ref"]["area_mm2"], 1e-6)
+                self._tell(fit_mm=lay["rms_mm"], area_share=grown, turned=lay["angle"], shifted=[lay["tx"], lay["ty"]],
+                           turn_unsure=lay["turn_unsure"], **self._part_values(part, whose))
                 self._log("part against the %s empty field: at %s mm, %s mm², %d%% of the taught area (allowed %d..%d%%), "
                           "%d outline points%s%s; laid over the taught outline: %s mm apart (limit %s), turned %s°, "
                           "shifted %s mm%s", whose, _xy(part["cx"], part["cy"]), _f(part["area_mm2"], 0), round(grown * 100),
@@ -1555,7 +1619,13 @@ class CameraStation:
                   why if why is not None else "a strip %s mm wide" % _f(g["width"], 1))
         return g2.pop("part"), g2
 
+    @staticmethod
+    def _part_values(part: Dict, whose: str) -> Dict:
+        return {"part_at": [part["cx"], part["cy"]], "area_mm2": part["area_mm2"], "points": len(part["points"]),
+                "clipped": part["clipped"], "pieces": part.get("pieces", 1), "empty": whose}
+
     def _log_handle(self, whose: str, part: Dict, g: Dict) -> None:
+        self._tell(handle={k: g[k] for k in ("width", "length", "disc_mm", "angle", "x", "y", "hole")})
         self._log("part against the %s empty field: at %s mm, %s mm²; handle %s x %s mm on a disc of %s mm, end at %s mm, "
                   "direction %s°, %s", whose, _xy(part["cx"], part["cy"]), _f(part["area_mm2"], 0), _f(g["length"], 1),
                   _f(g["width"], 1), _f(g["disc_mm"], 1), _xy(g["x"], g["y"]), _f(g["angle"]),
@@ -1565,6 +1635,8 @@ class CameraStation:
     def _log_seen(self, how: str, seen: List[Dict], plates: List[Dict]) -> None:
         """The plate search's candidates in the log: the taken ones and the near misses, best first."""
         near = sorted(seen, key=lambda c: (c["rejected"] is not None, c["error"]))[:SEEN_LOGGED]
+        self._tell(found_how=how if plates else None, candidates=[dict({k: c[k] for k in (
+            "cx", "cy", "long_mm", "short_mm", "scale", "error", "fill", "rejected")}, how=how) for c in near])
         self._log("plate search %s: %d plate(s) found among %d shape(s) of at least half its area%s", how, len(plates),
                   len(seen), "".join(" | %s at %s mm: %s x %s mm, scale %s, sides off by %d%%, filled %d%% (%s mask)"
                                      % ("TAKEN" if c["rejected"] is None else "rejected (%s)" % c["rejected"],
@@ -1756,7 +1828,7 @@ class CameraStation:
             if over > HANDLE_ROOM_MM:
                 raise PortalError(409, "camera: the layout does not fit on this part's handle (%.1f mm wide): it would "
                                        "stick out by %.1f mm" % (g["width"], over))
-        return {"at": time.time(), "job_id": st["job"]["job_id"], "mode": "shape" if look["shape"] else "plate",
+        m = {"at": time.time(), "job_id": st["job"]["job_id"], "mode": "shape" if look["shape"] else "plate",
                 "plate": seen, "focus": look["focus"], "handle": None if not g else {
                     "hole": g["hole"] and round(g["hole"]["d"], 1),
                     **{n: round(g[n], 1) for n in ("width", "length", "disc_mm")}},
@@ -1769,6 +1841,13 @@ class CameraStation:
                 "px": {"plate": V.to_px(h, pts).round(1).tolist(),
                        "outline": V.to_px(h, outline["corners"]).round(1).tolist(),
                        "target": V.to_px(h, want).round(1).tolist()}}
+        if self._act is not None:
+            wanted = None if not look["shape"] else self._frame_wanted(st, look["t"])
+            self._tell(frame_wanted=wanted, lit_px=outline["pixels"], measured={
+                k: m[k] for k in ("job_id", "plate", "outline", "correction", "off", "scale", "align", "ok")})
+            if "first_off" not in self._act["values"]:
+                self._tell(first_off=m["off"])
+        return m
 
     def measure(self) -> Dict:
         lock = self._exclusive()
@@ -1787,6 +1866,9 @@ class CameraStation:
             m = self._see_outline(st, look)
             m.update(template=look["t"]["name"], recognised=self._recognised(look))
             m["recognised_part"] = self._part_of(m["recognised"])
+            self._tell(recognised=m["recognised_part"] or m["recognised"])
+            if not m["ok"]:
+                self._tell(only_measured=True)   # nothing was to be moved: the frame beside its place is no failure
             self.last = m
             self._remember(st, look)
         finally:
@@ -2086,6 +2168,7 @@ class CameraStation:
                 except V.VisionError as e:
                     parts[bg["at"]], problem = None, e
             if parts[bg["at"]] is not None:
+                self._found(off, h, part=parts[bg["at"]]["points"])
                 rows.append(self._compare(name, target, parts[bg["at"]]))
         if not rows:
             if problem is not None:
@@ -2093,6 +2176,8 @@ class CameraStation:
             raise PortalError(409, "camera: no picture of the empty field yet (Templates > Part and camera, step 1)")
         out = self._best_match(rows)
         self._log("part compared with %d taught: %s", len(rows), json.dumps(out, sort_keys=True))
+        self._about(out["template"], out["part"])
+        self._tell(matches=out["matches"], unsure=out["unsure"], recognised=out["part"] or out["template"])
         try:
             loaded = self._template(before)["name"] if (before.get("job") or {}).get("template") else None
         except PortalError:   # not one of the portal's jobs
@@ -2379,6 +2464,8 @@ class CameraStation:
             raise
         m.update(steps=steps, converged=bool(m["ok"]), template=look["t"]["name"], recognised=self._recognised(look))
         m["recognised_part"] = self._part_of(m["recognised"])
+        self._tell(steps=steps, recognised=m["recognised_part"] or m["recognised"], measured={
+            k: m[k] for k in ("job_id", "plate", "outline", "correction", "off", "scale", "align", "ok")})
         self.last = m
         self._remember(st, look)
         self._log("job %s: %d step(s), %s, off %.3f mm %.3f deg, alignment dx=%+.3f dy=%+.3f angle=%+.3f, scale %s",
@@ -2464,6 +2551,7 @@ class CameraStation:
         t = self._template(st)
         pt = self._part_type(st, t)
         known = self.part(pt)
+        self._about(t["name"], pt)
         old = self.target(t["name"])
         place_only = shape is None and not handle and known is not None and known.get("kind") in TAUGHT_PARTS
         if shape is None and not place_only:
@@ -2487,6 +2575,7 @@ class CameraStation:
                 a = V.outline_angle(outline, st["job"]["align"].get("angle", 0.0))
                 if g:
                     self._log_handle(whose, part, g)
+                self._tell(**self._part_values(part, whose))
                 self._log("part against the %s empty field: at %s mm, %s mm², %d outline points%s%s; frame at %s mm",
                           whose, _xy(part["cx"], part["cy"]), _f(part["area_mm2"], 0), len(part["points"]),
                           ", CUT OFF by the picture's edge" if part["clipped"] else "",
@@ -2496,6 +2585,7 @@ class CameraStation:
                     # The part type's outline is known: where the frame sits on it, in the taught outline's millimetres.
                     lay = V.lay_over(known["ref"], part)
                     grown = part["area_mm2"] / max(known["ref"]["area_mm2"], 1e-6)
+                    self._tell(fit_mm=lay["rms_mm"], area_share=grown, turned=lay["angle"])
                     self._log("laid over part %s's outline: %s mm apart, %d%% of its area, turned %s°", pt,
                               _f(lay["rms_mm"]), round(grown * 100), _f(lay["angle"]))
                     if lay["rms_mm"] > SHAPE_MAX_RMS_MM or not SHAPE_AREA[0] <= grown <= SHAPE_AREA[1]:

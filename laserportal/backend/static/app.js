@@ -4591,6 +4591,7 @@ async function tplPartDraw(tp, loadV, here, saved) {
       ${own ? `<option value="own" selected>${t("tpOwn")}</option>` : ""}
       ${all.parts.map((p) => `<option value="p:${esc(p.part)}" ${p.part === pt ? "selected" : ""}>${esc(tf("tpPart", { p: p.part }))}</option>`).join("")}</select></label>
     <div class="partrow">${own || part ? outlineSvg(own || part) : ""}<p class="${st.place_missing || (!part && !own && !st.plate) ? "warn" : ""}" id="tpSay">${esc(say)}</p></div>
+    <p><a class="btn small" href="${seenHref(pt ? "part" : "tpl", pt || tp.name)}">${t("dtOpen")}</a></p>
     ${!camReady() ? `<p class="muted small-text">${t("camTeachNeedsCal")}</p>`
       : stationOp() ? `<button type="button" id="tpTeach">${t("tpTeach")}</button>` : `<p class="muted small-text">${t("tpOnlyStation")}</p>`}`;
   const sel = $("#tpSel"), was = sel.value;
@@ -4628,14 +4629,14 @@ async function taughtPartsDraw(groups, here) {
   const again = () => (left(here) ? null : taughtPartsDraw(groups, here));
   const href = (n) => (groups[n] ? `#/templates/${groups[n][0].id}` : "#/templates");
   const kind = (p) => (p.kind === "handle" ? tf("tpKindHandle", { w: fmt1(p.width_mm) }) : tf("tpKindShape", { a: fmt1((p.area_mm2 || 0) / 100) }));
-  const row = (p, name, uses, del) => `<tr><td>${outlineSvg(p)}</td><td><b>${esc(name)}</b><div class="muted small-text">${esc(kind(p))}<br>${esc(fmtTime(p.at))}, ${esc(p.by || "")}</div></td>
-    <td>${uses}</td><td><button type="button" class="small" ${del}>${t("tpDel")}</button></td></tr>`;
+  const row = (p, name, uses, del, key) => `<tr><td>${outlineSvg(p)}</td><td><b>${esc(name)}</b><div class="muted small-text">${esc(kind(p))}<br>${esc(fmtTime(p.at))}, ${esc(p.by || "")}</div></td>
+    <td>${uses}</td><td class="row"><a class="btn small" href="${key}">${t("dtOpen")}</a><button type="button" class="small" ${del}>${t("tpDel")}</button></td></tr>`;
   const rows = all.parts.map((p, i) => row(p, p.part, `<div class="pchips">${p.templates.map((x) => `<span class="pchip"><a href="${href(x.name)}">${esc(x.name)}</a>${x.placed ? "" : ` <span class="badge b-Unknown">${t("tpPlaceMissing")}</span>`}
         <button type="button" class="small icon" data-off="${esc(x.name)}" aria-label="${t("tpOff")}: ${esc(x.name)}" title="${t("tpOff")}">×</button></span>`).join("")}
-      <select data-add="${i}" aria-label="${t("tpAdd")}"><option value="">${t("tpAdd")}</option>${Object.keys(groups).sort().filter((n) => !p.templates.some((x) => x.name === n)).map((n) => `<option>${esc(n)}</option>`).join("")}</select></div>`, `data-del="${i}"`))
-    .concat(all.own.map((p) => row(p, tf("tpOwnName", { t: p.template }), `<div class="pchips"><span class="pchip"><a href="${href(p.template)}">${esc(p.template)}</a>&nbsp;</span></div>`, `data-own="${esc(p.template)}"`)));
+      <select data-add="${i}" aria-label="${t("tpAdd")}"><option value="">${t("tpAdd")}</option>${Object.keys(groups).sort().filter((n) => !p.templates.some((x) => x.name === n)).map((n) => `<option>${esc(n)}</option>`).join("")}</select></div>`, `data-del="${i}"`, seenHref("part", p.part)))
+    .concat(all.own.map((p) => row(p, tf("tpOwnName", { t: p.template }), `<div class="pchips"><span class="pchip"><a href="${href(p.template)}">${esc(p.template)}</a>&nbsp;</span></div>`, `data-own="${esc(p.template)}"`, seenHref("tpl", p.template))));
   el.innerHTML = `<div class="card"><h2>${t("tpTitle")}</h2>${rows.length ? `<div class="scrollx"><table class="taught"><thead><tr><th></th><th>${t("part")}</th><th>${t("tpUsed")}</th><th></th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`
-    : `<p class="muted">${t("tpNone")}</p>`}</div>`;
+    : `<p class="muted">${t("tpNone")}</p>`}<p><a href="#/templates/seen/all">${t("dtAll")}</a></p></div>`;
   const on = (attr, f) => el.querySelectorAll(`[data-${attr}]`).forEach((b) => (b[b.tagName === "SELECT" ? "onchange" : "onclick"] = run(async () => { await f(b); await again(); })));
   on("off", async (b) => connectPart(b.dataset.off, null, (await teachingOf(b.dataset.off)).target));
   on("add", async (b) => { if (b.value) await connectPart(b.value, all.parts[b.dataset.add].part, (await teachingOf(b.value)).target); });
@@ -4647,6 +4648,167 @@ async function taughtPartsDraw(groups, here) {
   on("own", async (b) => {
     if (await sure(tf("tpDelUsed", { p: tf("tpOwnName", { t: b.dataset.own }), ts: b.dataset.own }))) await api("PUT", "/api/camera/connection", { template: b.dataset.own, part: null });
   });
+}
+
+/* ------------------------------------------------------------ templates: every detection of a part */
+
+Object.assign(T.de, {
+  dtOpen: "Erkennungen …", dtAll: "Alle Erkennungen", dtTitleTpl: "Vorlage {t}", dtTaught: "Eingelernt", dtList: "Erkennungen",
+  dtNone: "Noch keine Erkennung gespeichert. Ab jetzt wird jede gespeichert: Ausrichten, Messen, Einlernen, Prüfen und „Teil erkennen“, die guten wie die fehlgeschlagenen.",
+  dtNoneFailed: "Keine fehlgeschlagene Erkennung.", dtOnlyFailed: "nur fehlgeschlagene", dtMore: "Ältere zeigen", dtKept: "Die neuesten 200 je Teil bleiben gespeichert.",
+  dtCounts: "{ok} erkannt, {off} nicht genau genug, {no} nicht erkannt",
+  dtOk: "in Ordnung", dtOff: "nicht genau genug", dtNo: "nicht erkannt", dtErr: "Fehler", dtMeasured: "gemessen, Rahmen daneben", dtUnsure: "nicht eindeutig", dtUnknown: "keines der Teile",
+  "dt.auto-align": "Ausrichten", "dt.measure": "Messen", "dt.teach": "Einlernen", "dt.teach-check": "Prüfen", "dt.recognise": "Teil erkennen",
+  dtLegend: "grün: erkanntes Teil · rot: Rotlicht-Rahmen · gelb gestrichelt: wo der Rahmen hingehört",
+  dtFit: "Abweichung vom eingelernten Umriss", dtArea: "Fläche", dtAreaShare: "Fläche gegenüber dem eingelernten Teil", dtPos: "Teil bei X, Y", dtTurn: "Teil gedreht",
+  dtPieces: "Einzelne Stücke, die vom leeren Feld abweichen", dtClipped: "Vom Bildrand abgeschnitten", dtYes: "ja", dtNoWord: "nein", dtPts: "Punkte im Umriss",
+  dtHandle: "Griff: Breite × Länge", dtDisc: "Scheibe", dtHole: "Bohrung: Durchmesser, Abstand vom Ende", dtPlateWant: "Gesuchte Platte", dtPlateGot: "Gemessene Platte", dtHow: "Gefunden",
+  "dtHow.against the empty field": "am leeren Feld", "dtHow.by contrast": "am Kontrast", "dtHow.by its edges": "an den Kanten",
+  dtFrameWant: "Rahmen, Sollgröße", dtFrameGot: "Rahmen, gemessen", dtOffFirst: "Abstand zum Soll vorher", dtOffLast: "Abstand zum Soll am Ende", dtSteps: "Schritte", dtAlign: "Ausrichtung am Ende",
+  dtFocus: "Abstand vom Fokus", dtScale: "Bildmaßstab", dtCal: "Einmessung", dtCalVal: "{at}, im Mittel {rms} mm", dtLit: "Rote Bildpunkte", dtTime: "Dauer", dtTimeVal: "{s} s, {n} Bilder", dtSeen: "Erkannt als",
+  dtEmpty: "Leeres Feld", dtTurnUnsure: "Drehung nicht eindeutig", dtParam: "Wert", dtLimit: "Grenze", dtLog: "Ablauf", dtCand: "Geprüfte Rechtecke", dtRaw: "Alle Rohdaten",
+  dtCandLine: "{w} × {h} mm bei {x}, {y}: {r}", dtTaken: "genommen", dtMatches: "Vergleich mit den eingelernten Teilen", dtMatchLine: "{p}: {mm} mm Abweichung, {r}", dtFits: "passt", dtFitsNot: "passt nicht",
+  dtBy: "Eingelernt am, von", dtKind: "Art", dtKindShape: "Umriss", dtKindHandle: "Griff, jede Größe", dtKindPlate: "Platte, gemerkte Lage", dtTurns: "Dreht sich eindeutig",
+  "dtTurns.any": "ja, jede Lage", "dtTurns.some": "teilweise", "dtTurns.none": "nein, rund", dtPlace: "Lage der Markierung, {t}", dtPlaceVal: "X {x} mm, Y {y} mm, {a}°", dtChecked: "{n} Lagen geprüft",
+});
+Object.assign(T.en, {
+  dtOpen: "Detections …", dtAll: "All detections", dtTitleTpl: "Template {t}", dtTaught: "Taught", dtList: "Detections",
+  dtNone: "No detection kept yet. From now on every one is: aligning, measuring, teaching, checking and “Recognise part”, the good ones as well as the failed.",
+  dtNoneFailed: "No failed detection.", dtOnlyFailed: "failed only", dtMore: "Show older", dtKept: "The newest 200 of each part are kept.",
+  dtCounts: "{ok} found, {off} not close enough, {no} not found",
+  dtOk: "fine", dtOff: "not close enough", dtNo: "not found", dtErr: "error", dtMeasured: "measured, frame beside it", dtUnsure: "not clear", dtUnknown: "none of the parts",
+  "dt.auto-align": "Align", "dt.measure": "Measure", "dt.teach": "Teach", "dt.teach-check": "Check", "dt.recognise": "Recognise part",
+  dtLegend: "green: part found · red: red-light frame · dashed yellow: where the frame belongs",
+  dtFit: "Distance from the taught outline", dtArea: "Area", dtAreaShare: "Area against the taught part", dtPos: "Part at X, Y", dtTurn: "Part turned by",
+  dtPieces: "Separate pieces that differ from the empty field", dtClipped: "Cut off by the picture's edge", dtYes: "yes", dtNoWord: "no", dtPts: "Points in the outline",
+  dtHandle: "Handle: width × length", dtDisc: "Disc", dtHole: "Bore hole: diameter, distance from the end", dtPlateWant: "Plate looked for", dtPlateGot: "Plate measured", dtHow: "Found",
+  "dtHow.against the empty field": "against the empty field", "dtHow.by contrast": "by contrast", "dtHow.by its edges": "by its edges",
+  dtFrameWant: "Frame, size expected", dtFrameGot: "Frame, measured", dtOffFirst: "Off its place before", dtOffLast: "Off its place at the end", dtSteps: "Steps", dtAlign: "Alignment at the end",
+  dtFocus: "Distance from focus", dtScale: "Picture scale", dtCal: "Calibration", dtCalVal: "{at}, {rms} mm on average", dtLit: "Red pixels", dtTime: "Time taken", dtTimeVal: "{s} s, {n} pictures", dtSeen: "Recognised as",
+  dtEmpty: "Empty field", dtTurnUnsure: "Turn not clear", dtParam: "Value", dtLimit: "Limit", dtLog: "Steps taken", dtCand: "Rectangles examined", dtRaw: "All raw data",
+  dtCandLine: "{w} × {h} mm at {x}, {y}: {r}", dtTaken: "taken", dtMatches: "Compared with the taught parts", dtMatchLine: "{p}: {mm} mm apart, {r}", dtFits: "fits", dtFitsNot: "does not fit",
+  dtBy: "Taught on, by", dtKind: "Kind", dtKindShape: "Outline", dtKindHandle: "Handle, any size", dtKindPlate: "Plate, kept position", dtTurns: "Its turn shows",
+  "dtTurns.any": "yes, any way round", "dtTurns.some": "partly", "dtTurns.none": "no, round", dtPlace: "Position of the marking, {t}", dtPlaceVal: "X {x} mm, Y {y} mm, {a}°", dtChecked: "{n} positions checked",
+});
+
+const seenHref = (kind, name) => `#/templates/seen/${kind}:${encodeURIComponent(name)}`;
+// How a detection ended: [text, colour of its badge].
+function seenResult(r) {
+  if (r.outcome === "error") return [t("dtErr"), "b-Failed"];
+  if (r.outcome === "refused") return [t("dtNo"), "b-Failed"];
+  if (r.outcome === "not-converged") return [t("dtOff"), "b-Unknown"];
+  if (r.action === "recognise" && !r.data.recognised) return [t(r.data.unsure ? "dtUnsure" : "dtUnknown"), "b-Unknown"];
+  return r.data.only_measured ? [t("dtMeasured"), "b-Unknown"] : [t("dtOk"), "b-Marked"];
+}
+
+// Every number of a detection as [label, value, limit, outside the limit]; what this one has not is left out.
+function seenValues(d) {
+  const out = [], l = d.limits || {}, m = d.measured || {}, mm = (v) => `${fmt2(v)} mm`, xy = (p) => `${fmt1(p[0])}, ${fmt1(p[1])} mm`;
+  const has = (v) => v !== null && v !== undefined, add = (k, v, lim = "", bad = false) => out.push([t(k), v, lim, bad]);
+  const off = (o) => `${fmt2(o.mm)} mm, ${fmt2(o.deg)}°`, wh = (a, b) => `${fmt1(a)} × ${fmt1(b)} mm`;
+  if (d.recognised) add("dtSeen", d.recognised);
+  if (has(d.fit_mm)) add("dtFit", mm(d.fit_mm), "≤ " + mm(l.fit_mm), d.fit_mm > l.fit_mm);
+  if (has(d.area_share)) add("dtAreaShare", fmt0(d.area_share * 100) + " %", `${fmt0(l.area[0] * 100)}–${fmt0(l.area[1] * 100)} %`, d.area_share < l.area[0] || d.area_share > l.area[1]);
+  if (has(d.area_mm2)) add("dtArea", fmt1(d.area_mm2 / 100) + " cm²");
+  if (d.expected && d.expected[0]) add("dtPlateWant", wh(...d.expected));
+  if (m.plate && has(m.plate.w)) add("dtPlateGot", wh(m.plate.w, m.plate.h));
+  if (d.found_how) add("dtHow", t("dtHow." + d.found_how));
+  const at = m.plate ? [m.plate.cx, m.plate.cy] : d.part_at;
+  if (at) add("dtPos", xy(at));
+  if (has(d.turned) || (m.plate && has(m.plate.angle))) add("dtTurn", fmt1(has(d.turned) ? d.turned : m.plate.angle) + "°");
+  if (d.turn_unsure) add("dtTurnUnsure", t("dtYes"));
+  if (d.handle) {
+    add("dtHandle", wh(d.handle.width, d.handle.length));
+    add("dtDisc", fmt1(d.handle.disc_mm) + " mm");
+    if (d.handle.hole) add("dtHole", `${fmt1(d.handle.hole.d)} mm, ${fmt1(d.handle.hole.from_end)} mm`);
+  }
+  if (has(d.pieces)) add("dtPieces", d.pieces, "", d.pieces > 1);
+  if (has(d.clipped)) add("dtClipped", t(d.clipped ? "dtYes" : "dtNoWord"), "", !!d.clipped);
+  if (has(d.points)) add("dtPts", d.points);
+  if (d.frame_wanted) add("dtFrameWant", wh(Math.max(...d.frame_wanted), Math.min(...d.frame_wanted)));
+  if (m.outline) add("dtFrameGot", wh(m.outline.long, m.outline.short));
+  if (has(d.lit_px)) add("dtLit", fmt0(d.lit_px));
+  if (d.first_off && d.steps) add("dtOffFirst", off(d.first_off));
+  if (m.off) add("dtOffLast", off(m.off), `≤ ${fmt2(l.off_mm)} mm, ${fmt2(l.off_deg)}°`, !m.ok);
+  if (has(d.steps)) add("dtSteps", d.steps);
+  if (m.align) add("dtAlign", alignText(m.align));
+  if (m.scale && Math.abs(m.scale - 1) > 0.0005) add("dtScale", fmt2(m.scale * 100) + " %");
+  if (d.focus) add("dtFocus", fmt1(d.focus.mm) + " mm", "± " + fmt1(l.focus_mm) + " mm", !d.focus.ok);
+  if (d.calibration && d.calibration.at) add("dtCal", tf("dtCalVal", { at: fmtTime(d.calibration.at), rms: fmt2(d.calibration.rms_mm) }));
+  add("dtTime", tf("dtTimeVal", { s: fmt1(d.seconds || 0), n: d.pictures || 0 }));
+  return out;
+}
+const valueTable = (rows, limits = true) => `<table class="dtvals"><tbody>${rows.map(([k, v, lim, bad]) =>
+  `<tr class="${bad ? "bad" : ""}"><td>${esc(k)}</td><td><b>${esc(v)}</b></td>${limits ? `<td class="muted lim">${esc(lim || "")}</td>` : ""}</tr>`).join("")}</tbody></table>`;
+
+function seenDialog(r) {
+  const d = $("#dlg");
+  if (d.open) return;
+  const [say, cls] = seenResult(r), x = r.data, src = `/api/camera/detections/${r.id}.jpg`;
+  const list = (title, items) => (items.length ? `<details><summary>${t(title)} (${items.length})</summary><ul class="small-text">${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></details>` : "");
+  d.innerHTML = `<form method="dialog" class="wide"><h2>${t("dt." + r.action)} · ${esc(fmtTime(r.at))}</h2>
+    <p><span class="badge ${cls}">${esc(say)}</span> <span class="muted">${esc([r.part, r.template, r.by].filter(Boolean).join(" · "))}</span></p>
+    ${r.message ? `<div class="warn">${esc(shownMessage(r.message))}</div>` : ""}
+    <div class="dtcols"><div>${r.picture ? `<a href="${src}" target="_blank" rel="noopener"><img class="photofull" src="${src}" alt=""></a><p class="muted small-text">${t("dtLegend")}</p>` : ""}</div>
+      <div>${valueTable(seenValues(x))}</div></div>
+    ${list("dtMatches", (x.matches || []).map((q) => tf("dtMatchLine", { p: q.part || q.template, mm: q.off_mm == null ? "–" : fmt2(q.off_mm), r: t(q.fits ? "dtFits" : "dtFitsNot") })))}
+    ${list("dtCand", (x.candidates || []).map((c) => tf("dtCandLine", { w: fmt1(c.long_mm), h: fmt1(c.short_mm), x: fmt1(c.cx), y: fmt1(c.cy), r: c.rejected || t("dtTaken") })))}
+    ${list("dtLog", x.notes || [])}
+    <details><summary>${t("dtRaw")}</summary><pre class="dtraw">${esc(JSON.stringify(x, null, 1))}</pre></details>
+    <div class="row"><span class="spacer"></span><button value="ok" class="primary">${t("dlgClose")}</button></div></form>`;
+  d.classList.add("wide");
+  d.onclose = () => d.classList.remove("wide");
+  d.returnValue = "";
+  d.showModal();
+}
+
+// KEY: "part:<part type>", "tpl:<template>" or "all".
+async function viewDetections(key) {
+  const here = current;
+  const [kind, name] = [key.split(":")[0], decodeURIComponent(key.slice(key.indexOf(":") + 1))];
+  const query = kind === "part" ? "part=" + encodeURIComponent(name) : kind === "tpl" ? "template=" + encodeURIComponent(name) : "";
+  let failed = false, rows = [];
+  const get = (before) => api("GET", `/api/camera/detections?${query}&failed=${failed}${before ? "&before=" + before : ""}`);
+  let got = await get();
+  if (left(here)) return;
+  const g = got.taught, c = got.counts, taught = [];
+  if (g) {
+    taught.push([t("dtKind"), t({ shape: "dtKindShape", handle: "dtKindHandle" }[g.kind] || "dtKindPlate")], [t("dtBy"), `${fmtTime(g.at)}, ${g.by || ""}`]);
+    if (g.area_mm2) taught.push([t("dtArea"), fmt1(g.area_mm2 / 100) + " cm²"]);
+    if (g.outline_points) taught.push([t("dtPts"), g.outline_points]);
+    if (g.width_mm) taught.push([t("dtHandle").split(":")[0], fmt1(g.width_mm) + " mm"], [t("dtDisc"), fmt1(g.disc_mm) + " mm"]);
+    if (g.hole) taught.push([t("dtHole"), `${fmt1(g.hole.d)} mm, ${fmt1(g.hole.from_end)} mm`]);
+    if (g.turns) taught.push([t("dtTurns"), t("dtTurns." + g.turns)]);
+    if (g.clipped) taught.push([t("dtClipped"), t("dtYes"), "", true]);
+    got.templates.forEach((x) => {
+      const p = x.place, v = p.f ? [p.f[0], p.f[1], p.a] : p.ox !== undefined ? [p.ox, p.oy, p.angle] : null;
+      taught.push([tf("dtPlace", { t: x.name }), v ? tf("dtPlaceVal", { x: fmt2(v[0]), y: fmt2(v[1]), a: fmt1(v[2]) }) + (x.checks.length ? ` (${tf("dtChecked", { n: x.checks.length })})` : "") : t("tpPlaceMissing"), "", !v]);
+    });
+  }
+  $("#main").innerHTML = `<p><a class="back" href="#/templates">← ${t("tplAll")}</a></p>
+    <div class="card"><h1>${esc(kind === "part" ? tf("tpPart", { p: name }).replace(/^p/, "P") : kind === "tpl" ? tf("dtTitleTpl", { t: name }) : t("dtAll"))}</h1>
+      ${g ? `<h2>${t("dtTaught")}</h2><div class="partrow">${outlineSvg(g).replace("partpic", "partpic big")}${valueTable(taught, false)}</div>` : ""}</div>
+    <div class="card"><h2>${t("dtList")}</h2>
+      <div class="row"><span id="dtCounts"></span><span class="spacer"></span><label class="row" style="gap:8px"><input type="checkbox" id="dtFailed">${t("dtOnlyFailed")}</label></div>
+      <div id="dtRows" class="dtgrid"></div><button type="button" id="dtMore" class="small" hidden>${t("dtMore")}</button><p class="muted small-text">${t("dtKept")}</p></div>`;
+  $("#dtCounts").textContent = tf("dtCounts", { ok: c.ok || 0, off: c["not-converged"] || 0, no: (c.refused || 0) + (c.error || 0) });
+  const draw = () => {
+    $("#dtRows").innerHTML = rows.length ? rows.map((r, i) => {
+      const [say, cls] = seenResult(r), x = r.data, bits = [];
+      if (x.fit_mm != null) bits.push(`${t("dtFit")}: ${fmt2(x.fit_mm)} mm`);
+      if (x.measured) bits.push(`${t("dtOffLast")}: ${fmt2(x.measured.off.mm)} mm, ${fmt2(x.measured.off.deg)}°`);
+      return `<button type="button" class="dtcard" data-i="${i}">${r.picture ? `<img loading="lazy" src="/api/camera/detections/${r.id}.jpg" alt="">` : `<span class="noimg"></span>`}
+        <span><span class="badge ${cls}">${esc(say)}</span> <b>${t("dt." + r.action)}</b></span>
+        <span class="muted small-text">${esc(fmtTime(r.at))}${r.template ? " · " + esc(r.template) : ""}</span>
+        <span class="small-text">${r.message ? esc(shownMessage(r.message)) : bits.map(esc).join("<br>")}</span></button>`;
+    }).join("") : `<p class="muted">${t(failed ? "dtNoneFailed" : "dtNone")}</p>`;
+    $("#dtMore").hidden = !got.more;
+    $("#dtRows").querySelectorAll("[data-i]").forEach((b) => (b.onclick = () => seenDialog(rows[b.dataset.i])));
+  };
+  rows = got.rows;
+  draw();
+  $("#dtFailed").onchange = run(async (e) => { failed = e.target.checked; got = await get(); rows = got.rows; draw(); });
+  $("#dtMore").onclick = run(async () => { got = await get(rows[rows.length - 1].id); rows = rows.concat(got.rows); draw(); });
 }
 
 /* ------------------------------------------------------------ templates: one version, step by step */
@@ -6503,6 +6665,7 @@ async function showView(view, arg, arg2) {
   else if (view === "manual" && isOperator()) await viewManual();
   else if (view === "history") await viewHistory(arg);
   else if (view === "templates" && isAdmin() && arg === "dxf") await viewDxf(arg2);
+  else if (view === "templates" && isAdmin() && arg === "seen") await viewDetections(arg2);
   else if (view === "templates" && isAdmin() && arg === "edit") await viewTplEdit(arg2);
   else if (view === "templates" && isAdmin()) await (arg ? viewTemplate(arg) : viewTemplates());
   else if (view === "station" && isAdmin()) await viewStation();

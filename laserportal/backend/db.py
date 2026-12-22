@@ -203,6 +203,22 @@ CREATE TABLE IF NOT EXISTS camera_data (
     updated_by TEXT
 );
 
+-- Every detection of a part by the camera, good or not (camera_library.py): DATA the numbers, PICTURE its file.
+CREATE TABLE IF NOT EXISTS detection (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    at       REAL NOT NULL,
+    part     TEXT,
+    template TEXT,
+    action   TEXT NOT NULL,
+    outcome  TEXT NOT NULL,
+    message  TEXT,
+    who      TEXT,
+    data     TEXT NOT NULL,
+    picture  TEXT
+);
+CREATE INDEX IF NOT EXISTS detection_part ON detection(part, id);
+CREATE INDEX IF NOT EXISTS detection_template ON detection(template, id);
+
 CREATE TRIGGER IF NOT EXISTS mark_log_no_update BEFORE UPDATE ON mark_log
 BEGIN SELECT RAISE(ABORT, 'mark_log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS mark_log_no_delete BEFORE DELETE ON mark_log

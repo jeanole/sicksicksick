@@ -386,6 +386,16 @@ ol.steps li > div { margin-top:8px; }
 .partrow { display:flex; align-items:center; gap:14px; margin:10px 0; }
 .partpic { width:96px; height:64px; flex:none; }
 .partpic polygon { fill:#e3e8ec; stroke:#1b6e3c; stroke-width:2; vector-effect:non-scaling-stroke; }
+.partpic.big { width:200px; height:140px; }
+.dtgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:12px; margin:12px 0; }
+.dtcard { display:flex; flex-direction:column; justify-content:flex-start; align-items:stretch; gap:6px; text-align:left; padding:10px; height:auto; white-space:normal; font-weight:400; }
+.dtcard img, .dtcard .noimg { width:100%; aspect-ratio:4/3; object-fit:cover; background:#22272b; border-radius:4px; }
+.dtcols { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:18px; align-items:start; }
+@media (max-width: 900px) { .dtcols { grid-template-columns:minmax(0, 1fr); } }
+.dtvals td { padding:5px 10px 5px 0; vertical-align:top; }
+.dtvals .lim { white-space:nowrap; }
+.dtvals tr.bad b { color:var(--stop); }
+.dtraw { max-height:320px; overflow:auto; font-size:12px; white-space:pre-wrap; }
 .taught td { vertical-align:middle; }
 .camteach { margin-top:14px; border-top:1px solid var(--line, #d5d9dd); padding-top:10px; }
 .camteach > summary { cursor:pointer; font-weight:600; }

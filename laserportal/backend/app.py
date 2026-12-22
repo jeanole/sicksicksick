@@ -1121,6 +1121,20 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         """Every taught part and the templates connected to it."""
         return camera.parts() if camera is not None else {"parts": [], "own": []}
 
+    @app.get("/api/camera/detections")
+    def camera_detections(part: str = "", template: str = "", failed: bool = False, before: Optional[int] = None,
+                          limit: int = 30, _u: Dict = Depends(current_user)):
+        """The library of detections: of a part, of a template, or all. FAILED: only those that did not end well."""
+        return cam_station().detections(part or None, template or None, failed=failed, before=before,
+                                        limit=max(1, min(limit, 200)))
+
+    @app.get("/api/camera/detections/{number}.jpg")
+    def camera_detection_picture(number: int, _u: Dict = Depends(current_user)):
+        path = cam_station().library.picture_file(number)
+        if path is None:
+            raise PortalError(404, "camera: no such picture")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
     @app.put("/api/camera/connection")
     def camera_connect(body: Dict = Body(...), user: Dict = Depends(role("admin"))):
         """{"template": name, "part": a taught part, or null for a plate of the template's size}."""
@@ -1259,7 +1273,8 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def report_list(_u: Dict = Depends(role("admin"))):
         """Crash reports, waiting or sent, to copy and send by hand any way the admin likes."""
         s = report_sender()
-        files = camera.pictures_to_send() if camera is not None else []
+        send = camera.to_send() if camera is not None else {"library": [], "pictures": []}
+        files = [p for p in send["library"] + send["pictures"] if os.path.isfile(p)]
         return {"reports": s.list_reports(), "targets": s.targets(), "pictures_bytes": sum(os.path.getsize(p) for p in files)}
 
     @app.get("/api/reports/logs.zip")
@@ -1282,7 +1297,14 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
                     f.write(data)
                     with zipfile.ZipFile(f, "a", zipfile.ZIP_DEFLATED) as z:
                         z.writestr("camera/camera-data.json", json.dumps(camera.kept_data()))
-                        for p in camera.pictures_to_send():
+                        send = camera.to_send()
+                        z.writestr("camera/detections.json", json.dumps(send["rows"], indent=1))
+                        for p in send["library"]:
+                            try:
+                                z.write(p, "camera/library/" + os.path.basename(p), zipfile.ZIP_STORED)
+                            except OSError:
+                                continue
+                        for p in send["pictures"]:
                             try:
                                 z.write(p, "camera/" + os.path.basename(p),
                                         zipfile.ZIP_STORED if p.endswith(".jpg") else zipfile.ZIP_DEFLATED)

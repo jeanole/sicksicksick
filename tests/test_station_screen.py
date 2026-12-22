@@ -349,6 +349,16 @@ def test_a_template_is_connected_to_a_taught_part_on_its_page(env):
     assert page.do(eval="document.querySelector('#dirty').textContent") == ""   # kept at once, nothing left to save
     assert api(page, "GET", "/api/camera/teaching?template=schild")["place_missing"] is True
 
+    cam.library.add({"at": time.time(), "part": "ROHR", "template": "schild", "action": "auto-align", "outcome": "refused",
+                     "message": "camera: no part is seen in the field", "by": "admin",
+                     "data": {"fit_mm": 9.0, "limits": {"fit_mm": 1.5, "area": [0.7, 1.4]}, "notes": ["looked"]}})
+    cam.library.flush()
+    page.do(goto=env["url"] + "/#/templates/seen/part:ROHR")   # its detections: one card, all numbers in a window
+    page.do(wait="document.querySelectorAll('.dtcard').length === 1")
+    page.do(eval="document.querySelector('.dtcard').click()")
+    page.do(wait="!!document.querySelector('#dlg[open] .dtvals tr.bad')")
+    page.do(eval="document.querySelector('#dlg button[value=ok]').click()")
+
     page.do(goto=env["url"] + "/#/templates")
     page.do(wait="!!document.querySelector('#taughtParts [data-off]')")
     page.do(eval="document.querySelector('#taughtParts [data-off]').click()")
