@@ -85,7 +85,7 @@ jobs:
 
 
   exe:
-    name: Build sickshitserver.exe + sic-sniffer.exe (Windows 32-bit)
+    name: Build sickshitserver.exe (Windows 32-bit)
     needs: fake-dll
     runs-on: windows-latest
     permissions:
@@ -100,14 +100,12 @@ jobs:
         with:
           name: fake-markezd
           path: fake
-      - run: pip install ".[backend,camera]" pyinstaller "frida==17.15.5"
+      - run: pip install ".[backend,camera]" pyinstaller
       - run: python packaging/build.py --zip
       - uses: actions/upload-artifact@v4
         with:
           name: SickShitServer-win32
           path: release/
-      - name: sic-sniffer.exe against the stand-in DLL
-        run: python packaging/ci_sniffer_test.py dist/SickShitServer fake/cdecl
       - name: Attach the zip to the release
         if: github.event_name == 'release'
         shell: bash

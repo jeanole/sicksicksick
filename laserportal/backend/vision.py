@@ -334,6 +334,117 @@ def find_outline(on_frames: Sequence[np.ndarray], off_frame: np.ndarray, h: Opti
     return out
 
 
+FRAME_TURN_DEG = 8.0      # the frame's direction is known (the laser was told it): so far off at most
+FRAME_SCALES = (0.85, 0.90, 0.95, 1.0, 1.05, 1.10, 1.15)   # it may look this much smaller or larger
+FRAME_AROUND_MM = 160.0   # looked for this far around the field's middle
+FRAME_SIDE_SEEN = 0.5     # a side counts as seen when this share of it is lit ...
+FRAME_BESIDE_MM = 5.0     # ... and stands out against what is lit this far beside it (a glare is a patch, no line)
+REDDER_LEVEL = 12.0        # a pixel got redder by at least this (red over the larger of green and blue, 0..255)
+FRAME_CLEAR = 0.45        # how clearly the four sides stand out on average (1 = perfectly)
+
+
+def fit_frame(on_frames: Sequence[np.ndarray], off_frame: np.ndarray, h: np.ndarray, size: Tuple[float, float],
+              angle: float) -> Optional[Dict]:
+    """The red frame among reflections: bare metal throws the red light all over the picture, and the
+    rectangle around everything lit is then not the frame. Its SIZE (mm along the layout's x and y) and
+    ANGLE are known, so a rectangle of four lit lines like that is looked for. The same as
+    find_outline() in field mm, or None when no such rectangle stands out (three sides will do)."""
+    rise = red_rise(on_frames, off_frame)
+    masks = [red_mask(rise), _redder(on_frames, off_frame)]   # by the red alone, and by how much redder it is than grey
+    for mask in masks:
+        found = _frame_in_mask(mask, h, size, angle)
+        if found:
+            return dict(found, pixels=int(np.count_nonzero(mask)), peak=int(rise.max()))
+    return None
+
+
+def _redder(on_frames: Sequence[np.ndarray], off_frame: np.ndarray) -> np.ndarray:
+    """1 where the picture got redder, not just brighter: the light in the room and its glare change all
+    colours alike, and a faint red line on bright metal hardly adds to the red."""
+    def red(f):
+        b = cv2.GaussianBlur(f, (3, 3), 0).astype(np.float32)
+        return b[:, :, 2] - np.maximum(b[:, :, 0], b[:, :, 1])
+
+    d = np.max([red(f) for f in on_frames], axis=0) - red(off_frame)
+    noise = 1.5 * float(np.median(np.abs(d - np.median(d))))
+    return (d >= max(REDDER_LEVEL, float(np.median(d)) + 5 * noise)).astype(np.uint8)
+
+
+def _frame_in_mask(mask: np.ndarray, h: np.ndarray, size: Tuple[float, float], angle: float) -> Optional[Dict]:
+    ys, xs = np.nonzero(mask)
+    if not len(xs):
+        return None
+    pts = to_mm(h, np.column_stack([xs, ys]).astype(np.float64))
+    pts = pts[np.abs(pts).max(axis=1) < FRAME_AROUND_MM]
+    if len(pts) < 50:
+        return None
+    n = int(2 * FRAME_AROUND_MM) + 1   # 1 mm per pixel for the search
+    beside = int(FRAME_BESIDE_MM)
+
+    def turned(deg):
+        c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+        return pts @ np.array([[c, -s], [s, c]])   # into axes turned by DEG
+
+    def moved(a, dx, dy):
+        return cv2.warpAffine(a, np.float32([[1, 0, dx], [0, 1, dy]]), (n, n), flags=cv2.INTER_NEAREST)
+
+    best = None
+    for turn in np.arange(-FRAME_TURN_DEG, FRAME_TURN_DEG + 0.1, 1.0):
+        q = np.rint(turned(angle + turn) + FRAME_AROUND_MM).astype(int)
+        q = q[((q >= 0) & (q < n)).all(axis=1)]
+        lit = np.zeros((n, n), np.float32)
+        lit[q[:, 1], q[:, 0]] = 1.0
+        lit = cv2.dilate(lit, np.ones((3, 3), np.uint8))
+        for k in FRAME_SCALES:
+            w, hh = size[0] * k, size[1] * k
+            up = cv2.blur(lit, (1, max(3, int(round(hh)))), borderType=cv2.BORDER_CONSTANT)     # how much of a side here is lit
+            across = cv2.blur(lit, (max(3, int(round(w))), 1), borderType=cv2.BORDER_CONSTANT)
+            up = up - 0.5 * (moved(up, beside, 0) + moved(up, -beside, 0))
+            across = across - 0.5 * (moved(across, 0, beside) + moved(across, 0, -beside))
+            total = (moved(up, w / 2, 0) + moved(up, -w / 2, 0) + moved(across, 0, hh / 2) + moved(across, 0, -hh / 2)) / 4
+            _lo, score, _a, at = cv2.minMaxLoc(total)
+            if best is None or score > best[0]:
+                best = (score, angle + turn, at[0] - FRAME_AROUND_MM, at[1] - FRAME_AROUND_MM, k)
+    if best is None or best[0] < FRAME_CLEAR:
+        return None
+    # Exactly, from the lit points along its sides: middle, direction and size.
+    _score, deg, cx, cy, k = best
+    w, hh = size[0] * k, size[1] * k
+    for near in (2.5, 1.5, 1.0, 1.0):
+        q = turned(deg) - (cx, cy)
+        sides, slopes = {}, []
+        for axis, sign, half, span in ((0, -1, w / 2, hh), (0, 1, w / 2, hh), (1, -1, hh / 2, w), (1, 1, hh / 2, w)):
+            across_, along = q[:, axis] - sign * half, q[:, 1 - axis]
+            use = (np.abs(across_) < near) & (np.abs(along) < span / 2 - 2.0)
+            if len(np.unique(np.rint(along[use]))) < FRAME_SIDE_SEEN * (span - 4.0):
+                continue
+            slope, _c, _off = _line(along[use], across_[use])
+            slopes.append((-slope if axis == 0 else slope, span))
+            sides[(axis, sign)] = sign * half + float(np.median(across_[use]))
+        if len(sides) < 3:
+            return None
+        mid = [0.0, 0.0]
+        lengths = [w, hh]
+        for axis in (0, 1):
+            if (axis, -1) in sides and (axis, 1) in sides:
+                mid[axis], lengths[axis] = (sides[axis, -1] + sides[axis, 1]) / 2, sides[axis, 1] - sides[axis, -1]
+        for axis in (0, 1):   # one side not seen: as large as the other direction says
+            if not ((axis, -1) in sides and (axis, 1) in sides):
+                lengths[axis] = size[axis] * lengths[1 - axis] / size[1 - axis]
+                sign = 1 if (axis, 1) in sides else -1
+                mid[axis] = sides[axis, sign] - sign * lengths[axis] / 2
+        w, hh = lengths
+        mx, my = cx + mid[0], cy + mid[1]
+        turn = math.degrees(math.atan(sum(a * b for a, b in slopes) / sum(b for _a, b in slopes)))
+        cx, cy = rotate(mx, my, -turn)   # the same place in the axes turned further
+        deg += turn
+    corners = [rotate(cx + i * w / 2, cy + j * hh / 2, deg) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    x, y = rotate(cx, cy, deg)
+    return {"cx": float(x), "cy": float(y), "long": float(max(w, hh)), "short": float(min(w, hh)),
+            "angle": norm180(deg if w >= hh else deg + 90.0), "corners": [[float(a), float(b)] for a, b in corners],
+            "fitted": len(sides)}
+
+
 # ------------------------------------------------------------------------------ the part
 
 PLATE_PX_PER_MM = 5.0     # the picture is laid flat at this scale before looking for the plate
@@ -436,6 +547,182 @@ def find_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], fi
         if all(math.hypot(p["cx"] - q["cx"], p["cy"] - q["cy"]) > min(pw, ph) / 2 for q in out):
             out.append(p)
     return out
+
+
+EDGE_PX_PER_MM = 3.0      # the picture is laid flat at this scale for the search by edges
+EDGE_COARSE = 1.5         # ... and for the first look all over the field and all the way round
+EDGE_CAP = 6.0            # an edge counts fully from this step in brightness on: a glare's hard edge no more than that
+EDGE_ALONG_MM = 6.0       # ... taken over this length, so that scratches and grain cancel out
+EDGE_SCALES = (0.96, 0.98, 1.0, 1.02, 1.04)   # each side by itself: a sheet is cut to a mm or so, a head stands a few mm off
+EDGE_BESIDE_MM = 3.0      # a side must stand out against the lines this far beside it
+EDGE_SLOT = 0.35          # darker than this share of the picture's middle brightness, and over 2 mm wide: a slot in the table
+EDGE_SURE = 0.40          # how clearly the four sides stand out on average (1 = perfectly) ...
+EDGE_SIDE = 0.12          # ... and the weakest of them, at least
+EDGE_ALIKE = 0.85         # another rectangle this nearly as clear counts as well
+EDGE_EMPTY = 0.6          # standing out this much as clearly in the empty field, it is no plate
+EDGE_LOOKS = 10           # so many places of the first look are looked at closely
+EDGE_NEAR_MM = 1.5        # each side is then measured this far around where the search put it
+
+
+def _step(im: np.ndarray, k: float, cap: float = EDGE_CAP) -> np.ndarray:
+    """The step in brightness across an upright edge (K pixels per mm), 0..CAP."""
+    d = np.zeros_like(im)
+    d[:, 2:-2] = (im[:, 4:] + im[:, 3:-1] - im[:, 1:-3] - im[:, :-4]) / 2
+    return np.minimum(np.abs(cv2.blur(d, (1, int(EDGE_ALONG_MM * k) | 1))), cap)
+
+
+def fit_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], field: Tuple[float, float],
+               empty: Optional[np.ndarray] = None, seen: Optional[List[Dict]] = None) -> List[Dict]:
+    """Plates by their four edges: bare metal on bare metal is in places as light as what it lies on, and
+    lamps draw bright bands over both, so find_plates() sees no whole patch. The size is known: rectangles
+    of that size whose four sides stand out are it. The same entries as find_plates() gives, clearest first.
+
+    EMPTY: the field without the part: a rectangle that stands out there as well is the table's or a
+    jig's. Without it a gap between slots can look like a plate. SEEN: a list for the best places' numbers, taken or not."""
+    pw, ph = float(plate[0]), float(plate[1])
+    if pw <= 0 or ph <= 0:
+        raise VisionError("no_plate_size", "the template has no plate size")
+    size = max(field) + math.hypot(pw, ph) + 10.0   # mm, all that is looked at
+    pictures = [frame] + ([empty] if empty is not None and empty.shape == frame.shape else [])
+
+    def laid(k):   # flat at K pixels per mm, y up, so that angles turn as in mm: the pictures, and where an edge counts
+        n = int(round(size * k))
+        to_flat = np.array([[k, 0, n / 2], [0, k, n / 2], [0, 0, 1]], dtype=np.float64) @ np.asarray(h, dtype=np.float64)
+        flat = [cv2.resize(cv2.warpPerspective(cv2.cvtColor(p, cv2.COLOR_BGR2GRAY), np.diag([2.0, 2.0, 1.0]) @ to_flat, (2 * n, 2 * n),
+                                               borderMode=cv2.BORDER_REPLICATE), (n, n), interpolation=cv2.INTER_AREA)
+                .astype(np.float32) for p in pictures]
+        there = cv2.warpPerspective(np.ones(frame.shape[:2], np.uint8), to_flat, (n, n), flags=cv2.INTER_NEAREST) > 0
+        if not there.any():
+            raise VisionError("no_plate", "the field is outside the picture")
+        # The picture's own edge is none of a plate, nor is the rim of a slot in the table (nearly black).
+        slot = (there & (flat[0] < EDGE_SLOT * float(np.median(flat[0][there])))).astype(np.uint8)
+        slot = cv2.morphologyEx(slot, cv2.MORPH_OPEN, np.ones((max(2, int(2 * k)),) * 2, np.uint8))
+        no = cv2.dilate(((slot > 0) | ~there).astype(np.uint8), np.ones((int(3 * k) | 1,) * 2, np.uint8))
+        return k, n, flat, 1.0 - no.astype(np.float32)
+
+    def turned(im, k, n, a, cx=0.0, cy=0.0, m=0, outside=cv2.BORDER_REPLICATE):
+        """M x M pixels of the flat picture in axes turned by A, CX, CY (mm) in the middle."""
+        m = m or n
+        c, s_, x, y = math.cos(math.radians(a)), math.sin(math.radians(a)), cx * k + n / 2, cy * k + n / 2
+        return cv2.warpAffine(im, np.float32([[c, -s_, x - (c - s_) * m / 2], [s_, c, y - (s_ + c) * m / 2]]), (m, m),
+                              flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=outside)
+
+    def edges(of, a, *at, i=0):   # upright and level edges (0..1) in axes turned by A, in picture I
+        k, n, flat, counts = of
+        ok = turned(counts, k, n, a, *at, outside=cv2.BORDER_CONSTANT)
+        im = turned(flat[i], k, n, a, *at)
+        return [np.ascontiguousarray(o * _step(np.ascontiguousarray(p), k) / EDGE_CAP) for o, p in ((ok, im), (ok.T, im.T))]
+
+    def sides(e, length, k):   # how much of an upright side with its middle here stands out
+        c = cv2.blur(e, (1, max(3, int(round(length * k)))))
+        b = int(round(EDGE_BESIDE_MM * k))
+        return c - 0.5 * (np.roll(c, b, 1) + np.roll(c, -b, 1))
+
+    def pair(c, half, axis):
+        p, q = np.roll(c, half, axis), np.roll(c, -half, axis)
+        return p + q, np.minimum(p, q)
+
+    square = abs(pw - ph) <= PLATE_SIZE_TOL * max(pw, ph) / 2
+    small = laid(EDGE_COARSE)
+    k, n = small[:2]
+    inside = np.zeros((n, n), np.float32)   # a plate's middle lies in the field
+    cv2.rectangle(inside, *(tuple(int(round(n / 2 + i * v / 2 * k)) for v in field) for i in (-1, 1)), 1.0, -1)
+    places = []
+    for a in range(-45, 45, 2):
+        e = [cv2.dilate(x, np.ones((1, 3), np.uint8)) for x in edges(small, a)]   # wider: the size is not exact yet
+        ok = turned(inside, k, n, a, outside=cv2.BORDER_CONSTANT) > 0.5
+        for way in (0,) if square else (0, 90):   # the plate the other way round in the same turn
+            w, hh = (pw, ph) if way == 0 else (ph, pw)
+            us, um = pair(sides(e[0], hh, k), int(round(w * k / 2)), 1)
+            vs, vm = pair(sides(e[1], w, k).T, int(round(hh * k / 2)), 0)
+            rate = np.where(ok, (us + vs) / 4 + np.minimum(um, vm), -9.0)
+            for _ in range(2):
+                _lo, top, _at, (x, y) = cv2.minMaxLoc(rate)
+                places.append((top, a + way, *rotate((x - n / 2) / k, (y - n / 2) / k, a)))
+                cv2.circle(rate, (x, y), int(8 * k), -9.0, -1)
+    places.sort(key=lambda q: -q[0])
+    apart = []
+    for q in places:
+        if len(apart) < EDGE_LOOKS and all(math.hypot(q[2] - o[2], q[3] - o[3]) > 5 or abs((q[1] - o[1] + 90) % 180 - 90) > 8 for o in apart):
+            apart.append(q)
+
+    fine = laid(EDGE_PX_PER_MM)
+    k, n = fine[:2]
+    m = int(round((max(pw, ph) * EDGE_SCALES[-1] + 16.0) * k))   # around one plate
+    ys, xs = np.mgrid[0:m, 0:m]
+    near = np.hypot(xs - m / 2, ys - m / 2) <= 4 * k
+
+    def closely(i, a0, x0, y0):   # the clearest rectangle of about that size at this place in picture I
+        best = None
+        for a in (a0 + d for d in (-1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5)):
+            e = edges(fine, a, x0, y0, m, i=i)
+            u, v = sides(e[0], ph, k), sides(e[1], pw, k).T
+            us, vs = [(f, *pair(u, int(round(pw * f * k / 2)), 1)) for f in EDGE_SCALES], [(f, *pair(v, int(round(ph * f * k / 2)), 0)) for f in EDGE_SCALES]
+            for fw, usum, umin in us:
+                for fh, vsum, vmin in vs:
+                    mean, least = (usum + vsum) / 4, np.minimum(umin, vmin)
+                    _lo, top, _at, (x, y) = cv2.minMaxLoc(np.where(near, mean + least, -9.0))
+                    top -= 0.5 * (abs(fw - 1) + abs(fh - 1))   # alike: the nearer size
+                    if best is None or top > best[0]:
+                        dx, dy = rotate((x - m / 2) / k, (y - m / 2) / k, a)
+                        best = (top, float(mean[y, x]), float(least[y, x]), a, pw * fw, ph * fh, x0 + dx, y0 + dy)
+        return best
+
+    found, table = [], []
+    for _top, a, x, y in apart:
+        best = closely(0, a, x, y)
+        if best[1] >= EDGE_SURE and best[2] >= EDGE_SIDE and len(pictures) > 1:
+            there_too = closely(1, a, x, y)
+            if there_too[0] >= EDGE_EMPTY * best[0]:
+                table.append(best)
+                continue
+        found.append(best)
+    found.sort(key=lambda b: -b[0])
+    out: List[Dict] = []
+    for q in found + table:
+        top, mean, least, a, w, hh, x, y = q
+        sure = mean >= EDGE_SURE and least >= EDGE_SIDE
+        why = ("in the empty field too" if q in table else "unclear" if not sure else "less clear" if out and top < EDGE_ALIKE * found[0][0]
+               else "same place" if any(math.hypot(x - q["cx"], y - q["cy"]) <= min(pw, ph) / 2 for q in out) else None)
+        if seen is not None:
+            seen.append({"mask": "edges", "cx": round(x, 2), "cy": round(y, 2), "long_mm": round(max(w, hh), 2),
+                         "short_mm": round(min(w, hh), 2), "scale": round(math.sqrt(w * hh / (pw * ph)), 3),
+                         "error": round(max(abs(w / pw - 1), abs(hh / ph - 1)), 3), "fill": round(mean, 3), "rejected": why})
+        if why is None:
+            x, y, a, w, hh = _measured_sides(lambda *at: turned(fine[2][0], k, n, *at, m), k, m, x, y, a, w, hh)
+            corners = [[x + p, y + q] for p, q in (rotate(i * w / 2, j * hh / 2, a) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1)))]
+            out.append({"cx": x, "cy": y, "angle": nearest_turn(a, 0.0, 90.0) if square else norm180(a), "w": w, "h": hh,
+                        "square": square, "corners": corners, "scale": math.sqrt(w * hh / (pw * ph)),
+                        "error": max(abs(w / pw - 1), abs(hh / ph - 1)), "edges": round(mean, 3)})
+    return out
+
+
+def _measured_sides(turned, k: float, m: int, x: float, y: float, a: float, w: float, hh: float) -> Tuple[float, ...]:
+    """A rectangle found, exactly: each side a line through where the step in brightness is steepest along it.
+    TURNED(angle, x, y): the picture (M x M, K pixels per mm) in the rectangle's axes. Its x, y, angle, w, h."""
+    for near in (EDGE_NEAR_MM, EDGE_NEAR_MM / 2):
+        im = turned(a, x, y)
+        at, slopes = {}, []
+        off = np.arange(-near, near + 0.01, 0.1)
+        for axis, half, length in ((0, w / 2, hh), (1, hh / 2, w)):
+            e = _step(np.ascontiguousarray(im if axis == 0 else im.T), k, 255.0)
+            rows = np.arange(-length / 2 + EDGE_ALONG_MM / 2, length / 2 - EDGE_ALONG_MM / 2 + 0.01, 2.0)
+            for sign in (-1, 1):
+                at[axis, sign] = sign * half
+                cols, lines = np.meshgrid((m / 2 + (sign * half + off) * k), m / 2 + rows * k)
+                strip = cv2.remap(e, cols.astype(np.float32), lines.astype(np.float32), cv2.INTER_LINEAR)
+                clear = strip.max(axis=1) >= EDGE_CAP / 2
+                if clear.sum() < max(4, 0.3 * len(rows)):
+                    continue
+                there = off[strip.argmax(axis=1)]
+                slope, mid, _off = _line(rows[clear], there[clear])
+                at[axis, sign] += mid
+                slopes.append((-slope if axis == 0 else slope, float(clear.sum())))
+        dx, dy = rotate((at[0, -1] + at[0, 1]) / 2, (at[1, -1] + at[1, 1]) / 2, a)
+        x, y, w, hh = x + dx, y + dy, at[0, 1] - at[0, -1], at[1, 1] - at[1, -1]
+        if slopes:
+            a += math.degrees(math.atan(sum(p * q for p, q in slopes) / sum(q for _p, q in slopes)))
+    return float(x), float(y), float(a), float(w), float(hh)
 
 
 def pick_plate(plates: List[Dict], near: Tuple[float, float]) -> Dict:

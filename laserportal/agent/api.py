@@ -161,6 +161,10 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
     def test_burn(body: BurnModel):
         return c.test_burn(body.kind, body.params)
 
+    @app.post("/cycle-hold", dependencies=auth)
+    def cycle_hold(on: bool):
+        return c.cycle_hold(on)
+
     @app.post("/outputs/off", dependencies=auth)
     def outputs_off():
         return c.outputs_off()

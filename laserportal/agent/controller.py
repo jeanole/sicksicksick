@@ -40,7 +40,7 @@ from .drivers.base import RED_LIGHT_MODES, TEST_TEXTS, Driver, DriverError, Laid
 log = logging.getLogger("laserportal.agent")
 
 NO_ALIGN = {"dx": 0.0, "dy": 0.0, "angle": 0.0, "cx": 0.0, "cy": 0.0}
-ALIGN_LIMIT_MM = 50.0   # sanity limits for the alignment nudges
+ALIGN_LIMIT_MM = 100.0  # sanity limits for the alignment nudges (a layout may be drawn far from the file's middle)
 ALIGN_LIMIT_DEG = 180.0  # any way round: a part with a handle may lie as it likes
 PLACE_LIMIT_MM = 1000.0  # a plate's place in a run: far beyond any lens field, but finite
 
@@ -58,6 +58,7 @@ BUTTON_POLL_SECONDS = 0.05      # input poll with a start or stop button assigne
 # was opened after the mark (the machine opens it when a mark ends), not while the laser ran.
 DOOR_AFTER_MARK_SECONDS = 0.5
 START_DOOR_SECONDS = 3.0        # a Mark this soon after a START press waits for the button box to close the door
+CYCLE_HOLD_SECONDS = 20.0       # "cycle in progress" held for the camera's crosses ends by itself after this long
 DOOR_LEAVE_SECONDS = 1.5        # ... and this long for the door to leave its open end switch
 WATCH_MAX_SECONDS = 600.0       # longest fast-poll window one request may ask for
 # Error code of a mark the DLL ended normally but that was cut off: door open or laser source off.
@@ -366,6 +367,7 @@ class Controller:
         # None = not wired (laser.cycle_output_bit).
         self.cycle_output_bit = cycle_output_bit
         self.cycle_output_level = cycle_output_level
+        self._cycle_hold: Optional[threading.Timer] = None   # runs while cycle_hold keeps that output on
         self._door_not_reopened = False  # auto door still closed long after a mark
         # The inputs the template waits for before it marks (laser.mark_input_condition): SIC Laser PC's
         # .ezd files hold an "IO Input" object, and lmc1_Mark runs it too, so with the inputs not
@@ -469,6 +471,7 @@ class Controller:
 
     def _fault(self, call: str, code: int, message: str) -> None:
         self.last_error = {"call": call, "code": code, "message": message, "at": time.time()}
+        self._end_cycle_hold("fault")
         log.error("fault in %s: code %s, %s", call, code, message)
         with self._lock:
             self.job = None
@@ -1269,6 +1272,7 @@ class Controller:
             self._preview_box = self._box_restore = None
         elif self.state == S.ERROR:
             self._preview_stop.set()  # a red light still running after a fault
+        self._end_cycle_hold("the board is released")
         try:
             self.worker.run(self.driver.close, timeout=self.call_timeout)
         except Exception as e:  # noqa: BLE001 - releasing must not fail halfway
@@ -2755,9 +2759,48 @@ class Controller:
             with self._lock:
                 self._stop_escalating = False
 
+    @_serialised
+    def cycle_hold(self, on: bool) -> Dict:
+        """ON: "cycle in progress" to the button box from now on, before anything is fired: after START
+        the box re-opens the door at once when it does not hear of a running cycle, and the camera needs
+        a picture with the door shut before its crosses are burnt, and one after. Only with the door seen
+        closed; ends with ON False, a Stop, or by itself. Tells whether it is held (not without a cycle
+        output)."""
+        if not on:
+            self._end_cycle_hold("camera: done")
+            return {"held": False}
+        with self._lock:
+            self._require(S.IDLE, S.LOADED)
+        if self.test_mode or self.cycle_output_bit is None:
+            return {"held": False}
+        self.inputs = self._dll(self.driver.read_inputs)
+        if self.door_open() is not False:
+            raise AgentError(409, self._door_refusal())
+        timer = threading.Timer(CYCLE_HOLD_SECONDS, self._end_cycle_hold,
+                                ("the camera did not end it within %.0f s" % CYCLE_HOLD_SECONDS,))
+        timer.daemon = True
+        with self._lock:
+            old, self._cycle_hold = self._cycle_hold, timer
+        if old is not None:
+            old.cancel()
+        timer.start()
+        self.worker.run(lambda: self._cycle_output(True, "for the camera's crosses"), timeout=self.call_timeout)
+        return {"held": self._cycle_hold is timer}
+
+    def _end_cycle_hold(self, why: str) -> None:
+        """Not waited for: Stop calls this too. In the DLL thread's order, so a burn still running ends
+        first, and a mark started afterwards switches the output on again after this."""
+        with self._lock:
+            timer, self._cycle_hold = self._cycle_hold, None
+        if timer is None:
+            return
+        timer.cancel()
+        self.worker.submit(lambda: self._cycle_output(False, why))
+
     def stop(self) -> Dict:
         """Abort marking or red light at once. Always accepted. A Mark still in preparation (state
         Loaded: waiting for the door or the inputs) is cancelled before it fires."""
+        self._end_cycle_hold("Stop")
         with self._lock:
             self._stop_seq += 1
             state = self.state
@@ -2914,7 +2957,8 @@ class Controller:
                     return e
                 raise
             finally:
-                self._cycle_output(False, "after test burn %s" % kind)
+                if self._cycle_hold is None:   # else the camera still needs the door shut: cycle_hold ends it
+                    self._cycle_output(False, "after test burn %s" % kind)
             return None
 
         try:

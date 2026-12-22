@@ -319,9 +319,14 @@ def test_what_was_taught_at_the_desk_is_not_used_with_the_real_laser(tmp_path, m
         close()
 
 
-def test_a_picture_with_the_light_from_before_is_not_taken_for_a_new_one():
+@pytest.mark.parametrize("tick_s", [0, 0.1])
+def test_a_picture_with_the_light_from_before_is_not_taken_for_a_new_one(monkeypatch, tick_s):
     """On a busy computer the laser's answer comes late: a picture drawn meanwhile shows the light where
-    it was, and does not count as taken after the change."""
+    it was, and does not count as taken after the change. TICK_S: a clock that moves in steps, as on
+    Windows (16 ms), where before and after can read the same."""
+    if tick_s:
+        real = time.monotonic
+        monkeypatch.setattr(time, "monotonic", lambda: real() // tick_s * tick_s)
     now = {"at": 0}
 
     class Light:

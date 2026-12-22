@@ -27,7 +27,7 @@ fi
 
 echo "== dependencies"
 # grep may print nothing (pip -q): its status is ignored, pip's is not (pipefail stops the build).
-wpy -m pip install -q "$WROOT[backend,camera]" pyinstaller "frida==17.15.5" \
+wpy -m pip install -q "$WROOT[backend,camera]" pyinstaller \
   | { grep -v "not on PATH\|Consider adding" || true; }
 VERSION=$(wpy -c "import laserportal; print(laserportal.__version__)" | tr -d '\r' | grep -E '^[0-9]+(\.[0-9]+)+$' | tail -1)
 [ -n "$VERSION" ] || { echo "could not read the version"; exit 1; }   # Wine may print warnings first

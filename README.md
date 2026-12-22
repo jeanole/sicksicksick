@@ -583,7 +583,10 @@ parts at a desk, the laser simulated; not on the machine.
   the operator sees that the crosses land on the part; burning turns the light off first. With the door
   open the dialog waits for **START** at the machine (0.8.37: in automatic mode the button box closes the
   door only on that press): the lens is focused beforehand, the crosses are burnt once the door is seen
-  closed. STOP before that burns nothing.
+  closed. STOP before that burns nothing. Since 0.8.40 the box is told that a cycle runs
+  (`laser.cycle_output_bit`) as soon as the door is seen closed, until the picture after burning is taken:
+  without that it opened the door again before anything was burnt (22 Dec 2026). The agent ends it on STOP,
+  on a fault, and by itself after 20 s (`Controller.cycle_hold`).
 - **Calibrate with a printout** (0.8.35, *Station → Kamera → Mit Ausdruck einmessen*, nothing is burnt): the
   sheet (`GET /api/camera/sheet`, `backend/camera_sheet.py`) is an A4 page with 24 markers (ArUco 4x4),
   a dashed red frame and two rulers of 100 mm and 50 mm with a tick every mm. Print it at 100 % and
@@ -725,6 +728,8 @@ afterwards:
   `<date>-<time>-<number>-<action>-<outcome>-*`; the newest 400 files are kept. `all` keeps them for
   every action (for tuning), `off` none. Admins open them from any PC: Station → Kamera →
   *Diagnosebilder* (`GET /api/camera/pictures`).
+  With `failures`, teaching and teach-check are kept as well. The picture named `found` has the part (green),
+  the red frame and where it belongs (dashed yellow) drawn in.
 
 | Rule | Where |
 | --- | --- |
@@ -748,6 +753,7 @@ afterwards:
 | Demo buttons for what is done by hand exist only with the drawn camera | `CameraStation.mock`, `camera_scene.Scene.demo` |
 | Calibration, targets and pictures in the database (in the backup), changes in the change log (without outlines and pictures) | `camera_data`, `CameraStation._put` |
 | Fixed camera: picture compared with the one from calibrating before every measurement, empty field and teaching; moved > 2 px: refused | `vision.picture_shift`, `CameraStation._check_position` |
+| Camera on the head: a bare plate on a bare table, hidden by reflections: found by its four edges; what stands out in the empty field too is none | `vision.fit_plates` |
 | Fixed camera: one empty field for every template without its own; plates found against it, by proportion up to 1.5 × their size | `CameraStation._empty_record`, `vision.find_plates(empty=, scale=)` |
 | A part lying higher: the correction in real mm, scaled by how far the frame moved for the last step | `CameraStation._learn_scale`, `_see_outline` |
 | Focus direction from the column's movement (the line through the last 1.5 s of readings) | `CameraStation._focus_trend` |
@@ -761,8 +767,12 @@ something the portal does not (an output held on, most likely, or a link of its 
 and the template showed two such things: output 0 high while marking, and an *IO Input* object in the
 .ezd that `lmc1_Mark` waits in until the inputs match (see "Start condition of the template" above).
 
-`SickShitServer\sic-sniffer\sic-sniffer.exe` (source `tools/sic_sniffer.py`, built only when Frida is
-installed) attaches to the running SIC Laser PC with [Frida](https://frida.re) and logs, with
+**Not in the releases since 0.8.40.** To build it: `pip install "frida==17.15.5"`, then
+`python packaging/build.py --with-sniffer`; or take it from the 0.8.38 zip. An update to 0.8.40 or later
+removes the `sic-sniffer` folder; a copy with its logs stays in `versions\<old version>\` as long as
+that version is kept.
+
+`SickShitServer\sic-sniffer\sic-sniffer.exe` (source `tools/sic_sniffer.py`) attaches to the running SIC Laser PC with [Frida](https://frida.re) and logs, with
 timestamps and thread, its calls into `Lmc1.dll`, `MarkEzd.dll` and `LMCMIO.dll`: every output written
 (`CLmcDev::WritePort`, `lmc1_WritePort`) and input read (`CLmcDev::ReadPort`, `lmc1_ReadPort`, only
 when the value changes) as 16 bits, the mark and red-light calls with their duration, any COM port it
@@ -828,7 +838,7 @@ DLLs either, so the sniffer now reads every process's modules itself (Toolhelp A
 The agent hooks a laser DLL the moment it is loaded (Frida's module observer), not by checking once a
 second. Options: `--seconds N` (stop by itself), `--all` (every export of the DLLs, not only I/O and
 mark calls), `--module X.dll` (other DLLs). `--spawn` goes last: what follows it is the program and its
-arguments. The build makes it with the exe; `py -3.8-32 packaging/ci_sniffer_test.py <dist> <fake dll dir>`
+arguments. `py -3.8-32 packaging/ci_sniffer_test.py <dist> <fake dll dir>`
 checks it against the stand-in DLL, attached and with `--spawn` (run it with a real `python.exe`,
 not a venv's launcher). Frida is pinned to 17.15.5: later versions' Python bindings need
 Python 3.9 (`list["Device"]` at import) although they claim 3.7. Frida's Windows 7 support is not

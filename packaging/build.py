@@ -1,9 +1,11 @@
 """Build the laser PC program folder with PyInstaller.
 
     pip install ".[backend]" pyinstaller
-    python packaging/build.py [--zip]    -> dist/SickShitServer/ (sickshitserver.exe + docs,
-                                            sic-sniffer\sic-sniffer.exe when frida is installed)
+    python packaging/build.py [--zip] [--with-sniffer]
+                                         -> dist/SickShitServer/ (sickshitserver.exe + docs)
                                             --zip: also release/SickShitServer-<version>-win32.zip + .sha256
+                                            --with-sniffer: also sic-sniffer\\sic-sniffer.exe (not in the
+                                            releases; needs: pip install "frida==17.15.5")
 
 On Windows: packaging\build_windows.cmd does all of it. On Linux: packaging/build_windows_with_wine.sh.
 
@@ -72,7 +74,8 @@ def main() -> None:
         shutil.copy(os.path.join("docs", f), docs)
     shutil.copy(os.path.join("packaging", "LIESMICH.txt"), out)
     shutil.copy("LICENSE.md", out)  # PolyForm Noncommercial: must travel with every copy
-    build_sniffer(out)
+    if "--with-sniffer" in sys.argv:
+        build_sniffer(out)
     print("built: %s" % os.path.abspath(out))
     if "--zip" in sys.argv:
         import hashlib
@@ -94,8 +97,7 @@ def build_sniffer(out: str) -> None:
     try:
         import frida  # noqa: F401
     except ImportError:
-        print("WARNING: frida not installed (pip install frida): sic-sniffer.exe NOT built")
-        return
+        sys.exit("--with-sniffer needs Frida: pip install \"frida==17.15.5\"")
     PyInstaller.__main__.run([
         "--noconfirm", "--clean", "--console",
         "--name", "sic-sniffer",

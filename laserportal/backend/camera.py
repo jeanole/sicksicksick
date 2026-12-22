@@ -404,7 +404,7 @@ class Camera:
             # The desk test's red light is drawn from what the laser said a moment ago: on a busy computer
             # that may be from before the caller's last change, however new the picture is.
             no, as_of = self._drawn
-            if skip and as_of is not None and (no != seq or as_of < asked) and time.monotonic() < end:
+            if skip and as_of is not None and (no != seq or as_of <= asked) and time.monotonic() < end:
                 continue
             if i >= skip:
                 yield f

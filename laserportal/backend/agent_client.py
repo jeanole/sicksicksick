@@ -156,6 +156,9 @@ class AgentClient:
     def test_burn(self, kind: str, params: Dict) -> Dict:
         return self._json("POST", "/test-burn", json={"kind": kind, "params": params}, timeout=150)
 
+    def cycle_hold(self, on: bool) -> Dict:
+        return self._json("POST", "/cycle-hold", params={"on": on})
+
     def stop(self) -> Dict:
         return self._json("POST", "/stop")
 

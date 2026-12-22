@@ -133,7 +133,7 @@ DEFAULTS: Dict = {
         "keep_pictures": "failures",
         "_keep_pictures": "Pictures of camera actions, with their numbers, as files in the data folder's logs\\camera "
                           "(the newest 400): failures = of a calibration, measurement or alignment that was refused, "
-                          "went wrong or did not reach the tolerance, and of a moved camera; all = of every action "
+                          "went wrong or did not reach the tolerance, of a moved camera and of teaching; all = of every action "
                           "(for tuning); off = none. Admins can open them from any PC (Station → Kamera → "
                           "Diagnosebilder). The log (portal.log) has the numbers of every action either way.",
         "photo_after_mark": True,

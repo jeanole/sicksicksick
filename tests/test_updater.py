@@ -187,6 +187,20 @@ def test_swap_moves_only_program_files_and_undo_puts_them_back(tmp_path):
     assert read("sickshitserver.exe") == "exe 1.0.0" and read("docs", "operator-guide.md") == "guide 1.0.0"
 
 
+def test_an_update_without_the_sniffer_takes_it_away_and_its_logs_stay_with_the_old_version(tmp_path):
+    """The releases have none since 0.8.40."""
+    root = make_root(tmp_path)
+    kept = updater.keep_current(root, "1.0.0")
+    src = tmp_path / "new"
+    src.mkdir()
+    (src / "sickshitserver.exe").write_text("exe " + NEW)
+    done = updater.swap(root, str(src))
+    assert not os.path.exists(os.path.join(root, "sic-sniffer"))
+    assert open(os.path.join(kept, "sic-sniffer", "sic-sniff-1.log")).read() == "a log from site"
+    updater.undo(done)
+    assert os.path.exists(os.path.join(root, "sic-sniffer", "sic-sniff-1.log"))
+
+
 def test_keep_current_and_prune(tmp_path):
     root = make_root(tmp_path)
     kept = updater.keep_current(root, "1.0.0")

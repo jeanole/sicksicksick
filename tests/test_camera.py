@@ -1544,6 +1544,61 @@ def test_the_crosses_are_burnt_on_start_which_closes_the_door(env):
     assert r.status_code == 200 and r.json()["calibration"]["burnt"]["width"] == 60, r.text
 
 
+class ButtonBox(threading.Thread):
+    """The XL-BOX in automatic mode: closes the door on START, and opens it again when it does not hear
+    of a running cycle within WAIT_S, or once that has ended."""
+    def __init__(self, env, d, bit, wait_s=0.4):
+        super().__init__(daemon=True)
+        self.env, self.d, self.bit, self.wait_s, self.opened, self.end = env, d, bit, wait_s, 0, threading.Event()
+
+    def door(self, open_):
+        self.d.inputs = (self.d.inputs | 1 << 7) if open_ else (self.d.inputs & ~(1 << 7))
+        self.env["ctl"].inputs = self.d.inputs
+
+    def run(self):
+        time.sleep(0.3)
+        self.door(False)
+        heard = time.monotonic()
+        while not self.end.is_set() and time.monotonic() - heard < self.wait_s:
+            if self.d.outputs >> self.bit & 1:
+                heard = time.monotonic() - self.wait_s + 0.05
+            time.sleep(0.01)
+        self.opened = time.monotonic()
+        self.burns_then = len(self.d.burns)
+        self.door(True)
+
+
+def test_the_button_box_keeps_the_door_shut_until_the_crosses_are_seen(env, monkeypatch):
+    """On site, 22 Dec 2026: START closed the door, and it opened again before anything was burnt."""
+    real = env["station"]._cam
+
+    def slow(*a, **kw):   # large pictures, 15 a second: the drawn camera is far quicker
+        time.sleep(0.6)
+        return real(*a, **kw)
+    monkeypatch.setattr(env["station"], "_cam", slow)
+    c = login(env["client"])
+    d = with_door(env, True)
+    env["ctl"].cycle_output_bit = 6
+    assert c.post("/api/camera/calibrate/ready", json={"ready": True}).status_code == 200
+    box = ButtonBox(env, d, 6)
+    box.start()
+    r = c.post("/api/camera/calibrate", json={"width_mm": 60, "height_mm": 40, "started": True})
+    done = time.monotonic()
+    assert r.status_code == 200, r.text
+    box.join(3)
+    assert box.burns_then == 1 and box.opened > done - 1.5 and not d.outputs >> 6 & 1   # open again afterwards
+
+
+def test_a_box_that_hears_of_no_cycle_opens_the_door_and_that_is_said(env):
+    c = login(env["client"])
+    d = with_door(env, True)
+    box = ButtonBox(env, d, 6, wait_s=0.0)
+    box.start()
+    r = c.post("/api/camera/calibrate", json={"width_mm": 60, "height_mm": 40, "started": True})
+    assert r.status_code == 409 and not d.burns, r.text
+    assert "door is open" in r.text or "opened the door again" in r.text and "cycle_output_bit is not set" in r.text
+
+
 def test_stop_while_the_door_closes_burns_nothing(env):
     c = login(env["client"])
     d = with_door(env, True)

@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from laserportal.agent.controller import INTERRUPTED, Controller
+from laserportal.agent.controller import INTERRUPTED, AgentError, Controller
 from laserportal.agent.driver_host import ProcessDriver
 from laserportal.agent.drivers.mock import MockDriver
 from laserportal.common import states as S
@@ -472,6 +472,31 @@ def test_cycle_output_level_0_and_off_again_after_a_failed_mark(tdir, made):
     c.mark("a1")
     assert c.get_attempt("a1", wait=5)["result"] == S.RESULT_FAILED
     assert seen == [0, 0b1000000]
+
+
+def test_cycle_hold_lasts_over_a_burn_and_ends_on_stop_by_itself_and_not_with_the_door_open(tdir, made, monkeypatch):
+    c, d = made(tdir, cycle_output_bit=6)
+    on = lambda: d.outputs >> 6 & 1  # noqa: E731
+    assert c.cycle_hold(True) == {"held": True} and on()
+    c.test_burn("target", {"width": 60, "height": 40})
+    assert on()                                  # the camera's second picture is still to come
+    c.cycle_hold(False)
+    assert wait_for(lambda: not on())
+    c.test_burn("target", {"width": 60, "height": 40})
+    assert not on()                              # without it: off with the burn, as before
+    c.cycle_hold(True)
+    c.stop()
+    assert wait_for(lambda: not on())
+    monkeypatch.setattr("laserportal.agent.controller.CYCLE_HOLD_SECONDS", 0.2)
+    c.cycle_hold(True)
+    assert on() and wait_for(lambda: not on())   # forgotten: it ends by itself
+    d.inputs |= 1 << DOOR
+    with pytest.raises(AgentError):
+        c.cycle_hold(True)
+    assert not on()
+    d.inputs &= ~(1 << DOOR)
+    c.cycle_output_bit = None
+    assert c.cycle_hold(True) == {"held": False} and not on()
 
 
 def test_without_a_cycle_output_nothing_is_written(tdir, made):

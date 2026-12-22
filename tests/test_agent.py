@@ -345,7 +345,7 @@ def test_alignment_limits_and_driver_support(ctl):
     ctl.connect()
     load(ctl)
     with pytest.raises(AgentError) as e:
-        ctl.set_align({"dx": 80})
+        ctl.set_align({"dx": 101})
     assert e.value.status_code == 422
     ctl.driver.layout_supported = False
     with pytest.raises(AgentError) as e:
