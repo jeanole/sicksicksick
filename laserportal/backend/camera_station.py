@@ -1638,7 +1638,7 @@ class CameraStation:
         k = float(look.get("scale") or 1.0)
         shown = dict(c)   # where the frame belongs in the picture: in the picture's own millimetres
         c = dict(c, dx=c["dx"] / k, dy=c["dy"] / k, off={"mm": c["off"]["mm"] / k, "deg": c["off"]["deg"]})
-        ok = c["off"]["mm"] <= self.tol_mm and c["off"]["deg"] <= self.tol_deg
+        ok = bool(c["off"]["mm"] <= self.tol_mm and c["off"]["deg"] <= self.tol_deg)   # not numpy's: it is sent as JSON
         self._log("frame at %s mm, %s x %s mm, angle %s°, %d lit pixels, strength %d; part at %s mm, %s°%s; "
                   "off %s mm / %s° (tolerance %s / %s) -> %s; correction dx %s dy %s angle %s (laser mm; picture "
                   "scale %s%s)", _xy(outline["cx"], outline["cy"]), _f(outline["long"]), _f(outline["short"]),

@@ -441,7 +441,7 @@ def _frame_in_mask(mask: np.ndarray, h: np.ndarray, size: Tuple[float, float], a
     corners = [rotate(cx + i * w / 2, cy + j * hh / 2, deg) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
     x, y = rotate(cx, cy, deg)
     return {"cx": float(x), "cy": float(y), "long": float(max(w, hh)), "short": float(min(w, hh)),
-            "angle": norm180(deg if w >= hh else deg + 90.0), "corners": [[float(a), float(b)] for a, b in corners],
+            "angle": float(norm180(deg if w >= hh else deg + 90.0)), "corners": [[float(a), float(b)] for a, b in corners],
             "fitted": len(sides)}
 
 

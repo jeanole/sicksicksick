@@ -234,3 +234,17 @@ def test_a_part_laid_down_right_after_loading_stays_where_it_was_put():
     job["job"] = 3
     sc.render()
     assert (sc.plate["cx"], sc.plate["cy"], sc.plate["angle"]) != (0, 2, 5)   # the next one, as before
+
+
+def test_a_frame_found_among_reflections_that_sits_right_already(taught, monkeypatch):
+    """Measured within tolerance at once: the answer is a plain yes, one that can be sent to the browser."""
+    env, c, _sc = taught  # noqa: F811
+    glare(monkeypatch, env["station"])
+    fitted, fit = [], V.fit_frame
+    monkeypatch.setattr(env["station"]._vision(), "fit_frame", lambda *a: fitted.append(fit(*a)) or fitted[-1])
+    monkeypatch.setattr(env["station"], "tol_mm", 1.0)
+    monkeypatch.setattr(env["station"], "tol_deg", 1.0)
+    for path in ("measure", "auto-align"):
+        r = c.post("/api/camera/" + path)
+        assert r.status_code == 200 and r.json()["ok"] is True, r.text
+    assert fitted and all(type(v) in (float, int) for f in fitted for k, v in f.items() if k != "corners"), fitted
