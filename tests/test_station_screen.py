@@ -83,7 +83,7 @@ class Page:
 
 
 @pytest.fixture
-def env(tmp_path):
+def env(tmp_path, request):
     tdir = tmp_path / "templates"
     tdir.mkdir()
     src = tmp_path / "source.sqlite"
@@ -101,11 +101,21 @@ def env(tmp_path):
     auth = Auth(db, 12)
     auth.create_user("admin", "admin-pass", "admin")
     portal = Portal(db, AgentClient(base_url=agent_url, api_key=KEY), SqliteSource(str(src)), str(tdir))
-    portal_server, url = serve(create_app(portal, auth, ["127.0.0.1"]))  # the browser here is the station
+    camera = None
+    if getattr(request, "param", None) == "camera":
+        pytest.importorskip("cv2")
+        from laserportal.backend.camera import Camera
+        from laserportal.backend.camera_scene import Scene
+        from laserportal.backend.camera_station import CameraStation
+
+        camera = CameraStation(portal, Camera(source="mock", fps=10, scene=Scene(lambda: {}, field=(100, 100), seed=1)))
+    portal_server, url = serve(create_app(portal, auth, ["127.0.0.1"], camera=camera))  # the browser here is the station
     ctl.connect()
     page = Page()
-    yield {"ctl": ctl, "driver": driver, "page": page, "url": url}
+    yield {"ctl": ctl, "driver": driver, "page": page, "url": url, "camera": camera}
     page.close()
+    if camera:
+        camera.camera.close()
     portal_server.should_exit = agent_server.should_exit = True
     portal.stop_background()
     ctl.shutdown()
@@ -283,3 +293,32 @@ def test_start_burns_the_cameras_crosses_when_its_window_waits_for_it(env, caplo
     page.do(eval="document.querySelector('#dlg').close('')")
     page.do(wait="window.got === null && calOnStart === null")
     assert page.do(eval="asked.at(-1)") == '{"ready":false}'
+
+
+CAL = {"at": 1.0, "by": "admin", "rms_mm": 0.15, "max_mm": 0.4, "mm_per_px": 0.05, "size": [960, 720],
+       "points_used": 24, "template": None}
+
+
+@pytest.mark.parametrize("env", ["camera"], indirect=True)
+def test_the_station_page_opens_whatever_the_camera_is_calibrated_with(env):
+    """0.8.37: without a calibration the whole page failed, and with it the button to make one."""
+    page = env["page"]
+    page.do(goto=env["url"] + "/")
+    api(page, "POST", "/api/login", {"username": "admin", "password": "admin-pass"})
+    for cal, key in ((None, "camCalNone"), ({**CAL, "printed": {"scale": 0.96}}, "camPrRed"),
+                     ({**CAL, "printed": {"scale": 1.0}}, None),
+                     ({**CAL, "burnt": {"width": 60, "height": 40}}, None), (CAL, None)):
+        page.do(goto="about:blank")   # not the page before
+        env["camera"]._put("calibration", cal, None)
+        open_page(env, "#/station", "!!document.querySelector('#camCalPr') && !!document.querySelector('#camForget') === %s"
+                  % ("true" if cal else "false"))
+        shown = page.do(eval="document.querySelector('#camInfo').textContent")
+        assert "undefined" not in shown and "NaN" not in shown, shown
+        if key:
+            assert page.do(eval="t('%s')" % key) in shown
+    # The printout's window opens without a calibration, from any page.
+    env["camera"]._put("calibration", None, None)
+    open_page(env, "#/queue", "!!document.querySelector('#main').children.length")
+    page.do(eval="void run(async () => { await askPrinted(); })()")
+    page.do(wait="document.querySelector('#dlg').open && !!document.querySelector('#prLight')")
+    page.do(eval="document.querySelector('#dlg').close('')")

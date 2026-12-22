@@ -191,6 +191,7 @@ class Camera:
         self.focus_first = True     # focus when the camera is opened; not once it is calibrated or was focused
         self._refocus = ""          # "asked" (focus_lens), "running" (the capture thread is at it), "" (done)
         self._relock = False
+        self._drawn: Tuple[int, Optional[float]] = (0, None)   # picture number, and when what the overlay drew into it was true
         self._gen = 0      # counts the capture threads started; an abandoned one sees it has moved on
         self._beat = 0.0   # when the capture thread last got somewhere (a picture or an error)
 
@@ -334,6 +335,7 @@ class Camera:
                     self._beat = now
                     self._seq += 1
                     self._frame, self._frame_t = frame, now
+                    self._drawn = (self._seq, getattr(self.overlay, "as_of", None))
                     self._size = (frame.shape[1], frame.shape[0])
                     self._error = None
                     if self._refocus == "running" and not getattr(src, "focusing", False):   # focused, or no such lens
@@ -394,10 +396,16 @@ class Camera:
                                    and time.monotonic() - self._frame_t <= held_s) else None
         if held is not None:
             yield held
-        end = time.monotonic() + timeout
+        asked = time.monotonic()
+        end = asked + timeout
         i = 0
         while True:
             seq, f = self.frame(seq, max(0.1, end - time.monotonic()))
+            # The desk test's red light is drawn from what the laser said a moment ago: on a busy computer
+            # that may be from before the caller's last change, however new the picture is.
+            no, as_of = self._drawn
+            if skip and as_of is not None and (no != seq or as_of < asked) and time.monotonic() < end:
+                continue
             if i >= skip:
                 yield f
             i += 1

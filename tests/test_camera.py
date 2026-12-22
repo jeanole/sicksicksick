@@ -444,6 +444,20 @@ EZD = json.dumps({"objects": [{"name": "TAG", "text": "FT-000", "box": [-20, 1, 
                               {"name": "RATING", "text": "DN50", "box": [-20, -7, 20, -2], "pen": 1}]}).encode()
 
 
+class SteadyClient(TestClient):
+    """Asks the camera for something only once it has seen what the test changed in the drawn scene: the
+    picture it holds and the one being drawn are from before (no operator is that quick)."""
+    cam = None
+
+    def request(self, method, url, *a, **kw):
+        if self.cam is not None and method == "POST" and "/api/camera/" in str(url) and self.cam.status()["running"]:
+            try:
+                self.cam.fresh(1, skip=1, timeout=2.0)
+            except CameraError:   # a test of a camera that gives no pictures
+                pass
+        return super().request(method, url, *a, **kw)
+
+
 def make_env(tmp_path, mount):
     tmp_path = tmp_path / mount
     tmp_path.mkdir()
@@ -490,7 +504,8 @@ def make_env(tmp_path, mount):
     station = CameraStation(portal, cam, settle_s=0.08, frames=3, tol_deg=0.3, mount=mount, hands_wait_s=0,
                             picture_dir=str(tmp_path / "camera-pictures"))
     app = create_app(portal, auth, ["testclient"], camera=station)
-    client = TestClient(app)
+    client = SteadyClient(app)
+    client.cam = cam
     office = TestClient(create_app(portal, auth, [], camera=station))
     env = {"ctl": ctl, "portal": portal, "scene": scene, "cam": cam, "station": station, "client": client,
            "office": office, "template": t, "db": db}

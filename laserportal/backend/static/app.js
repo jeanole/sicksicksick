@@ -3165,7 +3165,7 @@ function camStationCard(station) {
       $("#camInfo").innerHTML = `<p class="${k && cam.calibration_fits !== false ? "" : "warn"}">${!k ? t("camCalNone") : cam.calibration_fits === false ? t("camCalOld")
           : esc(tf(k.sheet ? "camSheetInfo" : k.printed ? "camPrInfo" : k.burnt ? "camCalInfo" : "camCalInfoOld", { at: fmtTime(k.at), by: k.by, t: k.template, n: k.points_used, rms: fmt2(k.rms_mm), max: fmt2(k.max_mm), px: fmt2(k.mm_per_px),
             w: k.burnt ? fmt0(k.burnt.width) : "", h: k.burnt ? fmt0(k.burnt.height) : "",
-            s: k.printed ? fmt1(k.printed.scale * 100) : "" }))}${k.printed && k.printed.scale < 0.98 ? " " + esc(t("camPrRed")) : ""}</p>
+            s: k.printed ? fmt1(k.printed.scale * 100) : "" }))}${k && k.printed && k.printed.scale < 0.98 ? " " + esc(t("camPrRed")) : ""}</p>
         ${cam.tolerance ? `<p class="muted small-text">${tf("camTol", { mm: fmt2(cam.tolerance.mm), deg: fmt2(cam.tolerance.deg) })}</p>` : ""}
         <p class="muted small-text">${t(cam.mount === "head" ? "camMountHead" : "camMountHousing")}</p>
         ${cam.mount !== "head" && k ? `<p id="camPos">${esc(camPosText(cam.position))}</p>

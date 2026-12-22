@@ -114,6 +114,8 @@ class DeskLight:
         self.status, self.matrix, self.template_dir = status, matrix, template_dir
         self.on = False            # a simulated laser is there (as last heard)
         self._st: Dict = {}        # the laser's state as last heard
+        self._st_t: Optional[float] = None    # ... and when it was asked for
+        self.as_of: Optional[float] = None    # the same for the picture drawn last (None: no simulated laser)
         self._asking: Optional[threading.Thread] = None
         self._ask_at = 0.0
         self._heard = threading.Event()
@@ -140,8 +142,10 @@ class DeskLight:
         """The laser's state, again and again while the simulated one is there and pictures are wanted."""
         try:
             while True:
+                asked = time.monotonic()
                 st = self.status()
                 self._st, self.on = st, st.get("driver") == "mock"
+                self._st_t = asked   # after the state: read the other way round, never newer than it
                 self._heard.set()
                 if not self.on or time.monotonic() - self._wanted > 1.0:
                     if self.on:   # nobody looks any more: the next picture must not show this state
@@ -165,7 +169,8 @@ class DeskLight:
             self._asking.start()
         self._heard.wait(FIRST_ANSWER_S)   # only before the first answer
         self._heard.set()
-        st = self._st
+        as_of, st = self._st_t, self._st
+        self.as_of = as_of if self.on and st else None
         if not self.on:
             return frame
         out = cv2.convertScaleAbs(frame, alpha=DIM)

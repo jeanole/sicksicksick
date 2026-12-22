@@ -2,6 +2,7 @@
 light drawn into the pictures of a (here: drawn) real camera that shows none itself."""
 
 import re
+import threading
 import time
 
 import pytest
@@ -16,9 +17,8 @@ from laserportal.backend.camera import Camera, MockSource  # noqa: E402
 from laserportal.backend.camera_scene import Scene, frame_corners  # noqa: E402
 from laserportal.backend.camera_station import CameraStation  # noqa: E402
 
-from fastapi.testclient import TestClient  # noqa: E402
 
-from test_camera import BOX, FIELD, PLATE, load_first, login, make_env  # noqa: E402
+from test_camera import BOX, FIELD, PLATE, SteadyClient, load_first, login, make_env  # noqa: E402
 
 S = 10.0   # pixels per mm of the printed sheet
 
@@ -68,7 +68,8 @@ def desk(tmp_path):
                             hands_wait_s=0)
     from laserportal.backend.auth import Auth
 
-    client = login(TestClient(create_app(env["portal"], Auth(env["db"], 12), ["testclient"], camera=station)))
+    client = login(SteadyClient(create_app(env["portal"], Auth(env["db"], 12), ["testclient"], camera=station)))
+    client.cam = cam
     yield {**env, "desk": d, "cam": cam, "station": station, "client": client}
     cam.close()
     close()
@@ -316,3 +317,37 @@ def test_what_was_taught_at_the_desk_is_not_used_with_the_real_laser(tmp_path, m
         assert st.target("tag") is None and st._empty_record("tag") == (None, None)
     finally:
         close()
+
+
+def test_a_picture_with_the_light_from_before_is_not_taken_for_a_new_one():
+    """On a busy computer the laser's answer comes late: a picture drawn meanwhile shows the light where
+    it was, and does not count as taken after the change."""
+    now = {"at": 0}
+
+    class Light:
+        as_of = None
+
+        def __call__(self, frame):
+            if late.is_set():      # still what was heard before the change
+                return np.full_like(frame, 10)
+            self.as_of = time.monotonic()
+            return np.full_like(frame, 10 + now["at"])
+
+    late = threading.Event()
+    light = Light()
+    cam = Camera(source="usb", make_source=lambda: MockSource(Desk(), 60))
+    cam.overlay = light
+    try:
+        cam.fresh(1)
+        late.set()
+        now["at"] = 50
+        threading.Timer(0.4, late.clear).start()
+        t0 = time.monotonic()
+        assert cam.fresh(1)[0][0, 0, 0] == 60 and time.monotonic() - t0 > 0.3
+        light.as_of = None          # no simulated laser: never waited for
+        late.set()
+        t0 = time.monotonic()
+        cam.fresh(1)
+        assert time.monotonic() - t0 < 0.3
+    finally:
+        cam.close()

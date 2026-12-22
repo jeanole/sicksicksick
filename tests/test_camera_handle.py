@@ -361,7 +361,8 @@ def with_arm(env, monkeypatch, gone_after_s):
         img = render(sc).copy()
         if time.monotonic() - first[0] < gone_after_s:
             h, w = img.shape[:2]
-            cv2.fillPoly(img, [np.array([[0, 0], [w // 2, 0], [w // 3, h // 2], [w // 4, h], [0, h]])], (90, 45, 20))
+            # Over the handle too: with that in sight the part is, now and then and rightly, found by it alone.
+            cv2.fillPoly(img, [np.array([[0, 0], [w * 9 // 10, 0], [w * 8 // 10, h * 6 // 10], [w // 4, h], [0, h]])], (90, 45, 20))
         return img
     monkeypatch.setattr(sc, "render", seen)
 
