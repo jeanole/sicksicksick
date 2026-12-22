@@ -24,6 +24,7 @@ The same problem is written at most once per 10 minutes per process and sent at 
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import datetime
 import faulthandler
@@ -336,6 +337,8 @@ class ReportHandler(logging.Handler):
         crash = bool(getattr(record, "crash", False)) or record.levelno >= logging.CRITICAL
         if not crash and not record.exc_info:
             return
+        if record.name == "uvicorn.error" and record.exc_info and isinstance(record.exc_info[1], asyncio.CancelledError):
+            return  # the program closes and a page's live stream is cut off: nothing went wrong
         try:
             text = self.format(record)
             title = record.getMessage().splitlines()[0][:200] if record.getMessage() else record.name

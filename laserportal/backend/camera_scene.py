@@ -122,7 +122,11 @@ class Scene:
                     angle: Optional[float] = None) -> Dict:
         """Put a new, unmarked part on the table: somewhere near the middle unless told where."""
         fw, fh = self.field
+        job = (self.state() or {}).get("job")
         with self._lock:
+            if self._job is not self._NEVER and job != self._job:
+                # Laid down for a job loaded just now: the next picture must not put another part in its place.
+                self._job, self.burnt = job, []
             self.plate = {
                 "w": w, "h": h,
                 "cx": self.rng.uniform(-0.12, 0.12) * fw if cx is None else cx,

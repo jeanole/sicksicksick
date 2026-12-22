@@ -1,5 +1,6 @@
 """Console copy, fatal error dumps and crash reports sent by email / webhook (laserportal/crashreport.py)."""
 
+import asyncio
 import json
 import logging
 import os
@@ -216,6 +217,14 @@ def test_log_records_become_reports(spool):
         ("error", "recovery failed: ZeroDivisionError: division by zero"), ("crash", "thread died"),
         ("crash", "the end")]
     assert "Traceback" in reps[0]["details"]
+
+
+def test_a_live_stream_cut_off_when_closing_is_no_report(spool):
+    handler = ReportHandler()
+    for name, e in (("uvicorn.error", asyncio.CancelledError()), ("uvicorn.error", KeyError("x")),
+                    ("laserportal.x", asyncio.CancelledError())):
+        handler.emit(logging.LogRecord(name, logging.ERROR, __file__, 1, "Exception in ASGI application", (), (type(e), e, None)))
+    assert [r["title"].split(": ", 1)[1][:8] for r in pending(spool)] == ["KeyError", "asyncio."]
 
 
 def test_exit_codes_are_named():

@@ -219,3 +219,18 @@ def test_aligning_onto_a_plate_found_only_by_its_edges(env, monkeypatch, tmp_pat
     found = [n["name"] for n in station.pictures() if n["name"].endswith("-found.jpg")]
     img = cv2.imdecode(np.fromfile(station.picture_file(found[0]), np.uint8), cv2.IMREAD_COLOR).astype(int)
     assert ((img[..., 1] - np.maximum(img[..., 0], img[..., 2])) > 80).sum() > 200   # the part's outline, green
+
+
+def test_a_part_laid_down_right_after_loading_stays_where_it_was_put():
+    """The scene puts "the next part" in for another job, but not over one laid down for that job already."""
+    from laserportal.backend.camera_scene import Scene, shape_flange
+    job = {"job": 1, "plate": (40.0, 14.0)}
+    sc = Scene(lambda: dict(job), seed=3)
+    sc.render()
+    job["job"] = 2
+    sc.place_part(shape_flange(), 0, 2, 5)   # before any picture was drawn with job 2
+    sc.render()
+    assert (sc.plate["cx"], sc.plate["cy"], sc.plate["angle"]) == (0, 2, 5)
+    job["job"] = 3
+    sc.render()
+    assert (sc.plate["cx"], sc.plate["cy"], sc.plate["angle"]) != (0, 2, 5)   # the next one, as before
