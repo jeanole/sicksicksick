@@ -158,7 +158,7 @@ class ManualBody(BaseModel):
 class ButtonSeenBody(BaseModel):
     seq: int
     button: str = ""
-    action: str = ""      # "mark" or "none"
+    action: str = ""      # "mark", "calibrate" or "none"
     reason: str = ""      # why nothing was marked
     page: str = ""        # the screen the station browser had open
 
@@ -181,6 +181,11 @@ class CalibrateBody(BaseModel):
     width_mm: Optional[float] = None   # the part the camera's target is burnt on
     height_mm: Optional[float] = None
     printed: bool = False              # from the printed sheet and the red light instead (nothing burnt)
+    started: bool = False              # by a press of START at the machine (after /calibrate/ready)
+
+
+class CalReadyBody(BaseModel):
+    ready: bool = True
 
 
 class CalLightBody(BaseModel):
@@ -659,7 +664,8 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
 
         log.info("button %s press #%d at the station screen (user %s, page %s, station %s): %s%s",
                  one_line(body.button, 20), body.seq, user["username"], one_line(body.page, 80) or "?",
-                 is_station(request), "marking the job on the screen" if body.action == "mark" else "NOT marked",
+                 is_station(request), {"mark": "marking the job on the screen",
+                                       "calibrate": "burning the camera's crosses"}.get(body.action, "NOT marked"),
                  ": " + one_line(body.reason, 200) if body.reason else "")
         return {"ok": True}
 
@@ -1025,7 +1031,14 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     def camera_calibrate(body: Optional[CalibrateBody] = None, user: Dict = Depends(station_admin)):
         """Burns crosses on a part of the size given (the last one's without) and learns pixel -> mm from them."""
         size = (body.width_mm, body.height_mm) if body and body.width_mm and body.height_mm else None
-        return cam_station().calibrate(user, size, printed=bool(body and body.printed))
+        return cam_station().calibrate(user, size, printed=bool(body and body.printed),
+                                       started=bool(body and body.started))
+
+    @app.post("/api/camera/calibrate/ready")
+    def camera_calibrate_ready(body: Optional[CalReadyBody] = None, user: Dict = Depends(station_admin)):
+        """The screen waits for START at the machine to burn the crosses: the lens is focused beforehand.
+        ready false: given up."""
+        return cam_station().calibrate_ready(body.ready if body else True, user)
 
     @app.post("/api/camera/calibrate/light")
     def camera_calibrate_light(body: Optional[CalLightBody] = None, user: Dict = Depends(station_admin)):

@@ -1007,6 +1007,7 @@ const DE_MESSAGES = [
   [/^(\S+) is not kept in versions\\$/, "$1 ist nicht in versions\\ aufbewahrt."],
   [/^camera: load a job first.*$/, "Kamera: zuerst einen Auftrag laden (der Laser muss „Geladen“ sein oder das Rotlicht zeigen)."],
   [/^camera: works for one plate per run so far.*$/, "Kamera: geht bisher nur mit einem Teil je Lauf; dieser Lauf hat mehrere."],
+  [/^camera: STOP was pressed: no crosses were burnt$/, "STOPP wurde gedrückt: es wurden keine Kreuze gebrannt."],
   [/^camera: the red light's box is ([\d.]+) x ([\d.]+) mm on the sheet instead of (\d+) x (\d+) mm.*$/, "Kamera: der Rotlicht-Rahmen ist auf dem Blatt $1 × $2 mm groß statt $3 × $4 mm. Wurde das Blatt mit 100 % gedruckt? Maßstäbe nachmessen."],
   [/^camera: the red light's half box is not where the whole one puts it \(([\d.]+) mm off\)$/, "Kamera: der halbe Rotlicht-Rahmen liegt $1 mm neben seinem Platz. Hat sich das Blatt bewegt? Noch einmal einmessen."],
   [/^camera: the red light is not seen on the sheet.*$/, "Kamera: das Rotlicht ist auf dem Blatt nicht zu sehen. Liegt das Blatt unter dem Rotlicht-Rahmen?"],
@@ -1386,6 +1387,12 @@ function onButton(ev) {
   if (!me || !me.is_station) return;
   if (ev.button === "stop") { if (["Marking", "Preview"].includes(ev.state)) toast(t("btnStop")); return; }
   if (ev.button !== "start") return;
+  // The calibration window waits for this press: the button box closes the door only on START.
+  if (calOnStart && !ev.ack) {
+    api("POST", "/api/station/button-seen", { seq: ev.seq, button: "start", action: "calibrate", reason: "", page: location.hash }).catch(() => {});
+    calOnStart();
+    return;
+  }
   const b = document.querySelector("#bMark");
   // After a fault the button box takes START as its acknowledgement: the agent says so, nothing is marked.
   // Any window open (a question, laser settings, pens, focus, alignment): START would mark with what
@@ -2279,7 +2286,7 @@ Object.assign(T.de, {
   camTaught: "Soll für Vorlage {t} gemerkt (X {x} mm, Y {y} mm, {a}° zur Teilmitte).",
   camLegend: "grün: Teil · gestrichelt: Soll des Rahmens · rot: Rahmen",
   camCal: "Einmessen", camCalTitle: "Kamera einmessen",
-  camCal1: "Ein flaches Teil, das verbrannt werden darf (Blech, Reststück, Karton), mittig in Fokushöhe einlegen. Tür schließen.",
+  camCal1: "Ein flaches Teil, das verbrannt werden darf (Blech, Reststück, Karton), mittig in Fokushöhe einlegen. Die Tür darf offen bleiben: START schließt sie.",
   camCal2: "Größe des Teils eingeben. Größer misst genauer.", camCal3: "Rotlicht zeigen: das Teil muss ganz darunter liegen.",
   camCal4: "Kreuze brennen: der Laser markiert das Teil, die Kamera misst daran.",
   camCalW: "Breite (mm)", camCalH: "Höhe (mm)", camCalBurn: "Kreuze brennen und einmessen",
@@ -2291,8 +2298,11 @@ Object.assign(T.de, {
   camPr3: "Tür zu, Hände weg, dann „Einmessen“: die Kamera liest die Marken und wo das Rotlicht auf dem Blatt liegt.",
   camPrNote: "Gemessen wird am Rotlicht, nicht am Strahl. Sind die beiden in den Laser-Einstellungen gegeneinander verschoben, ist das Einmessen mit gebrannten Kreuzen genauer. Danach: Blatt raus und das leere Feld aufnehmen (Ausrichten → Teil einlernen).",
   camPrGo: "Einmessen", camPrLit: "Das Rotlicht zeigt den Rahmen des Blatts.",
-  camPrDone: "Mit dem Ausdruck eingemessen: {n} Marken, im Mittel {rms} mm genau, 1 Pixel = {px} mm, Druck {s} %. Das Blatt kann raus.",
-  camPrInfo: "Eingemessen am {at} von {by} mit dem Ausdruck und dem Rotlicht: {n} Marken, im Mittel {rms} mm (größte Abweichung {max} mm), Druck {s} %, 1 Pixel = {px} mm.",
+  camPrDone: "Mit dem Ausdruck eingemessen: {n} Marken, im Mittel {rms} mm genau, 1 Pixel = {px} mm. Das Rotlicht zeichnet {s} % der Sollgröße. Das Blatt kann raus.",
+  camPrInfo: "Eingemessen am {at} von {by} mit dem Ausdruck und dem Rotlicht: {n} Marken, im Mittel {rms} mm (größte Abweichung {max} mm), 1 Pixel = {px} mm. Das Rotlicht zeichnet {s} % der Sollgröße.",
+  camPrRed: "Es ist also kleiner als verlangt: weit weg von der Feldmitte sitzt die Markierung dann etwas weiter außen als das Rotlicht. Mit einem Testteil prüfen.",
+  camCalFocusing: "Kamera stellt scharf …",
+  camCalPressStart: "Jetzt START am Bedienkasten drücken: die Tür schließt, dann werden die Kreuze gebrannt. Tür von Hand geschlossen: noch einmal „Kreuze brennen“.",
   camCalSize: "{nx} × {ny} Kreuze, etwa {p} mm auseinander. Feld: {fw} × {fh} mm, mindestens 20 × 20 mm.",
   camCalDone: "Eingemessen: {n} Kreuze, im Mittel {rms} mm genau, 1 Pixel = {px} mm. Das Teil mit den Kreuzen kann raus.",
   camCalInfo: "Eingemessen am {at} von {by} mit {w} × {h} mm Kreuzen: {n} gefunden, im Mittel {rms} mm (größte Abweichung {max} mm), 1 Pixel = {px} mm.",
@@ -2402,9 +2412,12 @@ Object.assign(T.en, {
   camPr3: "Door shut, hands off, then “Calibrate”: the camera reads the markers and where the red light lies on the sheet.",
   camPrNote: "The red light is measured, not the beam. Where the laser's settings shift one against the other, calibrating with burnt crosses is more exact. Afterwards: take the sheet out and take the empty field (Align → Teach a part).",
   camPrGo: "Calibrate", camPrLit: "The red light shows the sheet's frame.",
-  camPrDone: "Calibrated with the printout: {n} markers, {rms} mm on average, 1 pixel = {px} mm, printed at {s} %. The sheet can come out.",
-  camPrInfo: "Calibrated on {at} by {by} with the printout and the red light: {n} markers, {rms} mm on average (largest {max} mm), printed at {s} %, 1 pixel = {px} mm.",
-  camCal1: "Put a flat part that may be burnt (sheet, offcut, card) in the middle at focus height. Close the door.",
+  camPrDone: "Calibrated with the printout: {n} markers, {rms} mm on average, 1 pixel = {px} mm. The red light draws {s} % of the size asked for. The sheet can come out.",
+  camPrInfo: "Calibrated on {at} by {by} with the printout and the red light: {n} markers, {rms} mm on average (largest {max} mm), 1 pixel = {px} mm. The red light draws {s} % of the size asked for.",
+  camPrRed: "So it is smaller than asked for: far from the field's middle the mark then lies a little further out than the red light. Check with a test part.",
+  camCalFocusing: "The camera is focusing …",
+  camCalPressStart: "Now press START on the button box: the door closes, then the crosses are burnt. Door closed by hand: “Burn crosses” again.",
+  camCal1: "Put a flat part that may be burnt (sheet, offcut, card) in the middle at focus height. The door may stay open: START closes it.",
   camCal2: "Enter the size of the part. Larger measures more accurately.", camCal3: "Show the red light: the part must lie fully under it.",
   camCal4: "Burn the crosses: the laser marks the part and the camera measures it.",
   camCalW: "Width (mm)", camCalH: "Height (mm)", camCalBurn: "Burn crosses and calibrate",
@@ -3034,6 +3047,7 @@ function camPosText(p) {
 // crosses for a size: as common/target.py lays them out, to say how many there will be.
 const TARGET = { pitch: 18, minN: 3, maxN: 7, min: 20 };
 function targetCount(mm) { return Math.max(TARGET.minN, Math.min(TARGET.maxN, Math.round(mm / TARGET.pitch) + 1)); }
+let calOnStart = null;   // set while the window waits for START to burn the crosses
 function askCalSize() {
   const d = $("#dlg");
   if (d.open) return Promise.resolve(null);
@@ -3047,9 +3061,38 @@ function askCalSize() {
       <li>${esc(t("camCal3"))} <div><button type="button" id="calLight" class="small">${esc(t("camCalLight"))}</button></div>
         <div class="small-text" id="calLit" role="status"></div></li>
       <li>${esc(t("camCal4"))}</li></ol>
+    <div class="warn" id="calWait" role="status" hidden></div>
     <div class="row"><button value="" formnovalidate>${esc(t("cancel"))}</button>
-      <button value="ok" class="primary">${esc(t("camCalBurn"))}</button></div></form>`;
-  let lit = false;
+      <button value="ok" id="calBurn" class="primary">${esc(t("camCalBurn"))}</button></div></form>`;
+  let lit = false, armed = false;
+  // The door is open: it closes only on START at the machine (automatic), so the burn waits for that press.
+  d.querySelector("form").onsubmit = (e) => {
+    if (!e.submitter || e.submitter.value !== "ok") return;
+    if (!agent || !agent.door_seen || agent.door_open === false) return;
+    e.preventDefault();
+    if (armed) return;
+    armed = true;
+    ["#calW", "#calH", "#calLight", "#calBurn"].forEach((q) => { $(q).disabled = true; });
+    $("#calWait").hidden = false;
+    $("#calWait").textContent = t("camCalFocusing");
+    run(async () => {
+      try {
+        await api("POST", "/api/camera/calibrate/ready", { ready: true });
+      } catch (err) {
+        armed = false;
+        if (d.open && $("#calWait")) {
+          $("#calWait").hidden = true;
+          ["#calW", "#calH", "#calLight", "#calBurn"].forEach((q) => { $(q).disabled = false; });
+        }
+        throw err;
+      }
+      if (!armed || !d.open) { api("POST", "/api/camera/calibrate/ready", { ready: false }).catch(() => {}); return; }   // cancelled meanwhile
+      lit = false;
+      $("#calWait").textContent = t("camCalPressStart");
+      $("#calBurn").disabled = false;   // the door closed by hand: burn from the screen
+      calOnStart = () => { calOnStart = null; d.close("start"); };
+    })();
+  };
   $("#calLight").onclick = run(async () => {
     const w = +$("#calW").value, h = +$("#calH").value;
     await api("POST", "/api/camera/calibrate/light", { which: "target", width_mm: w, height_mm: h });
@@ -3065,8 +3108,12 @@ function askCalSize() {
   hint();
   return new Promise((resolve) => {
     d.onclose = () => {
+      const waited = !!calOnStart || d.returnValue === "start";
+      calOnStart = null;
+      armed = false;
+      if (!d.returnValue && waited) api("POST", "/api/camera/calibrate/ready", { ready: false }).catch(() => {});
       if (!d.returnValue && lit) api("POST", "/api/preview/stop").catch(() => {});   // cancelled: the red light off again
-      resolve(d.returnValue ? { width_mm: +$("#calW").value, height_mm: +$("#calH").value } : null);
+      resolve(d.returnValue ? { width_mm: +$("#calW").value, height_mm: +$("#calH").value, started: waited } : null);
     };
     d.returnValue = "";
     d.showModal();
@@ -3118,7 +3165,7 @@ function camStationCard(station) {
       $("#camInfo").innerHTML = `<p class="${k && cam.calibration_fits !== false ? "" : "warn"}">${!k ? t("camCalNone") : cam.calibration_fits === false ? t("camCalOld")
           : esc(tf(k.sheet ? "camSheetInfo" : k.printed ? "camPrInfo" : k.burnt ? "camCalInfo" : "camCalInfoOld", { at: fmtTime(k.at), by: k.by, t: k.template, n: k.points_used, rms: fmt2(k.rms_mm), max: fmt2(k.max_mm), px: fmt2(k.mm_per_px),
             w: k.burnt ? fmt0(k.burnt.width) : "", h: k.burnt ? fmt0(k.burnt.height) : "",
-            s: k.printed ? fmt1(k.printed.scale * 100) : "" }))}</p>
+            s: k.printed ? fmt1(k.printed.scale * 100) : "" }))}${k.printed && k.printed.scale < 0.98 ? " " + esc(t("camPrRed")) : ""}</p>
         ${cam.tolerance ? `<p class="muted small-text">${tf("camTol", { mm: fmt2(cam.tolerance.mm), deg: fmt2(cam.tolerance.deg) })}</p>` : ""}
         <p class="muted small-text">${t(cam.mount === "head" ? "camMountHead" : "camMountHousing")}</p>
         ${cam.mount !== "head" && k ? `<p id="camPos">${esc(camPosText(cam.position))}</p>

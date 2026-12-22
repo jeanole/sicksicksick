@@ -11,8 +11,11 @@ burnt target (camera_station.calibrate) when nothing is to be burnt.
               way round). Neither has to lie exactly: both are measured.
 
 The red light, not the beam, is what places the sheet: where the laser's settings shift one against
-the other, the burnt target is the better way. A sheet printed larger or smaller than 1:1 is noticed:
-the red light's box then has another size on it.
+the other, the burnt target is the better way. Its size is not taken from it either: a red light is often drawn a
+few percent smaller than the beam (the field lens bends red less far than the laser's infrared; 4 % on
+the first machine measured), and all of it lies about the field's middle, so the middle and the turn
+hold. The millimetres are the sheet's own, hence the rulers to measure. Only a red light's box that
+looks larger than asked for (a sheet printed too small) or far too small is refused.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ MARK_SHARE = 0.6           # a marker's side, of P: the gaps between them are wh
 FIRST_ID = 20              # marker numbers from here (the desk's testing sheet uses 0..19)
 MIN_MARKERS = 6            # fewer seen: part of the sheet is covered or out of the picture
 RULER_MM = 100.0           # the long ruler; the short one is half of it
-SCALE_TOL = 0.015          # the red light's box on the sheet: at most this share larger or smaller
+SCALE_LIMITS = (0.90, 1.025)  # the red light's box on the sheet, of the size asked for (its line's width included)
 
 
 def step(field: Tuple[float, float]) -> float:
@@ -156,18 +159,18 @@ def place(lay: Dict, whole: Dict, half: Dict) -> Dict:
     """Where the sheet lies in the field, from where the red light's box (WHOLE) and its left half
     (HALF) were seen on it (find_outline in sheet mm). Field mm = R(turn) (sheet mm - shift).
 
-    {"turn", "shift": [x, y], "scale": the box's size seen / printed (1 at 1:1), "half_off_mm": how far
+    {"turn", "shift": [x, y], "scale": the red light's box, seen / asked for, "half_off_mm": how far
     the half lies from where the box puts it}. Raises VisionError when they do not agree."""
     x0, y0, x1, y1 = lay["box"]
     bw, bh = x1 - x0, y1 - y0
-    # The light's line has a width of its own, the same on all sides: the difference of the sides tells the
-    # size of the sheet's millimetres without it.
-    scale = (whole["long"] - whole["short"]) / (bw - bh)
-    if abs(scale - 1) > SCALE_TOL:
+    # From the long side: the width of the light's line counts least there. (Not from the difference of the
+    # sides: that makes a small error of either twice as large.)
+    scale = whole["long"] / bw
+    if not SCALE_LIMITS[0] <= scale <= SCALE_LIMITS[1]:
         raise V.VisionError("sheet_scale", "the red light's box is %.1f x %.1f mm on the sheet instead of %.0f x %.0f mm: "
                             "was the sheet printed at 100 %%?" % (whole["long"], whole["short"], bw, bh),
                             {"long": whole["long"], "short": whole["short"], "scale": scale})
-    want = ((lay["half"][0] + lay["half"][2]) / 2, (lay["half"][1] + lay["half"][3]) / 2)
+    want = (scale * (lay["half"][0] + lay["half"][2]) / 2, scale * (lay["half"][1] + lay["half"][3]) / 2)
     best = None
     for turn in (-whole["angle"], 180.0 - whole["angle"]):
         hx, hy = V.rotate(half["cx"] - whole["cx"], half["cy"] - whole["cy"], turn)

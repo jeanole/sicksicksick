@@ -1454,7 +1454,7 @@ def test_the_printed_sheet_and_the_red_light_calibrate(env, dx, dy, angle):
     assert r.status_code == 200, r.text
     cal = r.json()["calibration"]
     p = cal["printed"]
-    assert cal["rms_mm"] < 0.2 and abs(p["scale"] - 1) < 0.01 and p["half_off_mm"] < 1.0, cal
+    assert cal["rms_mm"] < 0.2 and abs(p["scale"] - 1) < 0.025 and p["half_off_mm"] < 1.0, cal
     assert abs((p["turn"] - angle + 180) % 360 - 180) < 0.5, p
     st = env["ctl"].status()
     assert st["state"] == "Loaded" and st["preview"]["box"] is None    # the red light off, the job back
@@ -1487,6 +1487,59 @@ def test_a_sheet_not_printed_at_100_percent_is_refused(env, monkeypatch):
     monkeypatch.setattr(P, "layout", img_layout)               # read as if printed 1:1
     r = c.post("/api/camera/calibrate", json={"printed": True})
     assert r.status_code == 409 and "printed at 100" in r.text, r.text
+
+
+def test_a_red_light_smaller_than_the_beam_still_places_the_sheet():
+    """Measured on the machine (22 Dec 2026), the sheet printed 1:1: the red light draws 96 % of the size
+    asked for. It was refused as a sheet not printed at 100 %."""
+    from laserportal.backend import camera_sheet as P
+
+    lay = P.layout((100.0, 100.0))
+    for whole, half in (((0.97, 0.21, 61.90, 32.02, 0.13), (-14.36, 0.42, 31.88, 31.75, 89.68)),
+                        ((-0.24, -0.23, 61.49, 31.76, -0.21), (-15.78, -0.01, 31.87, 31.65, 89.55))):
+        w, h = (dict(zip(("cx", "cy", "long", "short", "angle"), v)) for v in (whole, half))
+        got = P.place(lay, w, h)
+        assert 0.95 < got["scale"] < 0.965 and got["half_off_mm"] < 0.5 and abs(got["turn"]) < 0.3, got
+        assert got["shift"] == [whole[0], whole[1]]
+        with pytest.raises(V.VisionError):
+            P.place(lay, dict(w, long=0.85 * 64.4), h)
+
+
+def with_door(env, open_):
+    ctl = env["ctl"]
+    ctl.door_input_bit, ctl.door_open_level = 7, 1
+    d = env["driver"] if "driver" in env else ctl.driver
+    d.inputs = (d.inputs | 1 << 7) if open_ else (d.inputs & ~(1 << 7))
+    ctl.inputs = d.inputs
+    return d
+
+
+def test_the_crosses_are_burnt_on_start_which_closes_the_door(env):
+    c = login(env["client"])
+    d = with_door(env, True)
+    r = c.post("/api/camera/calibrate", json={"width_mm": 60, "height_mm": 40})
+    assert r.status_code == 409 and "door is open" in r.text and not d.burns, r.text
+    assert c.post("/api/camera/calibrate/ready", json={"ready": True}).status_code == 200
+
+    def close():
+        d.inputs &= ~(1 << 7)
+        env["ctl"].inputs = d.inputs
+    threading.Timer(0.5, close).start()   # the button box closes it after the press
+    r = c.post("/api/camera/calibrate", json={"width_mm": 60, "height_mm": 40, "started": True})
+    assert r.status_code == 200 and r.json()["calibration"]["burnt"]["width"] == 60, r.text
+
+
+def test_stop_while_the_door_closes_burns_nothing(env):
+    c = login(env["client"])
+    d = with_door(env, True)
+
+    def stop_then_close():
+        env["ctl"].stop()
+        d.inputs &= ~(1 << 7)
+        env["ctl"].inputs = d.inputs
+    threading.Timer(0.4, stop_then_close).start()
+    r = c.post("/api/camera/calibrate", json={"width_mm": 60, "height_mm": 40, "started": True})
+    assert r.status_code == 409 and "STOP was pressed" in r.text and not d.burns, r.text
 
 
 def test_the_red_light_shows_where_the_target_goes(env):

@@ -247,3 +247,39 @@ def test_a_pen_without_a_tick_is_not_lasered(env):
     page.do(eval="document.querySelector('#poApply').click()")
     page.do(wait="!document.querySelector('#penOffDlg').open")
     assert env["ctl"].job.pens_off == [2]
+
+
+def test_start_burns_the_cameras_crosses_when_its_window_waits_for_it(env, caplog):
+    """The door is open and closes only on START: the calibration window waits for that press."""
+    loaded_job(env)
+    open_page(env, "#/queue", "!document.querySelector('#bMark') && !!document.querySelector('#main').children.length")
+    page = env["page"]
+    env["driver"].inputs |= 1 << DOOR
+    page.do(wait="agent && agent.door_open === true")
+    page.do(eval="""(() => {
+      const real = window.fetch;
+      window.asked = [];
+      window.fetch = (u, o) => String(u).includes("/calibrate/ready") ? (asked.push(o.body), Promise.resolve(new Response("{}",
+        {status: 200, headers: {"Content-Type": "application/json"}}))) : real(u, o);
+      cam = {target_size: [60, 40], field: [100, 100]};
+      window.got = undefined;
+      askCalSize().then((v) => { window.got = v; });
+      document.querySelector("#calBurn").click();
+    })()""")
+    page.do(wait="typeof calOnStart === 'function'")
+    assert page.do(eval="document.querySelector('#calWait').textContent") == page.do(eval="t('camCalPressStart')")
+    env["driver"].inputs &= ~(1 << DOOR)
+    with caplog.at_level("INFO", logger="laserportal.backend"):
+        press_start(env)
+        page.do(wait="window.got !== undefined")
+        time.sleep(0.3)
+    assert page.do(eval="got") == {"width_mm": 60, "height_mm": 40, "started": True}
+    assert "burning the camera's crosses" in caplog.text and env["driver"].marks == []
+    # Given up instead: the lens goes back, and START does nothing here any more.
+    env["driver"].inputs |= 1 << DOOR
+    page.do(wait="agent && agent.door_open === true")
+    page.do(eval="(() => { askCalSize().then((v) => { window.got = v; }); document.querySelector('#calBurn').click(); })()")
+    page.do(wait="typeof calOnStart === 'function'")
+    page.do(eval="document.querySelector('#dlg').close('')")
+    page.do(wait="window.got === null && calOnStart === null")
+    assert page.do(eval="asked.at(-1)") == '{"ready":false}'

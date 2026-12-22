@@ -88,8 +88,9 @@ beim Ausrichten kurz an einige Stellen im Feld.
 das leere Feld je Vorlage in Fokushöhe aufnehmen.
 
 **Kamera einmessen** (Admin, einmal; wieder, wenn die Kamera umgebaut wurde): kein Auftrag nötig. Ein
-flaches Teil (Blech, Reststück, Karton) mittig in Fokushöhe einlegen, Tür zu. *Station → Kamera →
-Einmessen*, Breite und Höhe des Teils eingeben, **Kreuze brennen und einmessen**. Der Laser brennt ein
+flaches Teil (Blech, Reststück, Karton) mittig in Fokushöhe einlegen. *Station → Kamera →
+Einmessen*, Breite und Höhe des Teils eingeben, **Kreuze brennen und einmessen**. Ist die Tür
+offen, wartet das Fenster: **START** am Bedienkasten schließt die Tür, dann brennt der Laser. Er brennt ein
 Muster aus Kreuzen in diese Fläche, die Kamera findet sie im Bild. Je größer das Teil, desto genauer am
 Rand des Felds. Klappt es nicht, steht dort warum; nochmal auf einer frischen Stelle (auf alten Kreuzen
 fallen neue nicht auf). Danach das Teil herausnehmen. Vorher **Rotlicht zeigen**: das Rotlicht zeigt
@@ -100,8 +101,9 @@ schieben oder die Größe ändern und noch einmal *Rotlicht zeigen*.
 Messblatt drucken, **mit 100 %** (tatsächliche Größe, nicht „an Seite anpassen“). Mit dem Lineal
 nachmessen: der lange Maßstab muss genau 100 mm haben, der kurze 50 mm. Das Blatt flach in Fokushöhe in
 die Mitte legen, *Rotlicht zeigen* und das Blatt schieben, bis der rot gestrichelte Rahmen ungefähr
-unter dem Rotlicht liegt (auf 1–2 mm kommt es nicht an). Tür zu, **Einmessen**. Ist das Blatt nicht 1:1
-gedruckt, sagt das Portal es und misst nicht ein. Gemessen wird am Rotlicht, nicht am Strahl: sind die
+unter dem Rotlicht liegt (auf 1–2 mm kommt es nicht an). Tür zu, **Einmessen**. Ein zu
+klein gedrucktes Blatt lehnt das Portal meist ab, sicher ist nur das Nachmessen. Das Rotlicht darf etwas
+kleiner sein als der gedruckte Rahmen (das Portal zeigt, wie viel Prozent). Gemessen wird am Rotlicht, nicht am Strahl: sind die
 beiden in den Laser-Einstellungen gegeneinander verschoben, sind gebrannte Kreuze genauer. Danach das
 Blatt herausnehmen und das leere Feld aufnehmen.
 
@@ -467,8 +469,9 @@ a few places in the field while aligning.
 and take the empty field per template at focus height.
 
 **Calibrating the camera** (admin, once; again when the camera was mounted elsewhere): no job needed.
-Put a flat part (sheet, offcut, card) in the middle at focus height, close the door. *Station → Camera →
-Calibrate*, enter the part's width and height, **Burn crosses and calibrate**. The laser burns a pattern
+Put a flat part (sheet, offcut, card) in the middle at focus height. *Station → Camera →
+Calibrate*, enter the part's width and height, **Burn crosses and calibrate**. With the door
+open the window waits: **START** on the button box closes the door, then the laser burns. It burns a pattern
 of crosses into that area and the camera finds them in the picture. The larger the part, the more
 accurate towards the edge of the field. If it fails, it says why; try again on a fresh spot (new crosses
 do not show on old ones). Take the part out afterwards. First **Show the red light**: it shows the
@@ -479,7 +482,9 @@ and *Show the red light* again.
 the sheet **at 100 %** (actual size, not "fit to page"). Measure with a ruler: the long ruler must be
 exactly 100 mm, the short one 50 mm. Lay the sheet flat at focus height in the middle, *Show the red
 light* and move the sheet until the dashed red frame lies roughly under the light (1–2 mm do not
-matter). Door shut, **Calibrate**. A sheet not printed 1:1 is noticed and refused. It measures the red
+matter). Door shut, **Calibrate**. A sheet printed too small is
+usually refused; only measuring it makes sure. The red light may be a little smaller than the printed frame
+(the portal shows by how many percent). It measures the red
 light, not the beam: where the laser's settings shift one against the other, burnt crosses are more
 exact. Take the sheet out afterwards and take the empty field.
 

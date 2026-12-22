@@ -580,15 +580,20 @@ parts at a desk, the laser simulated; not on the machine.
   after a knock. Calibrations made with the red light still count; the Station says to redo them.
   **Rotlicht zeigen** in the same dialog first shows the entered area with the red light (agent
   `POST /preview/box`: a rectangle of exactly that size, checked against the laser's own outline), so
-  the operator sees that the crosses land on the part; burning turns the light off first.
+  the operator sees that the crosses land on the part; burning turns the light off first. With the door
+  open the dialog waits for **START** at the machine (0.8.37: in automatic mode the button box closes the
+  door only on that press): the lens is focused beforehand, the crosses are burnt once the door is seen
+  closed. STOP before that burns nothing.
 - **Calibrate with a printout** (0.8.35, *Station → Kamera → Mit Ausdruck einmessen*, nothing is burnt): the
   sheet (`GET /api/camera/sheet`, `backend/camera_sheet.py`) is an A4 page with 24 markers (ArUco 4x4),
   a dashed red frame and two rulers of 100 mm and 50 mm with a tick every mm. Print it at 100 % and
   measure the rulers. Lay it flat at focus height, *Rotlicht zeigen* (the laser shows the frame's size)
   and push the sheet until the dashed frame lies roughly under the light, then *Einmessen*: the camera
   reads the markers with the light off (pixel → sheet mm), then where the red frame and its left half
-  lie on the sheet (where the sheet lies in the field, how far it is turned, which way round). A sheet
-  not printed 1:1 is noticed from the size of the red frame on it and refused (more than 1.5 % off). It
+  lie on the sheet (where the sheet lies in the field, how far it is turned, which way round). The
+  millimetres come from the sheet, so the rulers must be right. The red frame's own size is only shown
+  (until 0.8.36 more than 1.5 % off was refused, though a red light is often a few percent smaller than
+  the beam: 4 % measured); above 102.5 % (a sheet printed too small) or below 90 % is still refused. It
   measures the red light, not the beam: where the laser's settings shift one against the other, the
   burnt crosses are more exact. Afterwards take the sheet out and take the empty field.
 - **Round parts with a handle** (orifice plates, blanks): taught once with "Auf dem Griff einlernen",
@@ -728,7 +733,7 @@ afterwards:
 | One capture thread for all viewers; closes when nobody looks; a camera pulled out is retried | `backend/camera.py` |
 | Red light found by comparing with the picture without it; a bright part counts against its headroom | `backend/vision.py` (`red_rise`) |
 | Pixel → mm from crosses burnt at known places (any job or none); a fit worse than 1 mm is refused | `CameraStation.calibrate`, `common/target.py`, `vision.find_crosses`, `vision.match_target` |
-| Or from a printed sheet of markers and the red light's frame on it; not printed 1:1: refused | `CameraStation._calibrate_printed_body`, `backend/camera_sheet.py`, agent `Controller.preview_box` |
+| Or from a printed sheet of markers and the red light's frame on it; printed too small: refused | `CameraStation._calibrate_printed_body`, `backend/camera_sheet.py`, agent `Controller.preview_box` |
 | The red light shows where the calibration burns or where the sheet goes, before anything happens | `CameraStation.show_box`, `POST /api/camera/calibrate/light` |
 | Frame and part compared in one picture; moved, then measured again | `CameraStation.auto_align`, `vision.correction` |
 | A part beyond the alignment's limits: refused, nothing moved; further than 45° only when the part shows which way round it lies | `CameraStation.auto_align` |

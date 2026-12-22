@@ -1156,6 +1156,7 @@ class Controller:
             "board": None if self.board is None else dict(self.board),
             "require_laser_ready": self.require_laser_ready,
             "test_mode": self.test_mode,
+            "stop_seq": self._stop_seq,   # counts every Stop: one that came between two requests is seen
             # 'run --defensive' and not connected since: the board was left to SIC Laser PC on purpose.
             "defensive": bool(self.defensive) and not self._connected_once,
             "burn_kinds": list(BURN_KINDS),
@@ -2906,11 +2907,14 @@ class Controller:
             if self._stop_requested:
                 return not_fired
             try:
+                self._cycle_output(True, "before test burn %s" % kind)   # the button box: as for a mark
                 fn()
             except DriverError as e:
                 if e.code in (-2, -3):  # this DLL or driver cannot: no fault, the board is fine
                     return e
                 raise
+            finally:
+                self._cycle_output(False, "after test burn %s" % kind)
             return None
 
         try:

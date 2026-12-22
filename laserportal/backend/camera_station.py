@@ -82,6 +82,8 @@ HANDS_CODES = ("no_handle", "light_changed", "other_part")   # what an arm in th
 FRAME_LIKE_SHARE = 0.15   # the red frame may look larger or smaller than it is by this, and FRAME_LIKE_MM
 CAL_MIN_POINTS = 8         # burnt crosses found at least (the smallest target has 10) ...
 CAL_MIN_SHARE = 0.75       # ... and this share of them: fewer can be a target cut off, taken for a smaller one
+CAL_DOOR_S = 10.0         # calibrating on a press of START: so long for the button box to close the door
+CAL_READY_S = 900.0       # ... and so long the lens focused before the press counts
 CAL_BURNT_S = 1.0          # after burning: so long until the smoke has cleared and the picture is still
 CAL_SIZE_SHARE = 0.6       # the target's size before one was chosen: this share of the field
 # Pictures of the red light. The station waits until the agent reports a pass of the frame at the
@@ -185,6 +187,7 @@ class CameraStation:
         self.tol_mm, self.tol_deg, self.max_steps = float(tol_mm), float(tol_deg), int(max_steps)
         self.focus_tol_mm = float(focus_tol_mm)
         self._busy = threading.Lock()
+        self._cal_ready: Optional[Tuple[float, Optional[float]]] = None   # see calibrate_ready
         self.last: Optional[Dict] = None   # the last measurement, for the overlay of the live view
         self._seen: Optional[Tuple] = None   # see _remember
         self._viewed: Optional[Dict] = None   # see _view
@@ -903,8 +906,9 @@ class CameraStation:
         return [round(self.portal.field_width_mm * CAL_SIZE_SHARE), round(self.portal.field_height_mm * CAL_SIZE_SHARE)]
 
     def calibrate(self, user: Optional[Dict] = None, size: Optional[Tuple[float, float]] = None,
-                  printed: bool = False) -> Dict:
+                  printed: bool = False, started: bool = False) -> Dict:
         """SIZE: width and height (mm) of the part the target is burnt on; the last one's if not given.
+        STARTED: by a press of START at the machine, after calibrate_ready.
         PRINTED: from the printed sheet and the red light instead (nothing is burnt)."""
         lock = self._exclusive()
         try:
@@ -915,12 +919,41 @@ class CameraStation:
                 with self._action("calibrate-sheet", by=_uname(user)):
                     return self._calibrate_sheet_body(user)
             with self._action("calibrate", by=_uname(user)):
-                return self._calibrate_body(user, size)
+                return self._calibrate_body(user, size, started)
         except Exception:
             self.camera.lock_lens((self._get("calibration") or {}).get("lens"))   # the old one still counts
             raise
         finally:
             lock.release()
+
+    def calibrate_ready(self, on: bool, user: Optional[Dict] = None) -> Dict:
+        """The operator is about to press START for the crosses: the button box closes the door only on
+        that press, so the burn cannot be asked for with the door shut. What takes long (focusing the lens)
+        is done now, for the burn to follow the press at once. ON False: not after all, the lens as before."""
+        lock = self._exclusive()
+        try:
+            self._cal_ready = None
+            if on:
+                self._red(False)
+                self._cal_ready = (time.monotonic(), self._focus_lens())
+                log.info("camera: ready to burn the crosses on the next press of START (%s)", _uname(user))
+            else:
+                self.camera.lock_lens((self._get("calibration") or {}).get("lens"))
+        except Exception:
+            self.camera.lock_lens((self._get("calibration") or {}).get("lens"))
+            raise
+        finally:
+            lock.release()
+        return {"ready": on}
+
+    def _door_closing(self, st: Dict) -> None:
+        """START was pressed: wait for the button box to close the door. Refuses nothing: the agent reads
+        the door afresh right before it burns, and only its word counts."""
+        end = time.monotonic() + CAL_DOOR_S
+        while (st.get("door_seen") and st.get("door_open") is not False
+               and st.get("door_state") not in ("stuck", "fault") and time.monotonic() < end):
+            self._wait(0.1)
+            st = self._agent(self.portal.agent.status)
 
     def _focus_lens(self) -> Optional[float]:
         """An autofocus lens is focused once, for calibrating, and stands still from then on."""
@@ -1008,7 +1041,7 @@ class CameraStation:
             where = P.place(lay, seen["box"], seen["half"])
         except V.VisionError as e:
             raise self._refusal(e)
-        self._log("the sheet lies %s mm from the field's middle, turned %s°; printed at %s %% (from the red light), the "
+        self._log("the sheet lies %s mm from the field's middle, turned %s°; the red light draws %s %% of the size asked for, the "
                   "half box %s mm from its place", _xy(*where["shift"]), _f(where["turn"]), _f(where["scale"] * 100, 1),
                   _f(where["half_off_mm"]))
         h = P.to_field(where) @ hs
@@ -1053,7 +1086,8 @@ class CameraStation:
         self.position = None
         return self.status()
 
-    def _calibrate_body(self, user: Optional[Dict] = None, size: Optional[Tuple[float, float]] = None):
+    def _calibrate_body(self, user: Optional[Dict] = None, size: Optional[Tuple[float, float]] = None,
+                        started: bool = False):
         import numpy as np
 
         from ..common.target import burn_target, reach
@@ -1073,10 +1107,20 @@ class CameraStation:
         self._log("target %s x %s mm in the middle of the field: %d x %d crosses %s x %s mm apart, %s mm long, and the "
                   "marker; field %s x %s mm", _f(w, 0), _f(h, 0), t["nx"], t["ny"], _f(t["pitch"][0], 1), _f(t["pitch"][1], 1),
                   _f(2 * t["arm"], 1), _f(fw, 0), _f(fh, 0))
+        ready, self._cal_ready = self._cal_ready if started else None, None
+        if started:
+            self._door_closing(st)
         try:
-            lens = self._focus_lens()
+            if ready and time.monotonic() - ready[0] <= CAL_READY_S:
+                lens = ready[1]
+                self._log("lens: as focused before START was pressed (%s)", "no autofocus" if lens is None else _f(lens, 0))
+            else:
+                lens = self._focus_lens()
             before = self._off_frame()
             self._log("picture %d x %d", before.shape[1], before.shape[0])
+            # STOP pressed while the door closed or the pictures were taken: nothing is burnt.
+            if self._agent(self.portal.agent.status).get("stop_seq") != st.get("stop_seq"):
+                raise PortalError(409, "camera: STOP was pressed: no crosses were burnt")
             t0 = time.monotonic()
             try:
                 out = self.portal.test_burn("target", {"width": w, "height": h}, user or {})
