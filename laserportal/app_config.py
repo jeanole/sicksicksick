@@ -150,10 +150,19 @@ DEFAULTS: Dict = {
         "fps": 15,
         "_size": "Picture size and pictures per second asked of the camera; it gives the nearest it has. The default "
                  "is the full picture of the 8 megapixel camera. A change of size needs a new calibration.",
+        "format": "MJPG",
+        "_format": "How the camera sends its pictures. MJPG = compressed, 15 per second at full size (recommended); YUY2 = "
+                   "not compressed, cleaner edges, but only 1 or 2 large pictures per second: everything with the camera "
+                   "takes longer. The log and the kept pictures' numbers tell which one a measurement was made with.",
         "rotate": 0,
         "_rotate": "Turn the picture: 0, 90, 180 or 270 degrees clockwise, so that it shows the table as the "
                    "operator stands in front of it. A change needs a new calibration.",
         "mirror": False,
+        "autofocus": "calibration",
+        "_autofocus": "When an autofocus lens focuses. calibration = once, while calibrating, and it goes back to that "
+                      "place every time (recommended: the picture's scale stays as calibrated); measurement = anew before "
+                      "each measuring, aligning and teaching, then locked: sharp also when the part lies at another "
+                      "height, but about 3 s longer, and the scale is a little off the calibrated one.",
         "exposure": None,
         "_exposure": "null = the camera sets its exposure itself. A number fixes it (the camera driver's scale; on "
                      "Windows a power of two in seconds: -6 = 1/64 s, -4 = 1/16 s): steadier measurements, because "
@@ -421,6 +430,10 @@ class AppConfig:
         cam = self.v["camera"]
         if cam["source"] not in ("off", "usb", "mock"):
             raise ValueError("%s: camera.source must be off, usb or mock, not %r" % (self.path, cam["source"]))
+        if cam["format"] not in ("MJPG", "YUY2"):
+            raise ValueError("%s: camera.format must be MJPG or YUY2, not %r" % (self.path, cam["format"]))
+        if cam["autofocus"] not in ("calibration", "measurement"):
+            raise ValueError("%s: camera.autofocus must be calibration or measurement, not %r" % (self.path, cam["autofocus"]))
         if cam["rotate"] not in (0, 90, 180, 270):
             raise ValueError("%s: camera.rotate must be 0, 90, 180 or 270, not %r" % (self.path, cam["rotate"]))
         # A list written as one text ("board_owner_processes": "SIC Laser PC.exe") would become a

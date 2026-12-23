@@ -21,6 +21,8 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple
 log = logging.getLogger("laserportal.camera")
 
 SOURCES = ("off", "usb", "mock")
+FORMATS = ("MJPG", "YUY2")  # compressed by the camera; not compressed: over USB 2 few pictures per second
+SLOW = 3.0                # ... so that everything that waits for pictures waits so many times longer
 IDLE_CLOSE_S = 6.0        # the camera is closed this long after the last viewer or measurement
 RETRY_S = 2.0             # between attempts to open a camera that is not there
 FOCUS_S = 2.5             # an autofocus lens gets this long to focus before it is locked
@@ -47,7 +49,8 @@ def opencv_problem() -> Optional[str]:
 class UsbSource:
     def __init__(self, device: int, width: int, height: int, fps: int, exposure: Optional[float] = None,
                  lens: Optional[float] = None,
-                 focus_first: bool = True):
+                 focus_first: bool = True, fmt: str = "MJPG"):
+        self.fmt, self.format = fmt, ""   # asked for; what the camera says it sends ("": it does not tell)
         self.device, self.width, self.height, self.fps = int(device), int(width), int(height), int(fps)
         self.exposure = exposure
         self.lens = lens   # where the autofocus lens stands (the driver's number); None: not locked yet, or no such lens
@@ -67,20 +70,22 @@ class UsbSource:
         if self.width and self.height:
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
             self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-        if self.fps:
+        if self.fps and self.fmt == "MJPG":   # a rate the other format does not reach could be refused
             self.cap.set(cv2.CAP_PROP_FPS, self.fps)
         # MJPG: over USB 2 the uncompressed format gives only a few pictures per second (1 at 3264 x 2448
         # against 15). Last, because setting the size puts some cameras back to the uncompressed format.
-        self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*self.fmt))
         got = self._format()
-        if got not in ("", "MJPG") and self.width and self.height:   # this one wants the format before the size
-            self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        if got not in ("", self.fmt) and self.width and self.height:   # this one wants the format before the size
+            self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*self.fmt))
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
             self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
             got = self._format()
-        log.log(logging.INFO if got in ("", "MJPG") else logging.WARNING, "camera %d: %d x %d asked for; format %s%s",
+        self.format = got
+        log.log(logging.INFO if got in ("", self.fmt) else logging.WARNING, "camera %d: %d x %d asked for; format %s%s%s",
                 self.device, self.width, self.height, got or "not told by the driver",
-                "" if got in ("", "MJPG") else ", not MJPG: large pictures come slowly, about one per second")
+                "" if got in ("", self.fmt) else ", not %s" % self.fmt,
+                "" if got in ("", "MJPG") else ": large pictures come slowly, about one per second")
         self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # the newest picture, not one from a second ago
         # A lens that refocuses changes the picture's scale: the calibration would no longer hold. So it
         # focuses once and is then locked; the calibration keeps the place, for the next time the camera
@@ -179,13 +184,16 @@ class MockSource:
 class Camera:
     def __init__(self, source: str = "off", device: int = 0, width: int = 1280, height: int = 720, fps: int = 15,
                  rotate: int = 0, mirror: bool = False, jpeg_quality: int = 80, exposure: Optional[float] = None,
-                 scene=None,
+                 scene=None, fmt: str = "MJPG",
                  make_source: Optional[Callable[[], object]] = None):
         if source not in SOURCES:
             raise ValueError("camera.source must be one of %s" % ", ".join(SOURCES))
         if int(rotate) not in (0, 90, 180, 270):
             raise ValueError("camera.rotate must be 0, 90, 180 or 270")
+        if fmt not in FORMATS:
+            raise ValueError("camera.format must be one of %s" % ", ".join(FORMATS))
         self.source, self.device = source, int(device)
+        self.fmt, self._format = fmt, ""
         self.width, self.height, self.fps = int(width), int(height), int(fps)
         self.rotate, self.mirror, self.jpeg_quality = int(rotate), bool(mirror), int(jpeg_quality)
         self.exposure = None if exposure is None else float(exposure)
@@ -227,12 +235,17 @@ class Camera:
     def enabled(self) -> bool:
         return self.problem is None
 
+    @property
+    def patience(self) -> float:
+        """How many times longer than usual to wait for pictures."""
+        return SLOW if self.fmt != "MJPG" else 1.0
+
     def status(self) -> Dict:
         with self._cond:
             return {"source": self.source, "enabled": self.enabled, "problem": self.problem,
                     "running": self._thread is not None and self._thread.is_alive(), "error": self._error,
                     "size": list(self._size) if self._size else None, "fps": round(self._fps_seen, 1),
-                    "viewers": self._viewers, "device": self.device}
+                    "viewers": self._viewers, "device": self.device, "format": self._format or None}
 
     # -- capture thread -------------------------------------------------------------------
 
@@ -241,7 +254,8 @@ class Camera:
             return self._make_source()
         if self.source == "mock":
             return MockSource(self.scene, self.fps)
-        return UsbSource(self.device, self.width, self.height, self.fps, self.exposure, self.lens, self.focus_first)
+        return UsbSource(self.device, self.width, self.height, self.fps, self.exposure, self.lens, self.focus_first,
+                         self.fmt)
 
     def lock_lens(self, lens: Optional[float]) -> None:
         """Back to where the lens stood for the calibration that counts (a new one failed)."""
@@ -354,6 +368,7 @@ class Camera:
                     self._frame, self._frame_t = frame, now
                     self._drawn = (self._seq, getattr(self.overlay, "as_of", None))
                     self._size = (frame.shape[1], frame.shape[0])
+                    self._format = getattr(src, "format", "")
                     self._error = None
                     if self._refocus == "running" and not getattr(src, "focusing", False):   # focused, or no such lens
                         self._refocus, self.lens = "", getattr(src, "lens", None)
@@ -406,6 +421,7 @@ class Camera:
 
         HELD_S > 0 (with SKIP 0): the picture the camera holds already comes first, if it is no older
         than that: for a caller that knows nothing it looks for has changed meanwhile."""
+        timeout *= self.patience
         self._want(timeout + IDLE_CLOSE_S)
         with self._cond:
             seq = self._seq

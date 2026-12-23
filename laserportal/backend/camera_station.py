@@ -77,8 +77,11 @@ log = logging.getLogger("laserportal.camera")
 
 ALIGN_LIMIT_MM = 100.0    # as the agent's (controller.ALIGN_LIMIT_MM)
 MOVE_LIMIT_MM = 50.0      # auto-align moves the frame at most this far from where it was: further off, something was misread
-ALIGN_LIMIT_DEG = 45.0    # a plate or an even outline looks the same turned: further round is not believed ...
-ONE_WAY_LIMIT_DEG = 180.0  # ... but a handle, or an outline that fits one way only, says how it lies
+UNKNOWN_WAY_DEG = 45.0    # not known which way round it belongs (see _way_known): turned no further than this
+ONE_CORNER_MM = 1.5       # an outline this far off somewhere when turned by 180 degrees tells which way round it lies
+ROUND_NOT = 9.0           # longer than wide, whatever by
+FOCUS = ("calibration", "measurement")   # when an autofocus lens focuses: with the calibration, or anew before each measurement
+FOCUS_FOR = ("measure", "auto-align", "teach", "teach-check")
 HANDS_WAIT_S = 8.0        # whoever pressed the button may still have an arm in the picture: so long it is looked again
 HANDS_CODES = ("no_handle", "light_changed", "other_part")   # what an arm in the picture looks like
 FRAME_LOOKS = 3            # so often at least the red frame is looked for before it is given up
@@ -178,11 +181,14 @@ class CameraStation:
     def __init__(self, portal: Portal, camera: Camera, settle_s: float = 0.6, frames: int = 6,
                  tol_mm: float = 0.15, tol_deg: float = 0.2, max_steps: int = 4, focus_tol_mm: float = 0.5,
                  mount: str = "housing", picture_dir: Optional[str] = None, keep_pictures: str = "failures",
-                 photo_after_mark: bool = True, hands_wait_s: float = HANDS_WAIT_S):
+                 photo_after_mark: bool = True, hands_wait_s: float = HANDS_WAIT_S, focus: str = "calibration"):
         if mount not in MOUNTS:
             raise ValueError("camera.mount must be one of %s, not %r" % (", ".join(MOUNTS), mount))
         if keep_pictures not in KEEP_PICTURES:
             raise ValueError("camera.keep_pictures must be one of %s, not %r" % (", ".join(KEEP_PICTURES), keep_pictures))
+        if focus not in FOCUS:
+            raise ValueError("camera.autofocus must be one of %s, not %r" % (", ".join(FOCUS), focus))
+        self.focuses = focus
         self.picture_dir = picture_dir
         self.keep_pictures = keep_pictures if picture_dir else "off"
         self.library = Library(portal.db, os.path.join(picture_dir, "library") if picture_dir else None)
@@ -518,9 +524,21 @@ class CameraStation:
 
         if len(frames) % 2 == 0:
             return np.median(np.stack(frames), axis=0).astype(np.uint8)
+        if len(frames) == 3:   # the same number, ten times as fast
+            import cv2
+
+            a, b, c = frames
+            return cv2.max(cv2.min(a, b), cv2.min(cv2.max(a, b), c))
         # np.median would go through 64-bit numbers: 190 MB for one 8 megapixel picture, in a 32-bit process.
         mid = len(frames) // 2
         return np.partition(np.stack(frames), mid, axis=0)[mid].copy()
+
+    def _lap(self, what: str) -> None:
+        """WHAT was done since the last lap (or the start) of the action: where its time goes, step by step."""
+        act, now = self._act, time.monotonic()
+        if act is not None:
+            act["laps"].append([what, round(now - act["lap_t"], 3)])
+            act["lap_t"] = now
 
     def _wait(self, seconds: float) -> None:
         time.sleep(seconds)
@@ -528,7 +546,13 @@ class CameraStation:
             self._act["wait_s"] += seconds
 
     def _off_frame(self):
-        if self._red(False):
+        was_on = self._red(False)
+        act = self._act
+        if self.focuses == "measurement" and act is not None and act["name"] in FOCUS_FOR and not act.get("focused"):
+            act["focused"] = True   # once: within one action every picture has the same scale
+            self._focus_lens()
+            self._lap("focus the lens")
+        if was_on:
             # The agent has ended the pass when it answers; the pictures the camera may still hand
             # out from before are skipped, and the median of three outvotes one late one.
             off = self._median(self._cam(3))
@@ -537,6 +561,7 @@ class CameraStation:
             # the one the camera holds is used at once.
             off = self._median(self._cam(3, skip=0, held_s=HELD_S))
         self._picture("off", off)
+        self._lap("picture without red light")
         return off
 
     def _red_drawn(self, box: Optional[List[float]] = None) -> Dict:
@@ -585,6 +610,7 @@ class CameraStation:
         elif light:
             self._red(True)
         drawn = self._red_drawn(box)
+        self._lap("wait until the red light is at its place")
         gather = V.RedGathering(off)
         frames: List = []
         lit = quiet = taken = 0
@@ -624,9 +650,11 @@ class CameraStation:
                     break
             if (lit >= self.frames or taken >= 2 * self.frames + 2) and drawn_through(1):
                 break
-            if time.monotonic() - t0 > GATHER_MAX_S:
-                self._log("the red light did not draw the frame to its end within %s s", _f(GATHER_MAX_S, 0), level=logging.WARNING)
+            if time.monotonic() - t0 > GATHER_MAX_S * self.camera.patience:
+                self._log("the red light did not draw the frame to its end within %s s", _f(GATHER_MAX_S * self.camera.patience, 0),
+                          level=logging.WARNING)
                 break
+        self._lap("pictures of the red light")
         self.gathered = dict(drawn, pictures=taken, lit=lit, whole=quiet >= GATHER_QUIET)
         if self._act is not None:
             self._act["shots"] += taken
@@ -884,6 +912,7 @@ class CameraStation:
         """One camera action: its log lines carry its number; it ends with one line saying how it
         ended and where the time went; its pictures are kept when it failed (or always)."""
         act = {"no": next(self._numbers), "name": name, "t0": time.monotonic(), "at": time.time(),
+               "lap_t": time.monotonic(), "laps": [], "pass_s": None,
                "capture_s": 0.0, "wait_s": 0.0, "laser_s": 0.0, "shots": 0, "pictures": {}, "notes": [], "outcome": "ok",
                "message": None, "detail": None, "by": about.get("by"), "values": {}, "template": None, "part": None}
         self._act = act
@@ -900,7 +929,18 @@ class CameraStation:
         finally:
             self._act = None
             total = time.monotonic() - act["t0"]
+            act["sent"] = {k: v for k, v in self.camera.status().items() if k in ("format", "size", "fps")}
             rest = max(0.0, total - act["capture_s"] - act["wait_s"] - act["laser_s"])
+            act["seconds"] = {"all": round(total, 2), "pictures": round(act["capture_s"], 2), "red_light": round(act["wait_s"], 2),
+                              "laser": round(act["laser_s"], 2), "analysis": round(rest, 2)}
+            if act["laps"]:
+                with contextlib.suppress(Exception):
+                    self._act = act   # for the number in the log line and in the action's notes
+                    self._lap("the rest")
+                    self._log("where the time went: %s; one pass of the red light takes %s", ", ".join(
+                        "%s %.2f s" % (w, s) for w, s in act["laps"]), "? s" if act["pass_s"] is None else "%.2f s" % act["pass_s"])
+                self._act = None
+            act["seconds"].update(laps=act["laps"], red_pass=act["pass_s"])
             kept = self._keep(act)
             self._to_library(act, total)
             line = ("%s in %.2f s (%d pictures %.2f s, waiting for the red light %.2f s, laser %.2f s, analysis and rest %.2f s)"
@@ -909,9 +949,17 @@ class CameraStation:
                 line += ": " + act["message"]
             if act["detail"]:
                 line += " | " + json.dumps(act["detail"], sort_keys=True)
+            if act["shots"]:
+                line += " | camera: " + self._sent_text(act["sent"])
             if kept:
                 line += " | pictures kept: " + kept
             (log.info if act["outcome"] in ("ok", "refused") else log.warning)("camera #%d %s: %s", act["no"], name, line)
+
+    @staticmethod
+    def _sent_text(sent: Dict) -> str:
+        """MJPG 2048 x 1536, 14.9 per second"""
+        return "%s%s, %s per second" % (sent["format"] or "format not told", " %d x %d" % tuple(sent["size"]) if sent["size"]
+                                         else "", sent["fps"])
 
     def _log(self, msg: str, *args, level: int = logging.INFO, **kv) -> None:
         """A line of the running action, numbered; KV appended as key=value."""
@@ -943,7 +991,7 @@ class CameraStation:
             cal = self.calibration() or {}
             target = (self.target(act["template"]) if act["template"] else None) or (self.part(act["part"]) if act["part"] else None)
             data = dict(act["values"], notes=act["notes"], detail=act["detail"], seconds=seconds, pictures=act["shots"],
-                        mount=self.mount, red=self.gathered or None,
+                        mount=self.mount, camera=act["sent"], red=self.gathered or None,
                         calibration={k: cal.get(k) for k in ("at", "rms_mm", "max_mm", "mm_per_px", "size")},
                         taught=self._target_brief(target) if target else None,
                         limits={"fit_mm": SHAPE_MAX_RMS_MM, "area": SHAPE_AREA, "off_mm": self.tol_mm, "off_deg": self.tol_deg,
@@ -1027,7 +1075,7 @@ class CameraStation:
                 with open(os.path.join(self.picture_dir, "%s-%s.jpg" % (stem, n)), "wb") as f:
                     f.write(jpg.tobytes())
             info = {k: act[k] for k in ("no", "name", "at", "outcome", "message", "detail", "notes")}
-            info.update(mount=self.mount, pictures=sorted(act["pictures"]), last=self.last,
+            info.update(mount=self.mount, camera=act["sent"], seconds=act["seconds"], shots=act["shots"], pictures=sorted(act["pictures"]), last=self.last,
                         tolerance={"mm": self.tol_mm, "deg": self.tol_deg, "focus_mm": self.focus_tol_mm})
             with open(os.path.join(self.picture_dir, stem + ".json"), "w", encoding="utf-8") as f:
                 json.dump(info, f, indent=1, default=str)
@@ -1435,6 +1483,8 @@ class CameraStation:
         look = {"t": t, "off": off, "h": h, "target": target, "shape": shape, "focus": self._focus_note(off),
                 "f": self._frame_place(target, st, t) if shape else None,
                 "scale": 1.0, "empty": None}
+        if self._act is not None and self._act["name"] in ("auto-align", "teach-check"):
+            self._red(True)   # already now: the laser draws its first pass while the part is looked for
         self._log("template %s: looking for %s; target: %s; focus in the picture: %s", t["name"],
                   "the part taught by its outline" if shape else "a plate of %s x %s mm" % (
                       _f(t["plate_width_mm"], 1), _f(t["plate_height_mm"], 1)),
@@ -1575,7 +1625,7 @@ class CameraStation:
                                            "of it in the picture and nothing lying on it?" % tuple(target["ref"]["plate"]))
                     out.code, out.look = "other_part", dict(look, part=part)
                     raise out
-                lay = V.lay_over(target["ref"], part)
+                lay = self._way_round(target["ref"], part, V.lay_over(target["ref"], part), off, h)
                 grown = part["area_mm2"] / max(target["ref"]["area_mm2"], 1e-6)
                 self._tell(fit_mm=lay["rms_mm"], area_share=grown, turned=lay["angle"], shifted=[lay["tx"], lay["ty"]],
                            turn_unsure=lay["turn_unsure"], **self._part_values(part, whose))
@@ -1595,6 +1645,11 @@ class CameraStation:
                                         % (t["name"], lay["rms_mm"], round(grown * 100)))
                     other.code, other.look = "other_part", dict(look, part=part)
                     raise other
+                if lay.get("way") == "unclear":
+                    unclear = PortalError(409, "camera: the hole, mark or corner that tells which way round the part lies is not "
+                                               "clearly seen: move or turn the part a little")
+                    unclear.code, unclear.look = "way_unclear", dict(look, part=part)
+                    raise unclear
                 fx, fy = V.rotate(look["f"][0], look["f"][1], lay["angle"])
                 look.update(part=part, lay=lay, want=(fx + lay["tx"], fy + lay["ty"]), want_angle=target["a"] + lay["angle"])
             else:
@@ -1639,6 +1694,36 @@ class CameraStation:
             out.look = look
             raise out
         return look
+
+    def _way_round(self, ref: Dict, part: Dict, lay: Dict, off, h) -> Dict:
+        """LAY (from lay_over) of a part whose outline looks the same turned, by the spot taught with it. "way":
+        "spot" (it says how the part lies), "unclear" (it does not show in one turn only), "any" (the part taught
+        has nothing that tells: every turn is as good), "old" (taught before 0.8.47: not known whether it has)."""
+        if not lay["turn_unsure"]:
+            return lay
+        spot = ref.get("spot")
+        if spot is None:
+            return dict(lay, way="old" if "spot" not in ref else "unclear" if ref.get("one_way") else "any")
+        way, shows = self._vision().way_round(off, h, spot, lay["ways"])
+        self._log("which way round: the taught spot (%s mm) shows %s", _xy(spot["x"], spot["y"]), ", ".join(
+            "%d%% at %s°" % (round(s * 100), _f(w["angle"], 0)) for s, w in zip(shows, lay["ways"])))
+        return dict(lay, way="unclear") if way is None else dict(lay, way="spot", turn_unsure=False, **way)
+
+    def _spot_of(self, part: Dict, off, h) -> Dict:
+        """What tells which way round a part lies, to be kept with its outline: "spot" (None: nothing seen), and
+        "one_way" when the outline itself tells (a corner cut off)."""
+        V = self._vision()
+        turned = V.turned_over(part)
+        if turned["round"]:
+            return {"spot": None}
+        if turned["rms_mm"] > ONE_WAY_CLEAR_MM or turned["corner_mm"] > ONE_CORNER_MM:
+            self._log("turned by 180° the outline is %s mm off at its worst place: it tells which way round the part lies",
+                      _f(turned["corner_mm"], 1))
+            return {"spot": None, "one_way": True}
+        spot = V.find_spot(off, h, part, V.turns_of(part))
+        self._log("which way round: %s", "nothing on the part tells, every turn is as good" if spot is None else
+                  "a spot at %s mm tells, %s clear" % (_xy(spot["x"], spot["y"]), _f(spot["size"], 0)))
+        return {"spot": spot and {k: [round(x, 3) for x in v] if k == "way" else round(v, 3) for k, v in spot.items()}}
 
     def _handle_in(self, look: Dict, empty, field: Tuple[float, float]) -> Tuple[Dict, Dict]:
         """The part and its handle. When what is new in the picture is not one part with a handle like the
@@ -2491,9 +2576,11 @@ class CameraStation:
         self._red_due = True
         try:
             look = self._prepare_clear(st)
+            self._lap("find the part")
             steps, moved, best = 0, None, None
             while True:
                 m = self._see_outline(st, look)
+                self._lap("measure the frame")
                 if moved is not None:
                     self._learn_scale(look, moved, m)
                     if look.get("scale_learned"):   # the correction again, with what was just learned
@@ -2525,21 +2612,23 @@ class CameraStation:
                 tx, ty = self._turn_moves(st, look, a, m["correction"]["angle"])
                 new["dx"], new["dy"] = new["dx"] - tx, new["dy"] - ty
                 new["angle"] = (new["angle"] + 180.0) % 360.0 - 180.0
-                one_way = look.get("handle") or (look["shape"] and not look["lay"]["turn_unsure"])
-                turn = ONE_WAY_LIMIT_DEG if one_way else ALIGN_LIMIT_DEG
                 self._log("step %d: alignment %s -> %s", steps + 1, {k: round(a.get(k, 0.0), 3) for k in ("dx", "dy", "angle")},
                           {k: round(v, 3) for k, v in new.items()})
                 # From where the frame was: a layout drawn beside the file's middle has a large dx or dy of its own.
-                far = max(abs(new[k] - (start.get(k) or 0.0)) for k in ("dx", "dy"))
+                # And by what its middle moves: turned far about another point, dx and dy are large for a frame that stays.
+                tx, ty = self._turn_moves(st, look, start, new["angle"] - (start.get("angle") or 0.0))
+                self._way_known(st, look, new["angle"])
+                far = max(abs(new["dx"] - (start.get("dx") or 0.0) + tx), abs(new["dy"] - (start.get("dy") or 0.0) + ty))
                 total = max(abs(new["dx"]), abs(new["dy"]))
-                if far > MOVE_LIMIT_MM or total > ALIGN_LIMIT_MM or abs(new["angle"]) > turn:
+                if far > MOVE_LIMIT_MM or total > ALIGN_LIMIT_MM:
                     need, most = (far, MOVE_LIMIT_MM) if far > MOVE_LIMIT_MM or total <= ALIGN_LIMIT_MM else (total, ALIGN_LIMIT_MM)
-                    self._log("beyond the alignment's limits (%s mm from where it was, %s mm in all, %s°): nothing moved",
-                              _f(MOVE_LIMIT_MM, 0), _f(ALIGN_LIMIT_MM, 0), _f(turn, 0))
-                    raise PortalError(409, "camera: the part lies too far off (%.1f mm, %.1f degrees needed; the "
-                                           "limit is %.0f mm, %.0f degrees): move the part" % (need, abs(new["angle"]), most, turn))
+                    self._log("beyond the alignment's limits (%s mm from where it was, %s mm in all): nothing moved",
+                              _f(MOVE_LIMIT_MM, 0), _f(ALIGN_LIMIT_MM, 0))
+                    raise PortalError(409, "camera: the part lies too far off (%.1f mm needed; the limit is %.0f mm): move "
+                                           "the part" % (need, most))
                 self._stays_in_field(st, look, a, new)
                 st = self._agent(self.portal.agent.align, new)
+                self._lap("move the frame")
                 steps += 1
         except Exception:
             # Half-way is worse than not at all: back to where the operator had it. After any
@@ -2555,6 +2644,7 @@ class CameraStation:
             except Exception as e:  # noqa: BLE001
                 self._log("red light NOT put back: %s", e, level=logging.WARNING)
             raise
+        self._act["pass_s"] = (self._agent(self.portal.agent.status).get("preview") or {}).get("pass_s")
         m.update(steps=steps, converged=bool(m["ok"]), template=look["t"]["name"], recognised=self._recognised(look))
         m["recognised_part"] = self._part_of(m["recognised"])
         self._tell(steps=steps, recognised=m["recognised_part"] or m["recognised"], measured={
@@ -2572,6 +2662,22 @@ class CameraStation:
     def _frame_off(m: Dict) -> float:
         """How far off a measured frame is, its turn counted by what it moves the ends of the frame (mm)."""
         return math.hypot(m["off"]["mm"], math.radians(m["off"]["deg"]) * m["outline"]["long"] / 2)
+
+    def _way_known(self, st: Dict, look: Dict, angle: float) -> None:
+        """Turned far, a part must have said which way round it lies, or be known to look the same either way."""
+        V = self._vision()
+        if abs(angle) <= UNKNOWN_WAY_DEG or look.get("handle") or look["shape"] and look["lay"].get("way") != "old":
+            return
+        if not look["shape"]:
+            p = V.pick_plate(look["plates"], (0.0, 0.0))
+            pts = [[a[0] + (b[0] - a[0]) * i / 20, a[1] + (b[1] - a[1]) * i / 20]
+                   for a, b in zip(p["corners"], p["corners"][1:] + p["corners"][:1]) for i in range(20)]
+            part = {"points": pts, "cx": p["cx"], "cy": p["cy"], "long": 1.0 if p.get("square") else ROUND_NOT}
+            if len(look["plates"]) == 1 and V.find_spot(look["off"], look["h"], part, V.turns_of(part)) is None:
+                return   # nothing on it tells: either way is as good
+        self._log("turned %s°, and not known which way round the part belongs: nothing moved", _f(angle))
+        raise PortalError(409, "camera: the part lies turned by %.0f degrees, and which way round it belongs is not taught: teach "
+                               "the part (again), or turn it by hand to less than %.0f degrees" % (abs(angle), UNKNOWN_WAY_DEG))
 
     def _field_over(self, st: Dict, look: Dict, a: Dict) -> Optional[float]:
         """How far the frame reaches out of the laser field with the alignment A (mm; below 0: inside)."""
@@ -2688,7 +2794,7 @@ class CameraStation:
                           _xy(outline["cx"], outline["cy"]))
                 if place_only and not g:
                     # The part type's outline is known: where the frame sits on it, in the taught outline's millimetres.
-                    lay = V.lay_over(known["ref"], part)
+                    lay = self._way_round(known["ref"], part, V.lay_over(known["ref"], part), off, h)
                     grown = part["area_mm2"] / max(known["ref"]["area_mm2"], 1e-6)
                     self._tell(fit_mm=lay["rms_mm"], area_share=grown, turned=lay["angle"])
                     self._log("laid over part %s's outline: %s mm apart, %d%% of its area, turned %s°", pt,
@@ -2697,6 +2803,9 @@ class CameraStation:
                         raise PortalError(409, "camera: what lies in the field does not look like part %s (outlines %.1f "
                                                "mm apart, %d %% of its area): is it the right part, the same side up?"
                                           % (pt, lay["rms_mm"], round(grown * 100)))
+                    if lay.get("way") == "unclear":
+                        raise PortalError(409, "camera: the hole, mark or corner that tells which way round the part lies is not "
+                                               "clearly seen: move or turn the part a little")
                     fx, fy = V.rotate(outline["cx"] - lay["tx"], outline["cy"] - lay["ty"], -lay["angle"])
                     target = {"f": [r(fx), r(fy)], "a": r((a - lay["angle"] + 180.0) % 360.0 - 180.0)}
                 elif g:
@@ -2711,11 +2820,12 @@ class CameraStation:
                     target = {"kind": "shape",
                               "ref": {"points": [[round(float(x), 2), round(float(y), 2)] for x, y in part["points"]],
                                       **{k: r(part[k]) for k in ("cx", "cy", "axis", "long", "area_mm2")},
-                                      **({"plate": part["plate"]} if part.get("plate") else {})},
+                                      **({"plate": part["plate"]} if part.get("plate") else {}), **self._spot_of(part, off, h)},
                               "f": [r(outline["cx"]), r(outline["cy"])],
                               "a": r(a),
-                              "turns": self._turns_seen(part),
                               "clipped": part["clipped"]}
+                    ref = target["ref"]
+                    target["turns"] = "any" if ref["spot"] or ref.get("one_way") else self._turns_seen(part)
                 target["pose"] = [r(outline["cx"]), r(outline["cy"]), r(a)]
             else:
                 look = self._prepare(st, as_plate=True)
@@ -2738,7 +2848,7 @@ class CameraStation:
             if not place_only:
                 # The part itself, for every template of its part type: those taught on it before keep their places.
                 taught = dict({k: target[k] for k in PART_KEYS if k in target}, **stamp)
-                self._keep_places(pt, known, taught, part, t["name"], user)
+                self._keep_places(pt, known, taught, part, off, h, t["name"], user)
                 self._put("part:" + pt, taught, user, note="part %s taught with template %s" % (pt, t["name"]))
             target = dict({k: v for k, v in target.items() if k not in PART_KEYS}, part=pt)
         self._put("target:" + t["name"], target, user)
@@ -2751,7 +2861,7 @@ class CameraStation:
         return {"template": t["name"], "part_type": target.get("part"), "target": brief,
                 "place_only": place_only, "alike": self._alike(t["name"], part, pt) if part is not None and not place_only else []}
 
-    def _keep_places(self, pt: str, known: Optional[Dict], taught: Dict, part: Dict, template_name: str,
+    def _keep_places(self, pt: str, known: Optional[Dict], taught: Dict, part: Dict, off, h, template_name: str,
                      user: Optional[Dict]) -> None:
         """The part type PT is taught anew (TAUGHT, from PART): the other templates on it keep where their
         layout sits on the part. Their places are in the old outline's millimetres: moved to the new one's.
@@ -2761,9 +2871,9 @@ class CameraStation:
         V = self._vision()
         lay = None
         if known["kind"] == taught["kind"] == "shape":
-            lay = V.lay_over(known["ref"], part)
+            lay = self._way_round(known["ref"], part, V.lay_over(known["ref"], part), off, h)
             grown = part["area_mm2"] / max(known["ref"]["area_mm2"], 1e-6)
-            if lay["rms_mm"] > SHAPE_MAX_RMS_MM or not SHAPE_AREA[0] <= grown <= SHAPE_AREA[1]:
+            if lay.get("way") == "unclear" or lay["rms_mm"] > SHAPE_MAX_RMS_MM or not SHAPE_AREA[0] <= grown <= SHAPE_AREA[1]:
                 lay = None
         same = known["kind"] == taught["kind"] == "handle" or lay is not None
         for name in self._part_templates(pt):

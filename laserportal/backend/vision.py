@@ -361,6 +361,9 @@ def norm180(deg: float) -> float:
     return 90.0 if d == -90.0 else d
 
 
+TURN_LEAN = 2.5           # a part that looks the same turned, put in just across: always turned the same way (anticlockwise)
+
+
 def nearest_turn(angle: float, to: float, period: float) -> float:
     """ANGLE plus a multiple of PERIOD degrees, the one nearest TO (a rectangle looks the same every
     180 degrees, a square every 90)."""
@@ -401,8 +404,9 @@ def fit_frame(on_frames: Sequence[np.ndarray], off_frame: np.ndarray, h: np.ndar
     ANGLE are known, so a rectangle of four lit lines like that is looked for. The same as
     find_outline() in field mm, or None when no such rectangle stands out (three sides will do)."""
     rise = red_rise(on_frames, off_frame)
-    masks = [red_mask(rise), _redder(on_frames, off_frame)]   # by the red alone, and by how much redder it is than grey
-    for mask in masks:
+    # By the red alone; only when that shows no frame, by how much redder it is than grey.
+    for lit in (lambda: red_mask(rise), lambda: _redder(on_frames, off_frame)):
+        mask = lit()
         found = _frame_in_mask(mask, h, size, angle)
         if found:
             return dict(found, pixels=int(np.count_nonzero(mask)), peak=int(rise.max()))
@@ -719,22 +723,28 @@ def fit_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], fie
     fine = laid(EDGE_PX_PER_MM)
     k, n = fine[:2]
     m = int(round((max(pw, ph) * EDGE_SCALES[-1] + 16.0) * k))   # around one plate
-    ys, xs = np.mgrid[0:m, 0:m]
+    lo, hi = int(m / 2 - 4 * k), int(m / 2 + 4 * k) + 2   # its middle is looked for only here
+    ys, xs = np.mgrid[lo:hi, lo:hi]
     near = np.hypot(xs - m / 2, ys - m / 2) <= 4 * k
+
+    def middle(c, half):   # pair() of upright sides, where the plate's middle may be
+        p, q = c[lo:hi, lo - half:hi - half], c[lo:hi, lo + half:hi + half]
+        return p + q, np.minimum(p, q)
 
     def closely(i, a0, x0, y0):   # the clearest rectangle of about that size at this place in picture I
         best = None
         for a in (a0 + d for d in (-1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5)):
             e = edges(fine, a, x0, y0, m, i=i)
-            u, v = sides(e[0], ph, k), sides(e[1], pw, k).T
-            us, vs = [(f, *pair(u, int(round(pw * f * k / 2)), 1)) for f in EDGE_SCALES], [(f, *pair(v, int(round(ph * f * k / 2)), 0)) for f in EDGE_SCALES]
+            u, v = sides(e[0], ph, k), sides(e[1], pw, k)
+            us = [(f, *middle(u, int(round(pw * f * k / 2)))) for f in EDGE_SCALES]
+            vs = [(f, *(g.T for g in middle(v, int(round(ph * f * k / 2))))) for f in EDGE_SCALES]
             for fw, usum, umin in us:
                 for fh, vsum, vmin in vs:
                     mean, least = (usum + vsum) / 4, np.minimum(umin, vmin)
                     _lo, top, _at, (x, y) = cv2.minMaxLoc(np.where(near, mean + least, -9.0))
                     top -= 0.5 * (abs(fw - 1) + abs(fh - 1))   # alike: the nearer size
                     if best is None or top > best[0]:
-                        dx, dy = rotate((x - m / 2) / k, (y - m / 2) / k, a)
+                        dx, dy = rotate((x + lo - m / 2) / k, (y + lo - m / 2) / k, a)
                         best = (top, float(mean[y, x]), float(least[y, x]), a, pw * fw, ph * fh, x0 + dx, y0 + dy)
         return best
 
@@ -850,7 +860,7 @@ def correction(outline: Dict, plate: Dict, commanded_angle: float, target: Optio
     # that is nearest the taught angle, for the angle and the offset alike. Else, with a target near
     # +-period/2, a little noise flips the side and the part looks almost half a period off.
     period = 90.0 if plate.get("square") else 180.0
-    pa = nearest_turn(now["plate_angle"], now["outline_angle"] - target["angle"], period)
+    pa = nearest_turn(now["plate_angle"], now["outline_angle"] - target["angle"] + TURN_LEAN, period)
     wx, wy = rotate(target["ox"], target["oy"], pa)
     dx, dy = plate["cx"] + wx - outline["cx"], plate["cy"] + wy - outline["cy"]
     da = target["angle"] - (now["outline_angle"] - pa)
@@ -882,8 +892,7 @@ def seen_area(frame: np.ndarray, h: np.ndarray, flat: np.ndarray, back: np.ndarr
     to_pic = np.linalg.inv(np.asarray(h, dtype=np.float64)) @ back
     seen = cv2.warpPerspective(np.ones(frame.shape[:2], np.uint8), np.linalg.inv(to_pic), (ww, hh), flags=cv2.INTER_NEAREST)
     # Beyond the camera's horizon the sum turns over and would show the picture a second time.
-    xs, ys = np.meshgrid(np.arange(ww), np.arange(hh))
-    w = to_pic[2, 0] * xs + to_pic[2, 1] * ys + to_pic[2, 2]
+    w = to_pic[2, 0] * np.arange(ww)[None, :] + to_pic[2, 1] * np.arange(hh)[:, None] + to_pic[2, 2]
     seen[w * w[hh // 2, ww // 2] <= 0] = 0
     return seen
 
@@ -968,9 +977,20 @@ def _sharpened(part: np.ndarray, bright: np.ndarray, colour: np.ndarray) -> np.n
     """The part's mask with its edge half-way between part and table, not where the first difference
     shows: that is off by the blur and takes the part's shadow in. By colour where the part has another
     colour than the table (a shadow has none), else by brightness; unchanged where neither shows it whole."""
+    # Only around the part, as far as the blur below reaches: the picture laid flat is many times larger.
+    x, y, w, hh = cv2.boundingRect(part)
+    reach = int(4 * LOCAL_MM * PLATE_PX_PER_MM) + 12
+    here = np.s_[max(0, y - reach):y + hh + reach, max(0, x - reach):x + w + reach]
+    whole, part, bright, colour = part, part[here], bright[here], colour[here]
+
+    def back(mask):
+        out = np.zeros_like(whole)
+        out[here] = mask
+        return out
+
     inner = cv2.erode(part, np.ones((9, 9), np.uint8)) > 0
     if not inner.any():
-        return part
+        return whole
     around = cv2.dilate(part, np.ones((5, 5), np.uint8)) > 0
     level = float(np.median(bright[inner]))
     # How coloured the part is hereabouts: metal mirrors, one end may be much paler than the other.
@@ -992,8 +1012,8 @@ def _sharpened(part: np.ndarray, bright: np.ndarray, colour: np.ndarray) -> np.n
             continue
         k = 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
         if stats[k, cv2.CC_STAT_AREA] >= 0.8 * int(part.sum()):
-            return (labels == k).astype(np.uint8)
-    return part
+            return back(labels == k)
+    return whole
 
 
 def _round_hole(contour: np.ndarray, back: np.ndarray) -> Optional[Dict]:
@@ -1495,6 +1515,16 @@ def _fit_outlines(ref: np.ndarray, cur: np.ndarray, deg: float, shift: np.ndarra
     return deg, shift, err
 
 
+CORNER_CLEAR_MM = 0.8     # the outline's worst place (CORNER_SHARE of it) this much further off: not the same turned
+
+
+def _corner_off(ref: np.ndarray, cur: np.ndarray, deg: float, shift: np.ndarray) -> float:
+    """How far apart (mm) two outlines are where they are furthest: a corner that only one of them has."""
+    d = np.linalg.norm(_turned(ref, deg, shift)[:, None, :] - cur[None, :, :], axis=2)
+    return max(float(np.sort(x)[-max(3, int(round(CORNER_SHARE * len(x)))):].mean()) for x in (d.min(axis=0), d.min(axis=1)))
+
+
+CORNER_SHARE = 0.02
 PLATE_WHOLE = 0.03        # an outline is all of a plate already when its sides are this near to the plate's ...
 PLATE_WHOLE_FILL = 0.97   # ... and it fills this much of its rectangle
 PLATE_SIDES = 0.55        # its four edges must be this clear on average (real pictures: plates from 0.67 on, slots and
@@ -1534,7 +1564,7 @@ def lay_over(ref: Dict, cur: Dict) -> Dict:
     """Where the part seen (CUR) lies against the taught one (REF), both from part_outline():
     {"angle" (degrees), "tx", "ty" (mm)}: a taught point p is now at turn(p, angle) + (tx, ty).
     "rms_mm": how well the outlines fit; "turn_unsure": turned the other way round it would fit as
-    well (a symmetric part: the turn nearest the taught position was taken).
+    well (a symmetric part: the turn nearest the taught position was taken); "ways": all turns it fits in.
     """
     rp, cp = np.asarray(ref["points"], dtype=np.float64), np.asarray(cur["points"], dtype=np.float64)
     rc, cc = np.array([ref["cx"], ref["cy"]]), np.array([cur["cx"], cur["cy"]])
@@ -1548,13 +1578,108 @@ def lay_over(ref: Dict, cur: Dict) -> Dict:
         shift = cc - _turned(rc[None, :], deg, (0.0, 0.0))[0]   # centre on centre
         d, t, e = _fit_outlines(rp, cp, deg, shift)
         d = (d + 180.0) % 360.0 - 180.0
-        fits.append((e, abs(d), d, t))
+        fits.append((e, _corner_off(rp, cp, d, t), d, t))
     best = min(f[0] for f in fits)
-    # Symmetric shapes fit several ways: take the turn nearest to how the part was taught.
+    # Symmetric shapes fit several ways: take the turn nearest to how the part was taught (TURN_LEAN: just
+    # across, a little noise must not decide which way round it is marked).
     same = [f for f in fits if f[0] <= best * 1.5 + 0.1]
-    e, _a, d, t = min(same, key=lambda f: f[1])
+    # A corner cut off hardly counts in the whole outline, but it is far off where it is: that says the way round too.
+    corner = min(f[1] for f in same)
+    same = [f for f in same if f[1] <= corner * 1.5 + CORNER_CLEAR_MM]
+    e, _a, d, t = min(same, key=lambda f: abs(f[2] - TURN_LEAN))
     return {"angle": float(d), "tx": float(t[0]), "ty": float(t[1]), "rms_mm": float(e),
-            "turn_unsure": len({round(f[2] / 5.0) for f in same}) > 1}
+            "turn_unsure": len({round(f[2] / 5.0) for f in same}) > 1,
+            "ways": [{"angle": float(f[2]), "tx": float(f[3][0]), "ty": float(f[3][1]), "rms_mm": float(f[0])} for f in same]}
+
+
+# ------------------------------------------------------------------------------ which way round
+
+# A plate looks the same turned by 180 degrees, but for a bore hole, a stamp or another small mark on it: a round
+# spot unlike the metal around it. The clearest one is kept with the taught part and looked for in both turns.
+SPOT_PX_PER_MM = 6.0
+SPOT_RADII = (1.0, 1.8, 3.0)   # mm: sizes of spots; around each a ring from 2.2 to 3 times as far says what it differs from
+SPOT_MIN = 28.0           # a spot differs from its ring by this at least (Lab, 0..255) ...
+SPOT_CLEAR = 6.0          # ... and by this many times what the part's surface does itself
+SPOT_NEAR_MM = 1.5        # it is looked for this far around its place
+POINTER_LIGHT, POINTER_RED = 180, 40   # the red light's dot on a part: this bright, and this much redder than grey
+SPOT_TWICE = 1.8          # it shows this many times as clearly as the same place in any other turn, and ...
+SPOT_LIKE = 0.35          # ... with at least this share of how clearly it was taught
+
+
+def _spots(frame: np.ndarray, h: np.ndarray, x: float, y: float, half: float, r: float) -> np.ndarray:
+    """How a disc of radius R (mm) differs from the ring around it (Lab), for each place of the square around X, Y
+    (mm) with HALF its side: SPOT_PX_PER_MM pixels per mm, y up. 0 where the laser's red pointer shines."""
+    k, m = SPOT_PX_PER_MM, half + 3.0 * r + 0.5
+    n = 2 * int(round(m * k)) + 1
+    to = np.array([[k, 0, n // 2 - k * x], [0, k, n // 2 - k * y], [0, 0, 1]], dtype=np.float64) @ np.asarray(h, dtype=np.float64)
+    flat = cv2.warpPerspective(frame, to, (n, n), borderMode=cv2.BORDER_REPLICATE)
+    lab = cv2.cvtColor(flat, cv2.COLOR_BGR2LAB).astype(np.float32)
+    q = int(math.ceil(3.0 * r * k))
+    far = np.hypot(*np.mgrid[-q:q + 1, -q:q + 1]) / k
+    disc, ring = ((w / w.sum()).astype(np.float32) for w in ((far <= r).astype(np.float64), ((far >= 2.2 * r) & (far <= 3.0 * r)).astype(np.float64)))
+    d = cv2.filter2D(lab, cv2.CV_32F, disc - ring)
+    red = flat[:, :, 2].astype(np.int16)
+    red = ((red >= POINTER_LIGHT) & (red - flat[:, :, :2].max(axis=2) >= POINTER_RED)).astype(np.uint8)
+    if red.any():   # bright red, with all that it reaches (its middle may be white)
+        d[cv2.dilate(red, (far <= 3.0 * r).astype(np.uint8)) > 0] = 0
+    c = int(round(half * k))
+    return d[n // 2 - c:n // 2 + c + 1, n // 2 - c:n // 2 + c + 1]
+
+
+def _spot_at(frame: np.ndarray, h: np.ndarray, spot: Dict, lay: Dict) -> float:
+    """How clearly the taught SPOT shows where it lies with the part laid as LAY says (its own kind of difference)."""
+    x, y = rotate(spot["x"], spot["y"], lay["angle"])
+    d = _spots(frame, h, x + lay["tx"], y + lay["ty"], SPOT_NEAR_MM, spot["r"])
+    return float((d @ np.asarray(spot["way"], dtype=np.float32)).max())
+
+
+def turns_of(part: Dict) -> List[Dict]:
+    """The turns about its middle in which a part of an even outline may look the same (as lay_over()'s "ways")."""
+    out = []
+    for deg in ((0.0, 180.0) if part["long"] >= ROUND_BELOW else (0.0, 90.0, 180.0, 270.0)):
+        x, y = rotate(part["cx"], part["cy"], deg)
+        out.append({"angle": deg, "tx": part["cx"] - x, "ty": part["cy"] - y})
+    return out
+
+
+def find_spot(frame: np.ndarray, h: np.ndarray, part: Dict, ways: Sequence[Dict]) -> Optional[Dict]:
+    """The small mark that tells how a part lies that looks the same turned: {"x", "y" (mm, as it lies), "r",
+    "way": the direction it differs in (Lab), "size": by how much}, or None. WAYS: the turns its outline fits in."""
+    pts = np.asarray(part["points"], dtype=np.float64)
+    (x0, y0), (x1, y1) = pts.min(axis=0), pts.max(axis=0)
+    cx, cy, half = (x0 + x1) / 2, (y0 + y1) / 2, max(x1 - x0, y1 - y0) / 2
+    best = None
+    for r in SPOT_RADII:
+        d = _spots(frame, h, cx, cy, half, r)
+        c, inside = d.shape[0] // 2, np.zeros(d.shape[:2], np.uint8)
+        cv2.fillPoly(inside, [np.rint((pts - (cx, cy)) * SPOT_PX_PER_MM + c).astype(np.int32)], 1)
+        inside = cv2.copyMakeBorder(inside, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+        clear = cv2.distanceTransform(inside, cv2.DIST_L2, 5)[1:-1, 1:-1] >= (3.0 * r + 0.3) * SPOT_PX_PER_MM
+        size = np.linalg.norm(d, axis=2)
+        if clear.sum() < 100:
+            continue
+        least = max(SPOT_MIN, SPOT_CLEAR * float(np.median(size[clear])))
+        size = np.where(clear, size, 0).astype(np.float32)
+        for _ in range(6):
+            _lo, top, _at, (i, j) = cv2.minMaxLoc(size)
+            if top < least:
+                break
+            spot = {"x": cx + (i - c) / SPOT_PX_PER_MM, "y": cy + (j - c) / SPOT_PX_PER_MM, "r": r,
+                    "way": [float(v) / top for v in d[j, i]], "size": float(top)}
+            other = max([_spot_at(frame, h, spot, w) for w in ways if abs((w["angle"] + 180) % 360 - 180) > 5] or [0.0])
+            if top >= SPOT_TWICE * max(other, 0.0) and (best is None or top > best["size"]):
+                best = spot
+            cv2.circle(size, (i, j), int(3 * r * SPOT_PX_PER_MM), 0, -1)
+    return best
+
+
+def way_round(frame: np.ndarray, h: np.ndarray, spot: Dict, ways: Sequence[Dict]) -> Tuple[Optional[Dict], List[float]]:
+    """Which of the turns WAYS the part lies in, by its taught SPOT (None: it does not show clearly in one of
+    them only), and how clearly it shows in each, as a share of how it was taught."""
+    shows = [_spot_at(frame, h, spot, w) / spot["size"] for w in ways]
+    k = int(np.argmax(shows))
+    sure = shows[k] >= SPOT_LIKE and all(shows[k] >= SPOT_TWICE * s for i, s in enumerate(shows) if i != k)
+    return (ways[k] if sure else None), [round(s, 2) for s in shows]
 
 
 # ------------------------------------------------------------------------------ has the camera moved?
@@ -1570,12 +1695,12 @@ SHIFT_TEXTURE_MIN = 2.5   # a patch plainer than this (grey levels, standard dev
 
 def turned_over(part: Dict) -> Dict:
     """How a part compares with itself turned by 180 degrees: {"rms_mm": how far the outlines stay
-    apart, "round": no direction at all}."""
+    apart, "corner_mm": where they are furthest apart, "round": no direction at all}."""
     pts = np.asarray(part["points"], dtype=np.float64)
     far = np.hypot(*(pts - pts.mean(axis=0)).T)
     c = np.array([part["cx"], part["cy"]])
-    _d, _t, e = _fit_outlines(pts, pts, 180.0, c - _turned(c[None, :], 180.0, (0.0, 0.0))[0])
-    return {"rms_mm": float(e), "round": bool(far.max() < 1.1 * far.min())}
+    d, t, e = _fit_outlines(pts, pts, 180.0, c - _turned(c[None, :], 180.0, (0.0, 0.0))[0])
+    return {"rms_mm": float(e), "corner_mm": _corner_off(pts, pts, d, t), "round": bool(far.max() < 1.1 * far.min())}
 
 
 def picture_shift(reference: np.ndarray, frame: np.ndarray) -> Dict:

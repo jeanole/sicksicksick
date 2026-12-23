@@ -639,6 +639,16 @@ parts at a desk, the laser simulated; not on the machine.
   MJPG means about one large picture per second. A change of the resolution still needs a new calibration.
 - **Camera resolution as a choice** (0.8.46): one list in the settings instead of `width` and `height` as numbers;
   *Other …* still takes any size.
+- **Picture format to choose** (0.8.47): `camera.format` MJPG (compressed, fast) or YUY2 (not compressed, 1 or 2 large
+  pictures per second). The live view, the log and the kept pictures' numbers tell which one was in use, and
+  where the time went.
+- **Where the time goes** (0.8.47): the log and the JSON next to the pictures (`seconds.laps`, `seconds.red_pass`) list
+  every step of an alignment with its time and how long the laser takes to draw the frame once. The red light is switched
+  on while the part is still being looked for, so its first pass costs no waiting.
+- **Autofocus to choose** (0.8.47): `camera.autofocus` calibration (once, then locked) or measurement (anew before each).
+- **A plate may lie any way round** (0.8.47): no more limit of 45°. A hole, a mark or a cut-off corner tells which end is
+  up (before, a plate put in upside down was marked upside down); not seen clearly, it is refused. A plate without any
+  fits either way. Parts taught before must be taught again for this. Finding a part takes about half the computing.
 - **Library of detections** (0.8.42): every aligning, measuring, teaching, checking and *Teil erkennen* is
   kept, the good ones as well as the failed, with its picture (part green, red-light frame red, where the
   frame belongs dashed yellow) and all its numbers next to their limits. *Vorlagen → Eingelernte Teile →
@@ -653,7 +663,9 @@ parts at a desk, the laser simulated; not on the machine.
   answers are kept with the taught part. Step 3 is no condition for marking.
   From then on the camera finds every part of that template by its outline and puts the frame where
   it sat on the taught one. A part that looks the same turned round (pipe, ring) is read in the turn
-  nearest to the taught position, at most 45° from it; one that fits one way only may lie any way round.
+  nearest to the taught position: put in just across, always turned the same way (anticlockwise). Any part may
+  lie any way round. Where the outline looks the same turned, a hole, a mark or a cut-off corner tells which end is
+  up; it is found while teaching. A part without any is marked in whichever turn is nearest.
   Without teaching, the camera looks for a plate of the template's size.
 - **One part, several templates** (0.8.34): a part is taught once per **part type** (the job's part
   type), not per template. The outline or handle is kept as `part:<part type>`; each template keeps only
@@ -690,8 +702,8 @@ parts at a desk, the laser simulated; not on the machine.
 - **Alignment and focus are separate.** Aligning does not change or need the height; the focus check
   does not touch the alignment. A camera on the laser head (`mount: "head"`) is only as calibrated
   when the head is at focus height: **focus first, then align**; a fixed camera does not care. When
-  the focus was taught, the *Ausrichten* window adds a yellow note to a measurement taken out of focus
-  (*Achtung, nicht im Fokus: Kopf 2,4 mm ▲ hoch*), and with the camera on the head a part that is not
+  the focus was taught, the *Ausrichten* window adds one small grey line to a measurement taken out of focus
+  (*Hinweis zum Fokus: Kopf 2,4 mm ▲ hoch*), and with the camera on the head a part that is not
   found then names the focus as a likely reason. It is a note: the layout is aligned all the same, and
   without focus teaching nothing is said.
 - Limits for now: one part per run; the part needs contrast to the table (or, with an empty field, to
@@ -768,7 +780,7 @@ afterwards:
 | Or from a printed sheet of markers and the red light's frame on it; printed too small: refused | `CameraStation._calibrate_printed_body`, `backend/camera_sheet.py`, agent `Controller.preview_box` |
 | The red light shows where the calibration burns or where the sheet goes, before anything happens | `CameraStation.show_box`, `POST /api/camera/calibrate/light` |
 | Frame and part compared in one picture; moved, then measured again | `CameraStation.auto_align`, `vision.correction` |
-| A part beyond the alignment's limits: refused, nothing moved; further than 45° only when the part shows which way round it lies | `CameraStation.auto_align` |
+| A part beyond the alignment's limits: refused, nothing moved; it may lie turned by any angle | `CameraStation.auto_align` |
 | A handle beside an arm: table and part told apart by the table's grain, whatever the light does; only the taught width and bore hole count | `vision.handle_like`, `CameraStation._handle_in` |
 | Only the station moves the layout; calibrating is for admins; looking is for everyone signed in | `backend/app.py` (`/api/camera/*`) |
 | A part of any shape: what differs from the empty field, laid over the taught outline; another part is refused | `vision.part_outline`, `vision.lay_over`, `CameraStation._prepare` |

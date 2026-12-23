@@ -322,6 +322,7 @@ class Controller:
         self._preview_box: Optional[List[float]] = None
         self._box_restore: Optional[Callable] = None   # puts the loaded job back into the DLL afterwards
         self._preview_shown: Optional[Dict] = None
+        self._preview_pass_s: Optional[float] = None   # how long the last whole pass took
 
         self.worker = Worker()
         self._lock = threading.RLock()
@@ -1155,7 +1156,7 @@ class Controller:
             "layout_supported": getattr(self.driver, "layout_supported", False),
             "red_light_modes": list(getattr(self.driver, "red_light_modes", ("frame",))),
             "entity_supported": bool(getattr(self.driver, "entity_supported", False)),
-            "preview": {"mode": self._preview_mode, "entity": self._preview_entity,
+            "preview": {"mode": self._preview_mode, "entity": self._preview_entity, "pass_s": self._preview_pass_s,
                         "box": list(self._preview_box) if self._preview_box and self.state == S.PREVIEW else None,
                         "drawing": dict(self._preview_drawing) if self._preview_drawing and self.state == S.PREVIEW else None,
                         "shown": dict(self._preview_shown) if self._preview_shown and self.state == S.PREVIEW else None},
@@ -2267,7 +2268,7 @@ class Controller:
                     shows = {"align": dict(job.align) if job is not None else None,
                              "mode": self._preview_mode, "entity": self._preview_entity, "pass": passes + 1}
                     self._preview_drawing = shows
-                    whole = True
+                    whole, t0 = True, time.monotonic()
                     for sl in (job.slots if job is not None and job.transformed else [None]):
                         if self._preview_stop.is_set():
                             whole = False
@@ -2289,6 +2290,7 @@ class Controller:
                             pass
                     if whole and not self._preview_stop.is_set():   # a pass cut short by the stop is no whole one
                         passes += 1
+                        self._preview_pass_s = round(time.monotonic() - t0, 3)
                         self._preview_shown = shows
             finally:
                 if moved:

@@ -342,13 +342,118 @@ def test_a_handle_may_point_any_way(fixed_env, cx, cy, angle):
     assert math.hypot(got[0] - want[0], got[1] - want[1]) < 0.8 and abs(turn) < 0.8, (want, got)
 
 
-def test_a_plate_is_still_not_turned_further_than_45_degrees(fixed_env):
+@pytest.mark.parametrize("taught", [False, True])
+@pytest.mark.parametrize("angle", [70, 89, 91, -89, -130, 180])
+def test_a_plate_may_lie_any_way_round(fixed_env, angle, taught):
+    """It looks the same turned by 180 degrees: the nearest turn; just across always the same one."""
     c = login(fixed_env["client"])
+    sc = fixed_env["scene"]
     load_first(fixed_env, c)
     assert calibrated(c)
-    fixed_env["scene"].place_plate(50.0, 20.0, cx=0, cy=0, angle=70)
+    if taught:
+        sc.part_in = False
+        assert c.post("/api/camera/empty").status_code == 200
+        sc.part_in = True
+        sc.place_plate(50.0, 20.0, cx=0, cy=0, angle=0)
+        assert c.post("/api/camera/teach", json={"shape": True}).status_code == 200
+    sc.place_plate(50.0, 20.0, cx=6, cy=-4, angle=angle)
     r = c.post("/api/camera/auto-align")
-    assert r.status_code == 409 and "45 degrees" in r.text, r.text
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    a = fixed_env["ctl"].status()["job"]["align"]
+    want = (angle + 87.5) % 180 - 87.5
+    assert abs(a["angle"] - want) < 1.0 and math.hypot(a["dx"] - 6, a["dy"] + 4) < 0.8, a
+
+
+BLANK = [[-25, -12], [25, -12], [25, 12], [-25, 12]]
+
+
+@pytest.mark.parametrize("shape,holes", [(BLANK, [(20, 7, 3.4)]), (BLANK[:2] + [[25, 5], [18, 12]] + BLANK[3:], [])],
+                         ids=["hole", "corner"])
+def test_a_hole_or_a_cut_corner_tells_which_way_round_a_plate_lies(fixed_env, shape, holes):
+    c = login(fixed_env["client"])
+    sc = fixed_env["scene"]
+    sc.focus_lights = False
+    load_first(fixed_env, c)
+    assert calibrated(c)
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    sc.place_part(shape, 0, 0, 0, holes)
+    assert c.post("/api/camera/teach", json={"shape": True}).status_code == 200
+    assert fixed_env["station"].target("tag")["turns"] == "any"
+    for angle in (10, -170, 95, -85):
+        sc.place_part(shape, 4, -3, angle, holes)
+        r = c.post("/api/camera/auto-align")
+        assert r.status_code == 200 and r.json()["ok"], (angle, r.text)
+        a = fixed_env["ctl"].status()["job"]["align"]["angle"]
+        assert abs((a - angle + 180) % 360 - 180) < 1.0, (angle, a)
+    if holes:   # the hole covered: not guessed
+        before = fixed_env["ctl"].status()["job"]["align"]
+        sc.place_part(shape, 4, -3, 20)
+        r = c.post("/api/camera/auto-align")
+        assert r.status_code == 409 and "which way round" in r.json()["error"], r.text
+        assert fixed_env["ctl"].status()["job"]["align"] == before
+
+
+def test_taught_before_the_hole_counted_a_plate_is_not_turned_far(fixed_env):
+    c = login(fixed_env["client"])
+    sc, st = fixed_env["scene"], fixed_env["station"]
+    sc.focus_lights = False
+    load_first(fixed_env, c)
+    assert calibrated(c)
+    sc.part_in = False
+    assert c.post("/api/camera/empty").status_code == 200
+    sc.place_part(BLANK, 0, 0, 0)
+    assert c.post("/api/camera/teach", json={"shape": True}).status_code == 200
+    for key in ("part:TAG", "target:tag"):
+        v = st._get(key)
+        if v and "ref" in v:
+            assert v["ref"]["spot"] is None   # nothing on it
+            st._put(key, dict(v, ref={k: x for k, x in v["ref"].items() if k != "spot"}), None)
+    sc.place_part(BLANK, 0, 0, 70)
+    r = c.post("/api/camera/auto-align")
+    assert r.status_code == 409 and "is not taught: teach" in r.json()["error"], r.text
+    sc.place_part(BLANK, 0, 0, 30)
+    assert c.post("/api/camera/auto-align").json()["ok"]
+
+
+def test_the_lens_may_focus_before_each_measurement(fixed_env, monkeypatch):
+    """camera.autofocus measurement: once per measurement, with the red light off; else only for the calibration."""
+    c = login(fixed_env["client"])
+    st, ctl = fixed_env["station"], fixed_env["ctl"]
+    load_first(fixed_env, c)
+    asked = []
+    monkeypatch.setattr(st.camera, "focus_lens", lambda *a: asked.append(ctl.status()["state"]) or None)
+    assert calibrated(c)
+    n = len(asked)
+    fixed_env["scene"].place_plate(50.0, 20.0, cx=4, cy=2, angle=6)
+    assert c.post("/api/camera/auto-align").json()["ok"] and len(asked) == n
+    st.focuses = "measurement"
+    assert c.post("/api/camera/auto-align").json()["ok"] and asked[n:] == ["Loaded"]
+
+
+def test_the_log_tells_where_the_time_goes(fixed_env, monkeypatch, caplog):
+    c = login(fixed_env["client"])
+    st, ctl = fixed_env["station"], fixed_env["ctl"]
+    load_first(fixed_env, c)
+    assert calibrated(c)
+    kept, seen = [], []
+    monkeypatch.setattr(st, "_keep", lambda act: kept.append(act) or None)
+    real = st._find_part
+    monkeypatch.setattr(st, "_find_part", lambda *a: seen.append(ctl.status()["state"]) or real(*a))
+    fixed_env["scene"].place_plate(50.0, 20.0, cx=4, cy=2, angle=6)
+    with caplog.at_level("INFO"):
+        assert c.post("/api/camera/auto-align").json()["ok"]
+    assert seen == ["Preview"]   # the red light draws while the part is looked for
+    s = kept[-1]["seconds"]
+    names = [w for w, _s in s["laps"]]
+    assert names[:2] == ["picture without red light", "find the part"] and names.count("move the frame") >= 1
+    assert names.count("measure the frame") == names.count("move the frame") + 1
+    assert abs(sum(x for _w, x in s["laps"]) - s["all"]) < 0.1 and s["red_pass"] > 0
+    assert "where the time went: picture without red light" in caplog.text
+    # Not found: off again, as it was before.
+    ctl.preview_stop()
+    fixed_env["scene"].part_in = False
+    assert c.post("/api/camera/auto-align").status_code == 409 and ctl.status()["state"] == "Loaded"
 
 
 def with_arm(env, monkeypatch, gone_after_s):

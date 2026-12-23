@@ -45,14 +45,15 @@ def build_camera(cfg: PortalConfig, portal: Portal, scene=None, picture_dir: Opt
     c = dict(cfg.camera or {})
     cam = Camera(source=c.get("source", "off"), device=c.get("device", 0), width=c.get("width", 3264),
                  height=c.get("height", 2448), fps=c.get("fps", 15), rotate=c.get("rotate", 0),
-                 mirror=c.get("mirror", False), exposure=c.get("exposure"), scene=scene)
+                 mirror=c.get("mirror", False), exposure=c.get("exposure"), scene=scene,
+                 fmt=c.get("format", "MJPG"))
     return CameraStation(portal, cam, settle_s=float(c.get("settle_ms", 600)) / 1000.0,
                          tol_mm=float(c.get("tolerance_mm", 0.15)), tol_deg=float(c.get("tolerance_deg", 0.2)),
                          focus_tol_mm=float(c.get("focus_tolerance_mm", 0.5)), mount=c.get("mount", "housing"),
                          picture_dir=picture_dir or os.path.join(os.path.dirname(os.path.abspath(cfg.template_dir)), "logs",
                                                                  "camera"),
                          keep_pictures=c.get("keep_pictures", "failures"),
-                         photo_after_mark=bool(c.get("photo_after_mark", True)))
+                         photo_after_mark=bool(c.get("photo_after_mark", True)), focus=c.get("autofocus", "calibration"))
 
 
 def cmd_serve(cfg: PortalConfig) -> None:

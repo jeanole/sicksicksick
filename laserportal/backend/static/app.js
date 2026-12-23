@@ -1076,7 +1076,9 @@ const DE_MESSAGES = [
   [/^camera: no part of the plate's size is seen in the field$/, "Kamera: im Feld ist kein Teil der Plattengröße zu sehen."],
   [/^camera: the camera does not see the red light$/, "Kamera: das Rotlicht ist im Bild nicht zu sehen."],
   [/^camera: the whole picture got brighter.*$/, "Kamera: das ganze Bild ist heller geworden: das Raumlicht hat sich geändert, oder die Tür hat sich bewegt. Noch einmal messen."],
-  [/^camera: the part lies too far off \(([\d.]+) mm, ([\d.]+) degrees needed; the limit is (\d+) mm, (\d+) degrees\).*$/, "Kamera: das Teil liegt zu weit weg (nötig wären $1 mm, $2°; möglich sind $3 mm, $4°): Teil zurechtrücken."],
+  [/^camera: the part lies too far off \(([\d.]+) mm needed; the limit is (\d+) mm\).*$/, "Kamera: das Teil liegt zu weit weg (nötig wären $1 mm, möglich sind $2 mm): Teil zurechtrücken."],
+  [/^camera: the hole, mark or corner that tells.*$/, "Kamera: das Loch (oder Zeichen, Ecke), an dem zu erkennen ist, wie herum das Teil liegt, ist nicht klar zu sehen. Teil etwas verschieben oder drehen, dann noch einmal."],
+  [/^camera: the part lies turned by (\d+) degrees, and which way round.*less than (\d+) degrees.*$/, "Kamera: das Teil liegt um $1° gedreht, und wie herum es gehört, ist nicht eingelernt. Teil (noch einmal) einlernen oder von Hand auf unter $2° drehen."],
   [/^camera: the red frame is not made out: (\d+) x (\d+) mm lit up, the layout is (\d+) x (\d+) mm.*$/, "Kamera: der Rotlicht-Rahmen ist nicht sicher zu erkennen: $1 × $2 mm leuchten, das Layout hat $3 × $4 mm. Spiegelt blankes Metall? Papier unterlegen oder abdecken, was glänzt, dann noch einmal."],
   [/^camera: only some of the part is made out \(the frame reaches (\d+) mm past.*$/, "Kamera: nur ein Stück des Teils ist zu erkennen (der Rahmen ragt $1 mm darüber hinaus). Das leere Feld neu aufnehmen, oder Papier unter das Teil legen (dann auch das leere Feld mit Papier). Bei einem Schild: seine Größe in der Vorlage eintragen (Schritt 4)."],
   [/^camera: there the frame would reach ([\d.]+) mm out of the laser field.*$/, "Kamera: dort würde der Rahmen $1 mm aus dem Laserfeld ragen: Teil zurechtrücken."],
@@ -2283,14 +2285,14 @@ Object.assign(T.de, {
   camOff: "Keine Kamera eingerichtet. Einstellungen → camera.source auf „usb“ stellen (USB-Kamera im Laserraum), dann neu starten.",
   camProblem: "Kamera nicht verfügbar: {e}",
   camAuto: "Automatisch ausrichten", camMeasure: "Nur messen", camTeach: "Lage auf dem Teil merken",
-  camAutoHint: "Die Kamera sucht das Teil und schiebt und dreht das Layout darauf. Das Rotlicht zeigt das Ergebnis. Die Höhe (Fokus) wird nicht verändert.",
-  camNoCal: "Kamera noch nicht eingemessen (Station → Kamera → Einmessen).", camNoCalOp: "Kamera noch nicht eingemessen, das macht ein Administrator. Bis dahin von Hand ausrichten.",
-  camCalOld: "Das Kamerabild hat eine andere Größe als beim Einmessen: neu einmessen (Station → Kamera).",
-  camOk: "Rahmen sitzt auf dem Teil ({mm} mm, {deg}° neben dem Soll).",
-  camOff2: "Rahmen liegt {mm} mm und {deg}° neben seinem Platz auf dem Teil.",
-  camNotConverged: "Nach {n} Schritten noch {mm} mm, {deg}° daneben: von Hand nachstellen oder noch einmal messen.",
-  camSteps: "Schritte: {n}.", camPart: "Teil: X {x} mm, Y {y} mm, {a}°", camOthers: "{n} weitere Teile dieser Größe im Feld: das nächste am Rahmen wurde genommen.",
-  camTaughtNote: "Soll: wie für diese Vorlage gemerkt.", camCentredNote: "Soll: Rahmen mittig und parallel auf dem Teil.",
+  camAutoHint: "Richtet das Layout am Teil aus. Fokus bleibt.",
+  camNoCal: "Kamera noch nicht eingemessen (Station → Kamera → Einmessen).", camNoCalOp: "Kamera nicht eingemessen (Administrator). Von Hand ausrichten.",
+  camCalOld: "Bildgröße geändert: neu einmessen (Station → Kamera).",
+  camOk: "✔ Rahmen sitzt ({mm} mm, {deg}°).",
+  camOff2: "Rahmen daneben: {mm} mm, {deg}°.",
+  camNotConverged: "Noch {mm} mm, {deg}° daneben: noch einmal oder von Hand.",
+  camSteps: "Schritte: {n}.", camPart: "Teil: X {x} mm, Y {y} mm, {a}°", camOthers: "{n} weitere gleiche Teile: das nächste genommen.",
+  
   camTeachAsk: "Sitzt der Rotlicht-Rahmen jetzt genau richtig auf dem Teil? Diese Lage wird für die Vorlage als Soll gemerkt: „Automatisch ausrichten“ legt den Rahmen künftig auf jedem Teil dieser Vorlage genau so hin.",
   camTaught: "Soll für Vorlage {t} gemerkt (X {x} mm, Y {y} mm, {a}° zur Teilmitte).",
   camLegend: "grün: Teil · gestrichelt: Soll des Rahmens · rot: Rahmen",
@@ -2323,10 +2325,8 @@ Object.assign(T.de, {
   camForget: "Einmessung löschen", camForgetAsk: "Die Einmessung löschen? Messen und automatisches Ausrichten gehen erst nach neuem Einmessen wieder.",
   camProbe: "Kameras suchen", camProbeNone: "Keine USB-Kamera gefunden.", camProbeList: "Gefunden (Nummer für camera.device):",
   camTol: "Toleranz: {mm} mm, {deg}°",
-  camHandleNote: "Soll: wie auf dem Griff eingelernt.",
-  camShapeNote: "Soll: wie mit diesem Teil eingelernt (Umriss).",
-  camFocusWarn: "Achtung, nicht im Fokus: {how}. Die Lage ist gemessen, aber die Markierung würde unscharf. Erst den Fokus einstellen (Fokus prüfen), dann noch einmal ausrichten.",
-  camTurnUnsure: "Das Teil sieht gedreht gleich aus: genommen wurde die Drehung, die der eingelernten Lage am nächsten ist.",
+  camFocusWarn: "Hinweis zum Fokus: {how}",
+  camTurnUnsure: "Drehung nicht eindeutig: nächste zur eingelernten genommen.",
   placeTitle: "Platzierung auf dem Teil", placeWait: "Hände aus dem Bild, die Kamera sucht das Teil …", placeGuide: "Teil wie gestrichelt einlegen, dann ausrichten.", placeThen: "Jetzt ausrichten.", placeUnchecked: "Berechnet aus der Ausrichtung, noch nicht mit dem Rotlicht gemessen.",
   placeOk: "Mit Rotlicht gemessen: {mm} mm / {deg}° neben dem Soll.", placeOff: "Nicht am Soll: {mm} mm / {deg}° daneben.",
   placeOver: "Das Layout steht {mm} mm über das Teil hinaus.", placeTurn: "Leserichtung der Texte nicht bekannt.",
@@ -2344,9 +2344,9 @@ Object.assign(T.de, {
   camWhichNone: "Keines der eingelernten Teile.", camWhichUnsure: "Nicht eindeutig: passt zu {a}.",
   camAlike: "Achtung: sieht aus wie das Teil von {a}.",
   camTeachBox: "Teil einlernen (Rohre, Behälter, runde Teile …)",
-  camTeachNeedsCal: "Erst die Kamera einmessen (Station → Kamera → Einmessen), dann geht es hier weiter. Rechteckige Schilder brauchen kein Einlernen: dafür reicht die Plattengröße.",
-  camTeachWhy: "Für Teile, die keine Platte mit bekannter Größe sind: einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Danach findet die Kamera jedes Teil dieser Vorlage an seinem Umriss. Vorher den Fokus einstellen: sitzt die Kamera am Laserkopf, ändert sich ihr Bild mit der Höhe.",
-  camTeachWhyFixed: "Für Teile, die keine Platte mit bekannter Größe sind: einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Danach findet die Kamera jedes Teil dieser Vorlage an seinem Umriss. Die Kamera ist fest: das leere Feld gilt für alle Vorlagen ohne eigenes (gleiche Vorrichtung), Platten werden ebenfalls daran gefunden.",
+  camTeachNeedsCal: "Erst einmessen (Station → Kamera → Einmessen).",
+  camTeachWhy: "Einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Vorher Fokus einstellen.",
+  camTeachWhyFixed: "Einmal zeigen, wie das Teil aussieht und wo der Rahmen hingehört. Das leere Feld gilt für alle Vorlagen ohne eigenes.",
   camTeach1: "Teil herausnehmen (die Vorrichtung bleibt drin), Tür zu.", camEmpty: "Leeres Feld aufnehmen",
   camTeach2: "Teil einlegen und den Rotlicht-Rahmen von Hand genau ausrichten.", camShape: "Teil einlernen",
   camEmptyDone: "Leeres Feld aufgenommen. Jetzt das Teil einlegen und den Rahmen ausrichten.",
@@ -2372,8 +2372,8 @@ Object.assign(T.de, {
   focSubAbout: "Die Richtung ist nicht zu erkennen: ein Stück fahren und sehen, ob die Zahl kleiner wird.",
   focSubNearer: "Richtige Richtung: weiter so fahren.", focSubFurther: "Falsche Richtung: die Zahl wird größer, andersherum fahren.",
   focSubStill: "Die Säule steht. Ein Stück fahren: hier steht dann, ob es die richtige Richtung ist.",
-  camScale: "Das Teil liegt höher als beim Einmessen und erscheint {p} % größer: ausgeglichen.",
-  camEmptyStale: "Das Bild des leeren Felds passt nicht mehr (Licht oder Vorrichtung geändert?): das Teil wurde nach Kontrast gesucht. Leeres Feld neu aufnehmen.",
+  camScale: "Teil liegt höher als beim Einmessen ({p} %): ausgeglichen.",
+  camEmptyStale: "Leeres Feld passt nicht mehr: neu aufnehmen.",
   camMountHousing: "Kamera fest am Gehäuse.", camMountHead: "Kamera am Laserkopf (bewegt sich mit der Säule).",
   camPosBtn: "Lage der Kamera prüfen", camPosOk: "Kamera unverrückt seit dem Einmessen (geprüft {at}).",
   camPosMoved: "Kamera um {px} Pixel (etwa {mm} mm) verschoben: wird ausgeglichen (geprüft {at}).",
@@ -2401,14 +2401,14 @@ Object.assign(T.en, {
   camOff: "No camera set up. Settings → set camera.source to “usb” (USB camera in the laser compartment), then restart.",
   camProblem: "Camera not available: {e}",
   camAuto: "Align automatically", camMeasure: "Measure only", camTeach: "Remember position on the part",
-  camAutoHint: "The camera looks for the part and shifts and turns the layout onto it. The red light shows the result. The height (focus) is not changed.",
-  camNoCal: "Camera not calibrated yet (Station → Camera → Calibrate).", camNoCalOp: "Camera not calibrated yet, an administrator does that. Until then, align by hand.",
-  camCalOld: "The camera picture has another size than when it was calibrated: calibrate again (Station → Camera).",
-  camOk: "The frame sits on the part ({mm} mm, {deg}° from its target).",
-  camOff2: "The frame is {mm} mm and {deg}° from its place on the part.",
-  camNotConverged: "Still {mm} mm, {deg}° off after {n} steps: adjust by hand or measure again.",
-  camSteps: "Steps: {n}.", camPart: "Part: X {x} mm, Y {y} mm, {a}°", camOthers: "{n} more parts of this size in the field: the one nearest the frame was taken.",
-  camTaughtNote: "Target: as kept for this template.", camCentredNote: "Target: frame centred and parallel on the part.",
+  camAutoHint: "Aligns the layout with the part. Focus unchanged.",
+  camNoCal: "Camera not calibrated yet (Station → Camera → Calibrate).", camNoCalOp: "Camera not calibrated (administrator). Align by hand.",
+  camCalOld: "Picture size changed: calibrate again (Station → Camera).",
+  camOk: "✔ Frame fits ({mm} mm, {deg}°).",
+  camOff2: "Frame off: {mm} mm, {deg}°.",
+  camNotConverged: "Still {mm} mm, {deg}° off: once more, or by hand.",
+  camSteps: "Steps: {n}.", camPart: "Part: X {x} mm, Y {y} mm, {a}°", camOthers: "{n} more alike: nearest one taken.",
+  
   camTeachAsk: "Does the red-light frame sit exactly right on the part now? This position is kept as the template's target: “Align automatically” will put the frame like this on every part of this template.",
   camTaught: "Target kept for template {t} (X {x} mm, Y {y} mm, {a}° from the part's centre).",
   camLegend: "green: part · dashed: where the frame belongs · red: frame",
@@ -2441,10 +2441,8 @@ Object.assign(T.en, {
   camForget: "Delete calibration", camForgetAsk: "Delete the calibration? Measuring and automatic alignment work again only after a new one.",
   camProbe: "Find cameras", camProbeNone: "No USB camera found.", camProbeList: "Found (number for camera.device):",
   camTol: "Tolerance: {mm} mm, {deg}°",
-  camHandleNote: "Target: as taught on the handle.",
-  camShapeNote: "Target: as taught with this part (outline).",
-  camFocusWarn: "Careful, not in focus: {how}. The position is measured, but the mark would be blurred. Set the focus first (Check focus), then align again.",
-  camTurnUnsure: "The part looks the same turned round: the turn nearest to the taught position was taken.",
+  camFocusWarn: "Note on the focus: {how}",
+  camTurnUnsure: "Turn not clear: nearest to the taught one taken.",
   placeTitle: "Placement on the part", placeWait: "Hands out of the picture, the camera is looking for the part …", placeGuide: "Lay the part as the dashed line shows, then align.", placeThen: "Now align.", placeUnchecked: "Computed from the alignment, not yet measured with the red light.",
   placeOk: "Measured with the red light: {mm} mm / {deg}° off target.", placeOff: "Not on target: {mm} mm / {deg}° off.",
   placeOver: "The layout sticks out of the part by {mm} mm.", placeTurn: "Which way the texts read is not known.",
@@ -2462,9 +2460,9 @@ Object.assign(T.en, {
   camWhichNone: "None of the taught parts.", camWhichUnsure: "Not clear: it fits {a}.",
   camAlike: "Careful: it looks like the part of {a}.",
   camTeachBox: "Teach a part (pipes, vessels, round parts …)",
-  camTeachNeedsCal: "Calibrate the camera first (Station → Camera → Calibrate), then carry on here. Rectangular plates need no teaching: their plate size is enough.",
-  camTeachWhy: "For parts that are no plate of a known size: show once what the part looks like and where the frame belongs. After that the camera finds every part of this template by its outline. Set the focus first: with the camera on the laser head its picture changes with the height.",
-  camTeachWhyFixed: "For parts that are no plate of a known size: show once what the part looks like and where the frame belongs. After that the camera finds every part of this template by its outline. The camera is fixed: the empty field serves every template without one of its own (same jig), and plates are found against it too.",
+  camTeachNeedsCal: "Calibrate first (Station → Camera → Calibrate).",
+  camTeachWhy: "Show once what the part looks like and where the frame belongs. Set the focus first.",
+  camTeachWhyFixed: "Show once what the part looks like and where the frame belongs. The empty field serves all templates without their own.",
   camTeach1: "Take the part out (the jig stays in), close the door.", camEmpty: "Take the empty field",
   camTeach2: "Put the part in and align the red-light frame by hand, exactly.", camShape: "Teach the part",
   camEmptyDone: "Empty field taken. Now put the part in and align the frame.",
@@ -2490,8 +2488,8 @@ Object.assign(T.en, {
   focSubAbout: "The direction cannot be told: move a little and see whether the number gets smaller.",
   focSubNearer: "Right direction: keep going.", focSubFurther: "Wrong direction: the number grows, go the other way.",
   focSubStill: "The column is standing. Move a little: this then says whether it is the right way.",
-  camScale: "The part lies higher than at calibration and looks {p} % larger: allowed for.",
-  camEmptyStale: "The picture of the empty field no longer fits (light or jig changed?): the part was found by contrast. Take the empty field again.",
+  camScale: "Part lies higher than calibrated ({p} %): allowed for.",
+  camEmptyStale: "Empty field no longer fits: take it again.",
   camMountHousing: "Camera fixed to the housing.", camMountHead: "Camera on the laser head (moves with the column).",
   camPosBtn: "Check the camera's position", camPosOk: "Camera not moved since calibrating (checked {at}).",
   camPosMoved: "Camera moved by {px} pixels (about {mm} mm): allowed for (checked {at}).",
@@ -2569,7 +2567,7 @@ function camDraw(el) {
   if (!f && size && el.closest("#alDlg") && placeHolds()) sv.innerHTML += placeShapes(place);  // the layout itself, while aligning
   const running = el.querySelector(".camimg").getAttribute("src");
   note.textContent = !c ? "" : !c.enabled ? tf("camProblem", { e: c.problem || "" }) : c.error ? tf("camNoPicture", { e: uiMsg("camera: " + c.error).replace(/^(camera|Kamera): /, "") })
-    : !running ? "" : size ? tf("camStat", { w: size[0], h: size[1], fps: Math.round(c.fps) }) + (m ? " · " + t("camLegend") : "") : t("camOpening");
+    : !running ? "" : size ? tf("camStat", { w: size[0], h: size[1], fps: Math.round(c.fps) }) + (c.format ? " · " + c.format : "") + (m ? " · " + t("camLegend") : "") : t("camOpening");
   note.classList.toggle("err", !!(c && c.enabled && c.error));
 }
 // While a live picture is on screen: its state every few seconds (an unplugged camera shows at once).
@@ -2745,7 +2743,7 @@ function camResultText(m) {
   const head = m.ok ? tf("camOk", v) : m.steps != null && m.converged === false ? tf("camNotConverged", v) : tf("camOff2", v);
   const part = tf("camPart", { x: fmtSigned(m.plate.cx, 1), y: fmtSigned(m.plate.cy, 1), a: fmtSigned(m.plate.angle, 1) });
   const bigger = m.scale ? Math.round((m.scale - 1) * 100) : 0;
-  return camIsText(m) + [head, part, m.handle ? t("camHandleNote") : m.mode === "shape" ? t("camShapeNote") : m.taught ? t("camTaughtNote") : t("camCentredNote"),
+  return camIsText(m) + [head, part,
     m.plate.others ? tf("camOthers", { n: m.plate.others }) : "", m.plate.turn_unsure ? t("camTurnUnsure") : "",
     bigger >= 3 ? tf("camScale", { p: bigger }) : "", m.plate.empty === "stale" ? t("camEmptyStale") : ""].filter(Boolean).join(" ");
 }
@@ -2780,7 +2778,7 @@ function camAlignHtml(templateId, teach) {
       ${teach ? `<button type="button" id="camTeach" class="small" ${ok ? "" : "disabled"}>${t("camTeach")}</button>` : ""}</div>
     <p class="muted small-text">${ok ? t("camAutoHint") : !cam.calibration ? camNoCalText() : t("camCalOld")}</p>
     <div id="camResult" class="camresult" role="status"></div>
-    <div id="camFocusWarn" class="warn" role="status" hidden></div>
+    <div id="camFocusWarn" class="muted small-text" role="status" hidden></div>
     ${!teach ? `<div class="row camrow"><a class="btn small" href="#/templates/${templateId}">${t("camToTpl")}</a>
         ${ok ? `<button type="button" id="camWhich" class="small">${t("camWhich")}</button>` : ""}</div>
       ${ok ? demoHandHtml(["part", "next_part", "next_shape"]) : ""}`

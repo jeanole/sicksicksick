@@ -623,7 +623,7 @@ def test_teach_keeps_where_the_operator_put_the_frame(env):
     assert env["station"].target("tag") is None
 
 
-def test_camera_refusals(env):
+def test_camera_refusals(env, monkeypatch):
     c = login(env["client"])
     burns = env["ctl"].driver.burns
     # The target must fit on a part and in the field; nothing is burnt then.
@@ -646,7 +646,8 @@ def test_camera_refusals(env):
     load_first(env, c)
     assert calibrated(c)
     # A part too far off for the alignment: nothing is moved.
-    env["scene"].place_plate(PLATE[0], PLATE[1], cx=20, cy=-12, angle=50)
+    env["scene"].place_plate(PLATE[0], PLATE[1], cx=20, cy=-12, angle=5)
+    monkeypatch.setattr("laserportal.backend.camera_station.MOVE_LIMIT_MM", 15.0)
     r = c.post("/api/camera/auto-align")
     assert r.status_code == 409 and "too far off" in r.json()["error"]
     a = env["ctl"].status()["job"]["align"]

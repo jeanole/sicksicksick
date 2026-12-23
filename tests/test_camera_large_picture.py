@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from laserportal.backend import vision as V
-from laserportal.backend.camera import UsbSource
+from laserportal.backend.camera import Camera, UsbSource
 from laserportal.common.target import burn_target
 
 SIZE = (3264, 2448)
@@ -93,3 +93,26 @@ def test_the_compressed_format_is_checked(monkeypatch, caplog, never):
         UsbSource(0, 3264, 2448, 15, focus_first=False).open()
     assert cap.asked == cap.sizes == 2
     assert ("format YUY2, not MJPG" in caplog.text) == never and ("format MJPG" in caplog.text) != never
+
+
+def test_the_uncompressed_format_can_be_chosen(monkeypatch, caplog):
+    """YUY2: asked for, no rate that it cannot reach, more time for the pictures, and told in the status."""
+    cap = Cap(never=True)
+    cap.keys = []
+    ask = cap.set
+    cap.set = lambda k, v: (cap.keys.append((k, v)), ask(k, v))[1]
+    cap.read = lambda: (True, np.full((48, 64, 3), 90, np.uint8))
+    monkeypatch.setattr(cv2, "VideoCapture", lambda *a: cap)
+    cam = Camera(source="usb", width=3264, height=2448, fmt="YUY2")
+    cam.focus_first = False
+    try:
+        with caplog.at_level("INFO", logger="laserportal.camera"):
+            cam.fresh(1)
+        assert cam.status()["format"] == "YUY2" and cam.patience > 1
+    finally:
+        cam.close()
+    assert (cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"YUY2")) in cap.keys
+    assert cv2.CAP_PROP_FPS not in [k for k, _v in cap.keys]
+    assert "format YUY2: large pictures come slowly" in caplog.text and "not YUY2" not in caplog.text
+    with pytest.raises(ValueError):
+        Camera(source="usb", fmt="H264")

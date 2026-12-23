@@ -54,7 +54,7 @@ def test_status_tells_what_the_driver_can(ctl):
     assert st["job"]["objects"] == ["SERIAL", "DM", "LOGO"] and st["job"]["used_pens"] == [1, 2, 3]
     assert st["job"]["pen_objects"] == {"1": ["SERIAL"], "2": ["DM"], "3": ["LOGO"]}
     assert st["board"] == {"laser_ready": True, "board_type": 1, "card_sn": 92252, "demo": False, "field_mm": 110.0}
-    assert st["preview"] == {"mode": "frame", "entity": None, "box": None, "drawing": None, "shown": None}
+    assert st["preview"] == {"mode": "frame", "entity": None, "pass_s": None, "box": None, "drawing": None, "shown": None}
 
 
 def test_red_light_modes_and_one_object(ctl):
