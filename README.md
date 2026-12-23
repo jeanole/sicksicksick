@@ -627,6 +627,12 @@ parts at a desk, the laser simulated; not on the machine.
   connect, disconnect or delete. Connections can be changed at any PC, teaching needs the laser PC. The
   *Ausrichten* window is for the daily work and links there; operators, who have no *Vorlagen* page, still
   find the teaching steps in it.
+- **Plates that mirror the lamps** (0.8.43, camera on the head): a brushed plate is in places as light as the
+  paper under it, and only some of it was taught or found. Where the template has a plate size (step 4) the
+  whole plate is now taken, by its four edges. Plates taught before with only some of their outline are to be
+  taught again. The red frame is measured by its four lines, and a reflection is no longer taken for it.
+- **No overshooting** (0.8.44): when aligning ends outside the tolerance, the frame goes back to where it fitted
+  best, not where the last step left it. A picture with the red frame only partly drawn is taken again.
 - **Library of detections** (0.8.42): every aligning, measuring, teaching, checking and *Teil erkennen* is
   kept, the good ones as well as the failed, with its picture (part green, red-light frame red, where the
   frame belongs dashed yellow) and all its numbers next to their limits. *Vorlagen → Eingelernte Teile →
@@ -769,6 +775,7 @@ afterwards:
 | Calibration, targets and pictures in the database (in the backup), changes in the change log (without outlines and pictures) | `camera_data`, `CameraStation._put` |
 | Fixed camera: picture compared with the one from calibrating before every measurement, empty field and teaching; moved > 2 px: refused | `vision.picture_shift`, `CameraStation._check_position` |
 | Camera on the head: a bare plate on a bare table, hidden by reflections: found by its four edges; what stands out in the empty field too is none | `vision.fit_plates` |
+| Camera on the head: a plate taught by its outline that mirrors the lamps, so that only some of it differs from the empty field: the whole plate by its edges and the template's plate size; not made out whole: refused | `vision.whole_plate`, `CameraStation._outline_of` |
 | Fixed camera: one empty field for every template without its own; plates found against it, by proportion up to 1.5 × their size | `CameraStation._empty_record`, `vision.find_plates(empty=, scale=)` |
 | A part lying higher: the correction in real mm, scaled by how far the frame moved for the last step | `CameraStation._learn_scale`, `_see_outline` |
 | Focus direction from the column's movement (the line through the last 1.5 s of readings) | `CameraStation._focus_trend` |

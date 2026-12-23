@@ -241,11 +241,12 @@ def test_a_slow_laser_never_holds_up_the_camera():
     import threading
     import time
 
-    calls, go = [], threading.Event()
+    calls, go, hangs = [], threading.Event(), threading.Event()
 
     def status():
         calls.append(1)
         if len(calls) > 1:
+            hangs.set()
             go.wait(5)
         return {"driver": "ezcad", "state": "Idle"}
 
@@ -254,11 +255,17 @@ def test_a_slow_laser_never_holds_up_the_camera():
     t0 = time.monotonic()
     for _ in range(200):
         light(frame)
+    took = time.monotonic() - t0
+    light._asking.join(5)                          # answered, however late a busy machine runs its thread
     light._ask_at = 0.0                            # time to ask again: it hangs now
+    light(frame)
+    assert hangs.wait(5)
+    t0 = time.monotonic()
     for _ in range(200):
         assert light(frame) is frame
+    took += time.monotonic() - t0
     go.set()
-    assert time.monotonic() - t0 < 1.0 and len(calls) == 2
+    assert took < 1.0 and len(calls) == 2
 
 
 def test_a_camera_without_autofocus_is_left_alone(usb):

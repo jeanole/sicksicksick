@@ -446,7 +446,8 @@ marking sits right. If **No**: put the frame right and teach again. After that
 **Align automatically** finds every part of this template by its outline. If something else lies in
 the field the camera says so and moves nothing. A pipe looks the same turned by 180°: put the part in
 roughly as it was taught (turned by 45° at most). A part that fits one way only may lie any way round.
-Plates are found by width and height without teaching. **One part, several templates** (from 0.8.34): a part
+Plates are found by width and height without teaching. To teach a bare metal plate all the same, enter its
+size in the template (step 4) first: then the camera knows the whole plate, also where it mirrors the lamps. **One part, several templates** (from 0.8.34): a part
 is taught once per **part type**, not per template. For each further template of the same part type: load
 its job, put the part in (anywhere), lay the red-light frame right on the part by hand and press **Remember
 position on the part**. The part need not be taught again. If the part is taught again later, the

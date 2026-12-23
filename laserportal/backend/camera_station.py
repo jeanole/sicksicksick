@@ -139,6 +139,9 @@ MOVED_PX = 2.0             # the picture moved further than this since calibrati
 MOVED_MM = 0.3             # ... and further than this: 2 pixels of a fine picture are less than a mount gives
 PLATE_SCALE_MAX = 1.5      # a fixed camera sees a plate this much larger at most (a part top a third of the way up to it)
 SCALE_LIMITS = (0.5, 2.0)  # how much larger or smaller than calibrated a step may be seen, else it is not believed
+SCALE_LIMITS_HEAD = (0.85, 1.18)   # ... by a camera on the head: always about as far from the part (30 mm out of focus: 10%)
+SCALE_STEP = 2.0           # what a step showed is not replaced by one shorter than this fraction (1/x) of it: noise
+PLATE_LIKE = 0.05          # an outline taught before 0.8.43 was all of the plate when its area is this near to the plate's
 FOCUS_TREND_S = 1.5        # the focus readings of this long show the direction the column moves
 FOCUS_TREND_MM = 0.15      # ... nearer or further when the line through them changed by more than this
 SHARED_EMPTY = "*"         # the empty field of a fixed camera, for every template that has none of its own
@@ -1502,6 +1505,44 @@ class CameraStation:
             return None
         return {"mm": f["mm"], "sure": f["sure"], "ok": f["ok"], "move": f["move"], "tolerance_mm": self.focus_tol_mm}
 
+    @staticmethod
+    def _plate_size(t: Optional[Dict], ref: Optional[Dict] = None) -> Optional[Tuple[float, float]]:
+        """The size of the plate a part taught by its outline is (mm); None: no plate, or not known. REF: what was
+        taught: only where that is a whole plate is one looked for."""
+        if ref is not None and ref.get("plate"):
+            return float(ref["plate"][0]), float(ref["plate"][1])
+        w, hh = (float((t or {}).get(k) or 0.0) for k in ("plate_width_mm", "plate_height_mm"))
+        if w <= 0 or hh <= 0 or ref is not None and abs(ref["area_mm2"] / (w * hh) - 1) > PLATE_LIKE:
+            return None
+        return w, hh
+
+    def _outline_of(self, off, empty, h, size: Optional[Tuple[float, float]], quiet: bool = False) -> Dict:
+        """The part's outline against the empty field; of a plate of a known SIZE all of it, also where it mirrors
+        the lamps and looks like what it lies on. QUIET: a look without a button, not a line in a running action's log."""
+        V, field = self._vision(), (self.portal.field_width_mm, self.portal.field_height_mm)
+        part = problem = None
+        try:
+            part = V.part_outline(off, empty, h, field)
+        except V.VisionError as e:   # so much light changed that no part is told apart: the edges are still there
+            if size is None or self.fixed or e.code != "light_changed":
+                raise
+            problem = e
+        if size is None or self.fixed:
+            return part
+        seen: List[Dict] = []
+        whole = V.whole_plate(part, off, empty, h, size, field, seen=seen)
+        if seen and not quiet:
+            self._log_seen("by its edges", seen, [whole] if whole else [])
+        if whole is not None:
+            if part is not None and "edges" in whole and not quiet:
+                self._log("what differs from the empty field is %s mm² at %s mm%s, not the plate's outline: its four edges "
+                          "taken, %d%% clear", _f(part["area_mm2"], 0), _xy(part["cx"], part["cy"]),
+                          ", cut off by the picture's edge" if part["clipped"] else "", round(whole["edges"] * 100))
+            return whole
+        if part is None:
+            raise problem
+        return part
+
     def _find_part(self, look: Dict, field: Tuple[float, float]) -> Dict:
         V = self._vision()
         t, off, h, target, shape = look["t"], look["off"], look["h"], look["target"], look["shape"]
@@ -1526,8 +1567,13 @@ class CameraStation:
                     look.update(part=part, lay={"angle": g["angle"], "rms_mm": 0.0, "turn_unsure": False}, handle=g,
                                 want=(g["x"] + fx, g["y"] + fy), want_angle=g["angle"] + target["a"])
                     return look
-                part = V.part_outline(off, empty, h, field)
+                part = self._outline_of(off, empty, h, self._plate_size(t, target["ref"]))
                 self._found(off, h, part=part["points"])
+                if target["ref"].get("plate") and not part.get("plate") and not self.fixed:
+                    out = PortalError(409, "camera: the plate of %g x %g mm is not made out whole: is it the right part, all "
+                                           "of it in the picture and nothing lying on it?" % tuple(target["ref"]["plate"]))
+                    out.code, out.look = "other_part", dict(look, part=part)
+                    raise out
                 lay = V.lay_over(target["ref"], part)
                 grown = part["area_mm2"] / max(target["ref"]["area_mm2"], 1e-6)
                 self._tell(fit_mm=lay["rms_mm"], area_share=grown, turned=lay["angle"], shifted=[lay["tx"], lay["ty"]],
@@ -1676,10 +1722,11 @@ class CameraStation:
             return (abs(V.outline_angle(f, told) - told) <= V.FRAME_TURN_DEG and all(
                 abs(f[k] - w) <= FRAME_LIKE_MM + FRAME_LIKE_SHARE * w for k, w in zip(("long", "short"), sorted(size, reverse=True))))
 
-        if like(o):
-            return o, True
         f = V.fit_frame(on, off, h, size, told)
-        if f and like(f):
+        f = f if f and like(f) else None
+        if like(o):   # its four lines tell the place better than the rectangle round everything lit: one speck moves that
+            return (f if f and f["fitted"] == 4 else o), True
+        if f:
             self._log("what lit up measures %s x %s mm, the layout %s x %s mm: reflections; the frame found among them by %d of "
                       "its sides", _f(o["long"]), _f(o["short"]), _f(size[0], 1), _f(size[1], 1), f["fitted"])
             return f, True
@@ -1690,6 +1737,14 @@ class CameraStation:
         most = math.hypot(self.portal.field_width_mm, self.portal.field_height_mm)
         return bool(before) and o["long"] <= most and max(abs(o[k] - before[k]) for k in ("long", "short", "cx", "cy")) < 1.0 \
             and abs((o["angle"] - before["angle"] + 90.0) % 180.0 - 90.0) < 2.0
+
+    def _half_drawn(self, st: Dict, t: Dict, o: Dict) -> bool:
+        """Of the loaded layout's size, but not measured by its four lines: the picture may show the laser on its way
+        there, and the rectangle round everything lit has the glow beside the lines in it. Worth another picture."""
+        if o.get("fitted") == 4 or self._frame_wanted(st, t) is None:
+            return False
+        self._log("the frame's four lines are not all made out: another picture")
+        return True
 
     def _no_frame(self, st: Dict, t: Dict, o: Dict) -> PortalError:
         size = self._frame_wanted(st, t) or (0.0, 0.0)
@@ -1709,13 +1764,14 @@ class CameraStation:
                     look.update(self._looked_again(st, look))
                     continue
                 looks += 1
-                if not look["shape"]:
-                    o = V.find_outline(on, look["off"], look["h"])
-                    self._found(look["off"], look["h"], frame=o["corners"])
-                    return o
                 o, sure = self._frame_in(st, look["t"], on, look["off"], look["h"])
                 self._found(look["off"], look["h"], frame=o["corners"])
-                if sure or self._same_frame(o, before):
+                # Once seen as large as the layout, it is that large in the next pictures too: a reflection that
+                # stays the same is not the frame.
+                if sure and looks == 1 and self._half_drawn(st, look["t"], o):
+                    continue
+                if sure or not look.get("frame_sure") and self._same_frame(o, before):
+                    look["frame_sure"] = sure
                     return o
                 if late and looks >= FRAME_LOOKS:
                     raise self._no_frame(st, look["t"], o)
@@ -1732,9 +1788,11 @@ class CameraStation:
     def _frame_to_teach(self, st: Dict, t: Dict, off, h) -> Dict:
         """The red frame for teaching: what is kept decides every alignment after it."""
         before = None
-        for _ in range(FRAME_LOOKS):
+        for i in range(FRAME_LOOKS):
             o, sure = self._frame_in(st, t, self._on_frames(off), off, h)
             self._found(off, h, frame=o["corners"])
+            if sure and i == 0 and self._half_drawn(st, t, o):
+                continue
             if sure or self._same_frame(o, before):
                 return o
             before = o
@@ -1753,10 +1811,12 @@ class CameraStation:
         self._log("the frame reaches %s mm past the part's outline (limit %s)", _f(past, 1), _f(PART_SHORT_MM, 0))
         if past > PART_SHORT_MM:
             raise PortalError(409, "camera: only some of the part is made out (the frame reaches %.0f mm past what is seen of "
-                                   "it): take the empty field again, or put paper under the part" % past)
+                                   "it): take the empty field again, or put paper under the part; for a plate, enter its size in "
+                                   "the template (step 4)" % past)
 
     def _looked_again(self, st: Dict, look: Dict) -> Dict:
-        return {**self._prepare_clear(st), **{k: look[k] for k in ("scale", "scale_learned") if look.get("scale_learned")}}
+        return {**self._prepare_clear(st), **{k: look[k] for k in ("scale", "scale_learned", "scale_step") if look.get("scale_learned")},
+                "frame_sure": look.get("frame_sure")}
 
     def _knocked(self, look: Dict, on: List) -> bool:
         """Whether the camera moved between the picture of the part and those of the red light: then the one
@@ -2062,7 +2122,8 @@ class CameraStation:
                         plates = V.fit_plates(frame, h, size, field, empty=empty[0])
                     if plates:
                         return {"px": V.to_px(h, plates[0]["corners"]).round(1).tolist(), "recognised": None}
-            part = V.part_outline(frame, empty[0], h, field)
+            part = self._outline_of(frame, empty[0], h, self._plate_size(t, target["ref"]) if taught and "ref" in target else None,
+                                    quiet=True)
             if part["clipped"]:   # an arm, or a part that is not all in the picture
                 return None
             return seen(part, self._compare(t["name"], target, part) if taught else None)
@@ -2170,6 +2231,24 @@ class CameraStation:
             if parts[bg["at"]] is not None:
                 self._found(off, h, part=parts[bg["at"]]["points"])
                 rows.append(self._compare(name, target, parts[bg["at"]]))
+        if not any(q["fits"] for q in rows) and not self.fixed:
+            # A plate that mirrors the lamps is not seen whole: each taught plate by its edges.
+            looked: Dict = {}
+            for name, target in taught.items():
+                size = self._plate_size(None, target["ref"]) if "ref" in target else None
+                bg = self._empty_record(name)[0] if size else None
+                if bg is None:
+                    continue
+                key = (bg["at"], size)
+                if key not in looked:
+                    try:
+                        looked[key] = self._outline_of(off, self._fitted(self._unpack(bg["jpg"]), off, bg), h, size)
+                    except V.VisionError:
+                        looked[key] = None
+                part = looked[key]
+                if part is not None and part.get("plate"):
+                    self._found(off, h, part=part["points"])
+                    rows = [q for q in rows if q["template"] != name] + [self._compare(name, target, part)]
         if not rows:
             if problem is not None:
                 raise self._refusal(problem)
@@ -2411,7 +2490,7 @@ class CameraStation:
         self._red_due = True
         try:
             look = self._prepare_clear(st)
-            steps, moved = 0, None
+            steps, moved, best = 0, None, None
             while True:
                 m = self._see_outline(st, look)
                 if moved is not None:
@@ -2422,9 +2501,22 @@ class CameraStation:
                                   _f(look["scale"], 3), _f(m["off"]["mm"], 3), _f(m["off"]["deg"], 3),
                                   "WITHIN" if m["ok"] else "not within", _f(m["correction"]["dx"], 3),
                                   _f(m["correction"]["dy"], 3), _f(m["correction"]["angle"], 3))
-                if m["ok"] or steps >= self.max_steps:
-                    break
                 a = st["job"]["align"]
+                far = self._frame_off(m)
+                if best is None or far < best[0]:
+                    lines = ((self._act or {}).get("found") or {}).get("lines")
+                    best = (far, m, {k: a.get(k, 0.0) for k in ("dx", "dy", "angle")}, dict(lines or {}))
+                if m["ok"]:
+                    break
+                if steps >= self.max_steps:
+                    if best[1] is not m:   # the last step went past it: the frame stays where it fitted best
+                        _far, m, at, lines = best
+                        self._log("the last step did not bring it nearer: back to the best one, off %s mm / %s°, alignment %s",
+                                  _f(m["off"]["mm"], 3), _f(m["off"]["deg"], 3), {k: round(v, 3) for k, v in at.items()})
+                        st = self._agent(self.portal.agent.align, at)
+                        if (self._act or {}).get("found"):
+                            self._act["found"]["lines"].update(lines)
+                    break
                 new = {k: a.get(k, 0.0) + m["correction"][k] for k in ("dx", "dy", "angle")}
                 # The frame's middle goes where it belongs; the turn alone already moves it when the
                 # laser turns the layout about another point than that middle.
@@ -2475,6 +2567,11 @@ class CameraStation:
             self._act["outcome"] = "not-converged"   # its pictures are kept like a refusal's
         return m
 
+    @staticmethod
+    def _frame_off(m: Dict) -> float:
+        """How far off a measured frame is, its turn counted by what it moves the ends of the frame (mm)."""
+        return math.hypot(m["off"]["mm"], math.radians(m["off"]["deg"]) * m["outline"]["long"] / 2)
+
     def _field_over(self, st: Dict, look: Dict, a: Dict) -> Optional[float]:
         """How far the frame reaches out of the laser field with the alignment A (mm; below 0: inside)."""
         from .camera_scene import frame_corners
@@ -2515,12 +2612,17 @@ class CameraStation:
             return
         seen = ((m["outline"]["cx"] - x0) ** 2 + (m["outline"]["cy"] - y0) ** 2) ** 0.5
         k = seen / step
-        believed = SCALE_LIMITS[0] <= k <= SCALE_LIMITS[1]
+        if look.get("scale_learned") and step * SCALE_STEP < look.get("scale_step", 0.0):
+            self._log("scale: learned from a step of %s mm, one of %s mm says less: kept %s", _f(look["scale_step"], 3), _f(step, 3),
+                      _f(look["scale"], 3))
+            return
+        limits = SCALE_LIMITS if self.fixed else SCALE_LIMITS_HEAD
+        believed = limits[0] <= k <= limits[1]
         self._log("scale: the frame moved %s mm in the picture for a step of %s mm -> %s (was %s)%s", _f(seen, 3), _f(step, 3),
                   _f(k, 3), _f(look.get("scale", 1.0), 3),
-                  "" if believed else ", NOT believed (outside %s..%s)" % SCALE_LIMITS)
+                  "" if believed else ", NOT believed (outside %s..%s)" % limits)
         if believed:
-            look.update(scale=k, scale_learned=True)
+            look.update(scale=k, scale_learned=True, scale_step=step)
 
     def _rescaled(self, m: Dict, k: float) -> Dict:
         """A measurement given in real mm with the scale it was made with, again with scale K."""
@@ -2566,9 +2668,11 @@ class CameraStation:
                 try:
                     empty, whose = self._empty_picture(t["name"], off)
                     self._picture("empty", empty)
-                    part = V.part_outline(off, empty, h, (self.portal.field_width_mm, self.portal.field_height_mm))
+                    on_handle = handle or (place_only and known["kind"] == "handle")
+                    part = self._outline_of(off, empty, h, None if on_handle else
+                                            self._plate_size(t, known["ref"] if place_only else None))
                     self._found(off, h, part=part["points"])
-                    g = V.handle_of(part) if handle or (place_only and known["kind"] == "handle") else None
+                    g = V.handle_of(part) if on_handle else None
                     outline = self._frame_to_teach(st, t, off, h)
                 except V.VisionError as e:
                     raise self._refusal(e)
@@ -2605,7 +2709,8 @@ class CameraStation:
                     self._whole_part(part, outline, a)
                     target = {"kind": "shape",
                               "ref": {"points": [[round(float(x), 2), round(float(y), 2)] for x, y in part["points"]],
-                                      **{k: r(part[k]) for k in ("cx", "cy", "axis", "long", "area_mm2")}},
+                                      **{k: r(part[k]) for k in ("cx", "cy", "axis", "long", "area_mm2")},
+                                      **({"plate": part["plate"]} if part.get("plate") else {})},
                               "f": [r(outline["cx"]), r(outline["cy"])],
                               "a": r(a),
                               "turns": self._turns_seen(part),

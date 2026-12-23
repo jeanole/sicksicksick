@@ -561,6 +561,7 @@ EDGE_SIDE = 0.12          # ... and the weakest of them, at least
 EDGE_ALIKE = 0.85         # another rectangle this nearly as clear counts as well
 EDGE_EMPTY = 0.6          # standing out this much as clearly in the empty field, it is no plate
 EDGE_LOOKS = 10           # so many places of the first look are looked at closely
+EDGE_ON_IT = 0.25         # a plate covers what differs from the empty field with at least this share of itself
 EDGE_NEAR_MM = 1.5        # each side is then measured this far around where the search put it
 
 
@@ -572,13 +573,16 @@ def _step(im: np.ndarray, k: float, cap: float = EDGE_CAP) -> np.ndarray:
 
 
 def fit_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], field: Tuple[float, float],
-               empty: Optional[np.ndarray] = None, seen: Optional[List[Dict]] = None) -> List[Dict]:
+               empty: Optional[np.ndarray] = None, seen: Optional[List[Dict]] = None,
+               about: Optional[np.ndarray] = None) -> List[Dict]:
     """Plates by their four edges: bare metal on bare metal is in places as light as what it lies on, and
     lamps draw bright bands over both, so find_plates() sees no whole patch. The size is known: rectangles
     of that size whose four sides stand out are it. The same entries as find_plates() gives, clearest first.
 
     EMPTY: the field without the part: a rectangle that stands out there as well is the table's or a
-    jig's. Without it a gap between slots can look like a plate. SEEN: a list for the best places' numbers, taken or not."""
+    jig's. Without it a gap between slots can look like a plate. SEEN: a list for the best places' numbers, taken or not.
+    ABOUT: outline (mm) of what differs from the empty field, be it only some of the plate or more than it: only
+    a rectangle that lies on it for a good part is the plate."""
     pw, ph = float(plate[0]), float(plate[1])
     if pw <= 0 or ph <= 0:
         raise VisionError("no_plate_size", "the template has no plate size")
@@ -627,6 +631,21 @@ def fit_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], fie
     k, n = small[:2]
     inside = np.zeros((n, n), np.float32)   # a plate's middle lies in the field
     cv2.rectangle(inside, *(tuple(int(round(n / 2 + i * v / 2 * k)) for v in field) for i in (-1, 1)), 1.0, -1)
+    if about is not None:   # ... and not far from what was seen of it
+        near_it = np.zeros((n, n), np.uint8)
+        cv2.fillPoly(near_it, [np.rint(np.asarray(about) * k + n / 2).astype(np.int32)], 1)
+        inside *= cv2.dilate(near_it, np.ones((int(min(pw, ph) * k) | 1,) * 2, np.uint8))
+
+    def lies_on(q) -> bool:
+        if about is None:
+            return True
+        _top, _mean, _least, a, w, hh, x, y = q
+        c = [[(x + p) * k + n / 2, (y + o) * k + n / 2] for p, o in (rotate(i * w / 2, j * hh / 2, a) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1)))]
+        own, it = np.zeros((n, n), np.uint8), np.zeros((n, n), np.uint8)
+        cv2.fillPoly(own, [np.rint(c).astype(np.int32)], 1)
+        cv2.fillPoly(it, [np.rint(np.asarray(about) * k + n / 2).astype(np.int32)], 1)
+        return int((own & it).sum()) >= EDGE_ON_IT * int(own.sum())
+
     places = []
     for a in range(-45, 45, 2):
         e = [cv2.dilate(x, np.ones((1, 3), np.uint8)) for x in edges(small, a)]   # wider: the size is not exact yet
@@ -671,6 +690,8 @@ def fit_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], fie
     found, table = [], []
     for _top, a, x, y in apart:
         best = closely(0, a, x, y)
+        if not lies_on(best):
+            continue
         if best[1] >= EDGE_SURE and best[2] >= EDGE_SIDE and len(pictures) > 1:
             there_too = closely(1, a, x, y)
             if there_too[0] >= EDGE_EMPTY * best[0]:
@@ -1421,6 +1442,41 @@ def _fit_outlines(ref: np.ndarray, cur: np.ndarray, deg: float, shift: np.ndarra
             break
         err = new_err
     return deg, shift, err
+
+
+PLATE_WHOLE = 0.03        # an outline is all of a plate already when its sides are this near to the plate's ...
+PLATE_WHOLE_FILL = 0.97   # ... and it fills this much of its rectangle
+PLATE_SIDES = 0.55        # its four edges must be this clear on average (real pictures: plates from 0.67 on, slots and
+                          # shadows that happen to lie like one up to 0.51): a wrong place is worse than none
+
+
+def whole_plate(part: Optional[Dict], frame: np.ndarray, empty: np.ndarray, h: np.ndarray, plate: Tuple[float, float],
+                field: Tuple[float, float], seen: Optional[List[Dict]] = None) -> Optional[Dict]:
+    """PART (from part_outline) with the outline of the whole plate, when it is a plate of that size.
+
+    A brushed plate mirrors the lamps: in places it is as light as the paper or the table it lies on, and
+    the outline of what differs ends there, elsewhere at every turn of the plate. The lamps also light the
+    paper beside it. The plate's four edges are still seen, and its size is known (see fit_plates). PART
+    None: too much of the picture differs to tell a part from it. None: no such plate is seen.
+    "plate": its sides (mm along its x and y)."""
+    pw, ph = float(plate[0]), float(plate[1])
+    if part is not None and not part["clipped"]:
+        r = _rect(np.asarray(part["contour"]))
+        if max(abs(r["long"] / max(pw, ph) - 1), abs(r["short"] / min(pw, ph) - 1)) <= PLATE_WHOLE \
+                and part["area_mm2"] >= PLATE_WHOLE_FILL * r["long"] * r["short"]:
+            return dict(part, plate=[pw, ph])
+    found = fit_plates(frame, h, plate, field, empty=empty, seen=seen, about=None if part is None else part["contour"])
+    if not found or found[0]["edges"] < PLATE_SIDES:
+        return None
+    p = found[0]
+    c = np.asarray(p["corners"], dtype=np.float64)
+    n = PART_MAX_POINTS
+    each = [max(2, int(round(n * np.linalg.norm(c[(i + 1) % 4] - c[i]) / (2 * (p["w"] + p["h"]))))) for i in range(4)]
+    pts = np.vstack([c[i] + (c[(i + 1) % 4] - c[i]) * np.linspace(0, 1, m, endpoint=False)[:, None] for i, m in enumerate(each)])
+    return {**(part or {"holes": [], "pieces": 1}), "points": pts, "contour": pts, "cut": np.zeros(len(pts), bool),
+            "cx": p["cx"], "cy": p["cy"], "axis": float(norm180(p["angle"] + (0.0 if p["w"] >= p["h"] else 90.0))),
+            "long": max(p["w"], p["h"]) / min(p["w"], p["h"]), "area_mm2": p["w"] * p["h"], "clipped": False,
+            "plate": [pw, ph], "edges": p["edges"]}
 
 
 def lay_over(ref: Dict, cur: Dict) -> Dict:
