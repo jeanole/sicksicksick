@@ -83,12 +83,12 @@ CROSS_FILL_FROM_PX = 10   # ... told only from this size on (smaller ones are bl
 CROSS_NEAR = 0.3          # a cross counts for its place when it lies within this share of the step to the next one
 
 
-def find_crosses(before: np.ndarray, after: np.ndarray) -> List[Dict]:
-    """The crosses the laser burnt between two pictures of the same field: what changed, in thin
-    crossing lines of about one size. Dark marks on a light part or light ones on a dark part alike.
+CROSS_JOINS = (0.0, 0.0025, 0.005)   # a broken cross's pieces are joined over this share of the picture's width (0: 1 pixel)
+CROSS_SHAKE_PX = 0.2      # the camera shook by more than this between the two pictures: laid on each other first
 
-    Returns [{"x", "y": middle in pixels (to a fraction of one: weighted by how much each pixel
-    changed), "size": across in pixels, "strength"}, ...], the clearest first."""
+
+def _burnt_change(before: np.ndarray, after: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """How much each pixel changed by burning, and which changed enough to belong to a cross."""
     g0 = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY).astype(np.float32)
     g1 = cv2.cvtColor(after, cv2.COLOR_BGR2GRAY).astype(np.float32)
     d = cv2.GaussianBlur(np.abs(g1 - g0), (3, 3), 0)
@@ -99,7 +99,20 @@ def find_crosses(before: np.ndarray, after: np.ndarray) -> List[Dict]:
                           {"changed_share": round(changed, 3), "limit": LIGHT_CHANGED_SHARE})
     top = float(np.percentile(d, 99.95))
     level = max(CROSS_MIN_LEVEL, CROSS_REL_LEVEL * top)
-    mask = cv2.morphologyEx((d >= level).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    return d, (d >= level).astype(np.uint8)
+
+
+def find_crosses(before: np.ndarray, after: np.ndarray, join: float = 0.0, change=None) -> List[Dict]:
+    """The crosses the laser burnt between two pictures of the same field: what changed, in thin
+    crossing lines of about one size. Dark marks on a light part or light ones on a dark part alike.
+    JOIN: gaps in a line are closed over this share of the picture's width (see read_target).
+    CHANGE: _burnt_change of the two, when it is known already.
+
+    Returns [{"x", "y": middle in pixels (to a fraction of one: weighted by how much each pixel
+    changed), "size": across in pixels, "strength"}, ...], the clearest first."""
+    d, mask = change or _burnt_change(before, after)
+    k = max(3, int(round(join * d.shape[1])) | 1)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     found = []
     for i in range(1, n):
@@ -113,8 +126,9 @@ def find_crosses(before: np.ndarray, after: np.ndarray) -> List[Dict]:
         total = float(wgt.sum())
         if total <= 0:
             continue
-        yy, xx = np.mgrid[y:y + bh, x:x + bw]
-        found.append({"x": float((wgt * xx).sum() / total), "y": float((wgt * yy).sum() / total), "size": float(size),
+        # Row and column sums, not a grid of coordinates: that takes hundreds of MB for a large spot in a large picture.
+        found.append({"x": float(wgt.sum(axis=0, dtype=np.float64) @ np.arange(x, x + bw) / total),
+                      "y": float(wgt.sum(axis=1, dtype=np.float64) @ np.arange(y, y + bh) / total), "size": float(size),
                       "strength": total})
     if found:
         typical = float(np.median(sorted(f["size"] for f in found)[-max(3, len(found) // 2):]))
@@ -211,6 +225,43 @@ def match_target(seen: Sequence[Dict], target: Dict) -> Dict:
     pairs.sort()
     return {"px": [[float(pts[i][0]), float(pts[i][1])] for _, i, _ in pairs], "mm": [model[j].tolist() for j, _, _ in pairs],
             "found": len(pairs), "of": n, "extra": len(pts) - len(pairs)}
+
+
+def read_target(before: np.ndarray, after: np.ndarray, target: Dict) -> Tuple[List[Dict], Dict]:
+    """find_crosses and match_target in one: (crosses seen, the match), in pixels of BEFORE. The larger the picture, the
+    more pixels wide is a gap in a burnt line (brushed metal, a faint burn), and a cross then falls into pieces: each
+    its own "cross", beside the real middle. So its pieces are joined over wider gaps as well. The more pixels, too, does
+    a shake of the camera between the pictures count: brushed metal then changes all over, and the pictures are laid on
+    each other first. The reading counts that gives the most crosses, of those the one that fits best. Raises the first
+    reading's VisionError when none makes up the target."""
+    best = problem = None
+    for still in (True, False):
+        if not still:
+            s = view_moved(cv2.cvtColor(before, cv2.COLOR_BGR2GRAY), after)
+            if not s["sure"] or s["px"] < CROSS_SHAKE_PX:
+                break
+            after = cv2.warpPerspective(after, np.asarray(s["m"], dtype=np.float64), (after.shape[1], after.shape[0]),
+                                        flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+        try:
+            change = _burnt_change(before, after)
+        except VisionError as e:
+            problem = problem or e
+            continue
+        for join in CROSS_JOINS:
+            seen = find_crosses(before, after, join, change)
+            try:
+                m = match_target(seen, target)
+                rms = fit_calibration(m["px"], m["mm"])["rms_mm"]
+            except VisionError as e:
+                problem = problem or e
+                continue
+            if best is None or (m["found"], -rms) > best[0]:
+                best = ((m["found"], -rms), seen, dict(m, join=join, shaken=not still))
+            if m["found"] == m["of"] and not m["extra"]:
+                return best[1], best[2]
+    if best is None:
+        raise problem
+    return best[1], best[2]
 
 
 # ------------------------------------------------------------------------------ red light

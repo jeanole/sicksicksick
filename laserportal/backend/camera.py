@@ -72,6 +72,15 @@ class UsbSource:
         # MJPG: over USB 2 the uncompressed format gives only a few pictures per second (1 at 3264 x 2448
         # against 15). Last, because setting the size puts some cameras back to the uncompressed format.
         self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        got = self._format()
+        if got not in ("", "MJPG") and self.width and self.height:   # this one wants the format before the size
+            self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+            got = self._format()
+        log.log(logging.INFO if got in ("", "MJPG") else logging.WARNING, "camera %d: %d x %d asked for; format %s%s",
+                self.device, self.width, self.height, got or "not told by the driver",
+                "" if got in ("", "MJPG") else ", not MJPG: large pictures come slowly, about one per second")
         self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # the newest picture, not one from a second ago
         # A lens that refocuses changes the picture's scale: the calibration would no longer hold. So it
         # focuses once and is then locked; the calibration keeps the place, for the next time the camera
@@ -88,6 +97,14 @@ class UsbSource:
             # the driver's (DirectShow: a power of two in seconds, -6 = 1/64 s).
             self.cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25 if sys.platform != "win32" else 0)
             self.cap.set(cv2.CAP_PROP_EXPOSURE, float(self.exposure))
+
+    def _format(self) -> str:
+        """The format the camera sends in (MJPG, YUY2, ...), "" when the driver does not tell."""
+        import cv2
+
+        code = int(self.cap.get(cv2.CAP_PROP_FOURCC) or 0) & 0xFFFFFFFF
+        text = code.to_bytes(4, "little").decode("latin-1")
+        return text if text.isalnum() and text.isascii() else ""
 
     def lock(self, lens: float) -> None:
         """The lens to a place known from before; returns when it stands there."""

@@ -1362,12 +1362,13 @@ class CameraStation:
                     log.warning("camera: cycle in progress not ended: %s", e.message)
             self._restore_red(st)
         try:
-            seen = V.find_crosses(before, after)
-            self._log("crosses seen: %d (%d burnt), the clearest at %s", len(seen), len(t["points"]),
-                      json.dumps([[round(c["x"], 1), round(c["y"], 1), round(c["size"])] for c in seen[:SEEN_LOGGED]]))
-            m = V.match_target(seen, t)
+            seen, m = V.read_target(before, after, t)
         except V.VisionError as e:
+            self._log("the target is not made out: %s", e)
             raise self._refusal(e)
+        self._log("crosses seen: %d (%d burnt), pieces joined over %s %% of the picture's width%s, the clearest at %s", len(seen),
+                  len(t["points"]), _f(m["join"] * 100), ", the camera's shake taken out" if m["shaken"] else "", json.dumps(
+                      [[round(c["x"], 1), round(c["y"], 1), round(c["size"])] for c in seen[:SEEN_LOGGED]]))
         self._log("crosses taken: %d of %d, %d seen that belong to no place", m["found"], m["of"], m["extra"])
         if m["found"] < max(CAL_MIN_POINTS, CAL_MIN_SHARE * m["of"]):
             raise PortalError(409, "camera: only %d of the %d burnt crosses were found: are they in the picture, and "

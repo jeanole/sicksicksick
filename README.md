@@ -633,6 +633,10 @@ parts at a desk, the laser simulated; not on the machine.
   taught again. The red frame is measured by its four lines, and a reflection is no longer taken for it.
 - **No overshooting** (0.8.44): when aligning ends outside the tolerance, the frame goes back to where it fitted
   best, not where the last step left it. A picture with the red frame only partly drawn is taken again.
+- **Calibrating at a high camera resolution** (0.8.45): the larger the picture, the more pixels wide is a gap in a
+  burnt line, and a cross fell into pieces; and the more a small shake between the two pictures counts on brushed
+  metal. The pieces are put together, the shake is taken out. The log tells the format the camera sends in: not
+  MJPG means about one large picture per second. A change of the resolution still needs a new calibration.
 - **Library of detections** (0.8.42): every aligning, measuring, teaching, checking and *Teil erkennen* is
   kept, the good ones as well as the failed, with its picture (part green, red-light frame red, where the
   frame belongs dashed yellow) and all its numbers next to their limits. *Vorlagen → Eingelernte Teile →
