@@ -512,6 +512,8 @@ dialog .pickpath { word-break:break-all; }
 .settings .sitem { display:grid; grid-template-columns:190px minmax(0, 1fr); align-items:center; gap:8px; }
 .settings .sitem.wide { grid-column:1 / -1; }
 .settings .sitem label { font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:help; }
+.settings .camsize { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.settings .camsize .own input { width:90px; }
 .settings .sitem .todo { color:var(--amber); margin-right:4px; }
 .settings .sitem .helpname { justify-content:flex-start; gap:0; padding:0; border:0; background:none; font-weight:500; color:var(--ink-2);
   text-decoration:underline dotted; text-underline-offset:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

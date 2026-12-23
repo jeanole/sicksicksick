@@ -637,6 +637,8 @@ parts at a desk, the laser simulated; not on the machine.
   burnt line, and a cross fell into pieces; and the more a small shake between the two pictures counts on brushed
   metal. The pieces are put together, the shake is taken out. The log tells the format the camera sends in: not
   MJPG means about one large picture per second. A change of the resolution still needs a new calibration.
+- **Camera resolution as a choice** (0.8.46): one list in the settings instead of `width` and `height` as numbers;
+  *Other …* still takes any size.
 - **Library of detections** (0.8.42): every aligning, measuring, teaching, checking and *Teil erkennen* is
   kept, the good ones as well as the failed, with its picture (part green, red-light frame red, where the
   frame belongs dashed yellow) and all its numbers next to their limits. *Vorlagen → Eingelernte Teile →

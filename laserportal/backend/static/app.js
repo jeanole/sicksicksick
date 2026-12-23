@@ -6201,6 +6201,7 @@ Object.assign(T.de, {
   setSearchHint: "Sucht MarkEzd.dll auf diesem PC (laufendes SIC Laser PC, Programmordner, C: und D:) und liest Aufrufkonvention und Zeichensatz aus dem SDK-Header. Es ändert sich nichts, bis Sie übernehmen und speichern.",
   setSearchBtn: "Suchen", setSearching: "Suche läuft …", setFound: "Gefundene Ordner", setNone: "MarkEzd.dll wurde auf diesem PC nicht gefunden.",
   setNoSuggest: "Die Einstellungen passen schon zum besten Fund.", setApply: "Übernehmen", setApplyAll: "Alle übernehmen", setSave: "Speichern",
+  setCamSize: "Auflösung", setCamSizeOther: "Andere …", setCamSizeHint: "Nach einer Änderung: neu starten, Kamera neu einmessen, leeres Feld neu aufnehmen.",
   setSaved: "Gespeichert – wirkt nach dem Neustart.", setNothing: "Nichts geändert.", setRestart: "Jetzt neu starten", setRestarting: "Startet neu …",
   setOnlyStation: "Ändern geht nur am Laser-PC selbst (Adresse 127.0.0.1).", setUnclear: "noch zu klären",
   setNoFile: "Die Demo hat keine Einstellungsdatei. Einstellungen gibt es im Normalbetrieb (sickshitserver.exe run).", setFile: "Datei",
@@ -6237,6 +6238,7 @@ Object.assign(T.en, {
   setSearchHint: "Looks for MarkEzd.dll on this PC (running SIC Laser PC, program folders, C: and D:) and reads the calling convention and string type from the SDK header. Nothing changes until you apply and save.",
   setSearchBtn: "Search", setSearching: "Searching …", setFound: "Folders found", setNone: "MarkEzd.dll was not found on this PC.",
   setNoSuggest: "The settings already match the best find.", setApply: "Apply", setApplyAll: "Apply all", setSave: "Save",
+  setCamSize: "Resolution", setCamSizeOther: "Other …", setCamSizeHint: "After a change: restart, calibrate the camera again, take the empty field again.",
   setSaved: "Saved – takes effect after the restart.", setNothing: "Nothing changed.", setRestart: "Restart now", setRestarting: "Restarting …",
   setOnlyStation: "Settings can only be changed at the laser PC itself (address 127.0.0.1).", setUnclear: "to confirm",
   setNoFile: "The demo has no settings file. Settings exist in normal operation (sickshitserver.exe run).", setFile: "File",
@@ -6290,6 +6292,21 @@ const gist = (help) => {
   return (cut > 0 ? s.slice(0, cut) : s).slice(0, 90).trim();
 };
 
+// The picture sizes USB cameras of up to 8 megapixels offer; the 16:9 ones show less of the field, above and below.
+const CAM_SIZES = [[3264, 2448], [2592, 1944], [2048, 1536], [1600, 1200], [1280, 960], [800, 600], [640, 480], [1920, 1080], [1280, 720]];
+
+/* camera.width and camera.height as one choice; the two number fields behind it stay what is saved, and
+   show for a size that is not in the list. */
+function sizeInput(w, h, disabled) {
+  const known = CAM_SIZES.some(([a, b]) => a === w.value && b === h.value);
+  const opts = CAM_SIZES.map(([a, b]) => `<option value="${a}x${b}" ${a === w.value && b === h.value ? "selected" : ""}>${a} × ${b}${
+    a * 9 === b * 16 ? " (16:9)" : ""}</option>`).join("");
+  return `<div class="camsize"><select id="camSize" aria-label="${esc(t("setCamSize"))}" ${disabled ? "disabled" : ""}>${opts}
+      <option value="" ${known ? "" : "selected"}>${t("setCamSizeOther")}</option></select>
+    <span class="own" ${known ? "hidden" : ""}>${settingInput(w, disabled)} × ${settingInput(h, disabled)}</span></div>
+    <div class="note">${t("setCamSizeHint")}</div>`;
+}
+
 function readInput(el, it) {
   if (it.type === "bool") return el.checked;
   if (it.type === "list") return el.value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -6340,7 +6357,10 @@ async function viewSettings() {
   // Paths, the connection string and lists get a whole row; short values share one.
   const wide = (it) => it.type === "list" || /(^|_)dir$|file$|connection$/.test(name(it));
   const isDir = (it) => it.editable && /(^|_)dir$/.test(name(it));
-  const item = (it) => `<div class="sitem${wide(it) ? " wide" : ""}">
+  const camH = items["camera.height"], sized = items["camera.width"] && camH;   // both in one choice
+  const item = (it) => sized && it === camH ? "" : sized && it.key === "camera.width" ? `<div class="sitem">
+      <button type="button" class="helpname" title="${esc(it.help)}" aria-label="${esc(t("setCamSize"))}: ${esc(t("setHelpTap"))}" data-help="${esc(it.key)}">${t("setCamSize")}</button>
+      ${sizeInput(it, camH, !s.can_save)}</div>` : `<div class="sitem${wide(it) ? " wide" : ""}">
       <button type="button" class="helpname" title="${esc(it.help)}" aria-label="${esc(name(it))}: ${esc(t("setHelpTap"))}" data-help="${esc(it.key)}">${it.unclear ? `<span class="todo">●</span>` : ""}${esc(name(it))}</button>
       ${isDir(it) ? `<div class="withbtn">${settingInput(it, !s.can_save)}<button type="button" class="pick" data-for="${esc(it.key)}" ${s.can_save ? "" : "disabled"}>${t("pickFolder")}</button></div>`
         : settingInput(it, !s.can_save)}
@@ -6380,6 +6400,13 @@ async function viewSettings() {
     d.textContent = plainHelp(items[b.dataset.help].help);
     row.appendChild(d);
   }));
+  const size = $("#camSize");
+  if (size) size.onchange = () => {
+    size.closest(".camsize").querySelector(".own").hidden = !!size.value;
+    if (size.value) size.value.split("x").forEach((v, i) => {
+      main.querySelector(`[data-key="camera.${["width", "height"][i]}"]`).value = v;
+    });
+  };
   const loadChecks = run(async () => {
     const r = await api("GET", "/api/settings/checks");
     if (!$("#checks")) return;  // the page was left (e.g. restart) while checking

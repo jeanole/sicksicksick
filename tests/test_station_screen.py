@@ -20,6 +20,7 @@ import uvicorn
 from laserportal.agent.api import create_app as create_agent_app
 from laserportal.agent.controller import Controller
 from laserportal.agent.drivers.mock import MockDriver
+from laserportal.app_config import AppConfig
 from laserportal.backend.agent_client import AgentClient
 from laserportal.backend.app import create_app
 from laserportal.backend.auth import Auth
@@ -109,10 +110,15 @@ def env(tmp_path, request):
         from laserportal.backend.camera_station import CameraStation
 
         camera = CameraStation(portal, Camera(source="mock", fps=10, scene=Scene(lambda: {}, field=(100, 100), seed=1)))
-    portal_server, url = serve(create_app(portal, auth, ["127.0.0.1"], camera=camera))  # the browser here is the station
+    settings = None
+    if getattr(request, "param", None) == "settings":
+        settings = str(tmp_path / "settings.json")
+        AppConfig.write_default(settings)
+    portal_server, url = serve(create_app(portal, auth, ["127.0.0.1"], camera=camera,   # the browser here is the station
+                                          settings_path=settings))
     ctl.connect()
     page = Page()
-    yield {"ctl": ctl, "driver": driver, "page": page, "url": url, "camera": camera}
+    yield {"ctl": ctl, "driver": driver, "page": page, "url": url, "camera": camera, "settings": settings}
     page.close()
     if camera:
         camera.camera.close()
@@ -368,3 +374,30 @@ def test_a_template_is_connected_to_a_taught_part_on_its_page(env):
     page.do(eval="document.querySelector('#dlg button[value=ok]').click()")
     page.do(wait="!!document.querySelector('#taughtParts') && !document.querySelector('#taughtParts [data-del]')")
     assert api(page, "GET", "/api/camera/parts") == {"parts": [], "own": []}
+
+
+@pytest.mark.parametrize("env", ["settings"], indirect=True)
+def test_the_camera_resolution_is_chosen_from_a_list(env):
+    """One choice sets width and height; a size that is not in the list can still be typed."""
+    page = env["page"]
+    page.do(goto=env["url"] + "/")
+    api(page, "POST", "/api/login", {"username": "admin", "password": "admin-pass"})
+    open_page(env, "#/settings", "document.querySelector('#camSize')")
+
+    def saved():
+        cam = AppConfig.load(env["settings"]).v["camera"]
+        return cam["width"], cam["height"]
+
+    def choose(value, then=""):
+        page.do(eval="""(() => { const s = document.querySelector('#camSize'); s.closest('details').open = true;
+          s.value = '%s'; s.onchange(); %s window.before = s; document.querySelector('#save').click(); })()""" % (value, then))
+        page.do(wait="document.querySelector('#camSize') && document.querySelector('#camSize') !== window.before")
+
+    own = "document.querySelector('.camsize .own').hidden"
+    assert page.do(eval="document.querySelector('#camSize').value") == "3264x2448" and page.do(eval=own)
+    choose("2048x1536")
+    assert saved() == (2048, 1536) and page.do(eval="document.querySelector('#camSize').value") == "2048x1536"
+    choose("", "document.querySelector('[data-key=\"camera.width\"]').value = 1000;"
+               "document.querySelector('[data-key=\"camera.height\"]').value = 700;")
+    assert saved() == (1000, 700)
+    assert page.do(eval="document.querySelector('#camSize').value") == "" and not page.do(eval=own)
