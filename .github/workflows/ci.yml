@@ -2,13 +2,23 @@ name: CI
 
 on:
   push:
+    branches: [main]     # not tags: a release tags a commit that main has already tested
+    paths-ignore: ["docs/**", "**.md"]
   pull_request:
+    paths-ignore: ["docs/**", "**.md"]
   release:
-    types: [published]   # the exe job attaches the tested zip to the release
+    types: [published]   # runs only the exe job, which attaches the zip to the release
+  workflow_dispatch:     # by hand, for any branch: all tests and the exe
+
+# A newer push to the same branch or pull request stops the older run. A release is never stopped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
 
 jobs:
   linux:
     name: Linux, Python ${{ matrix.python }}
+    if: github.event_name != 'release'
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -24,6 +34,7 @@ jobs:
 
   station-screen:
     name: Station screen in a browser
+    if: github.event_name != 'release'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +52,7 @@ jobs:
 
   fake-dll:
     name: Build stand-in MarkEzd.dll (32-bit)
+    if: github.event_name != 'release'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -59,7 +71,7 @@ jobs:
 
   windows-x86:
     name: Windows 32-bit, Python ${{ matrix.python }}
-    needs: fake-dll
+    needs: fake-dll   # skipped with it on a release
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -86,7 +98,7 @@ jobs:
 
   exe:
     name: Build sickshitserver.exe (Windows 32-bit)
-    needs: fake-dll
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     permissions:
       contents: write   # gh release upload
@@ -96,10 +108,6 @@ jobs:
         with:
           python-version: "3.8"   # the last Python for Windows 7
           architecture: x86       # MarkEzd.dll is 32-bit
-      - uses: actions/download-artifact@v4
-        with:
-          name: fake-markezd
-          path: fake
       - run: pip install ".[backend,camera]" pyinstaller
       - run: python packaging/build.py --zip
       - uses: actions/upload-artifact@v4
