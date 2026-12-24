@@ -36,6 +36,8 @@ class AgentClient:
             r = self.http.request(method, path, headers=self.headers, **kw)
         except httpx.HTTPError as e:
             raise AgentUnavailable(str(e))
+        except ValueError as e:  # NaN or infinity is no JSON
+            raise AgentRefused(422, {"error": "not a usable number: %s" % e})
         if r.status_code >= 400:
             try:
                 body = r.json()
@@ -135,10 +137,12 @@ class AgentClient:
         """Red light on a box of the field [x0, y0, x1, y1] mm, job or not; off with preview_stop."""
         return self._json("POST", "/preview/box", json={"box": [float(v) for v in box]})
 
-    def mark(self, attempt_id: str, entity: Optional[str] = None) -> Dict:
+    def mark(self, attempt_id: str, entity: Optional[str] = None, stop_seq: Optional[int] = None) -> Dict:
         body = {"attempt_id": attempt_id}
         if entity:
             body["entity"] = entity
+        if stop_seq is not None:   # the agent refuses when Stop was pressed since this count was read
+            body["stop_seq"] = stop_seq
         # Before it fires, the agent may wait for the command lock (call_timeout + 10 s), for the door
         # (its stuck time) and for the start condition (mark_input_wait): well past the default 15 s.
         # Timing out here would tell the operator "not reachable" about a mark that then happens.

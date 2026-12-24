@@ -387,6 +387,9 @@ class Controller:
         # and is cancelled if it has changed before the laser fires: while the Mark waits for the
         # door or the inputs the state is still Loaded, and Stop would otherwise find nothing to stop.
         self._stop_seq = 0
+        # Stop was pressed during this run: no further plate starts, even when the DLL cannot stop the
+        # plate that runs (then _stop_requested is taken back, because that plate is marked to its end).
+        self._no_more_plates = False
         self._stop_escalating = False  # a thread is giving up a mark that Stop did not end
         self._mark_seq: Optional[int] = None  # the count a Mark in preparation started with
         self._preview_stop = threading.Event()
@@ -715,6 +718,9 @@ class Controller:
                     self._live_door_open = True
                     log.warning("door seen %s while marking (inputs %s): stopping the laser; the mark will "
                                 "not count", self.door_state(), format(value, "016b"))
+                if self._live_door_open:
+                    # On every reading until the laser has ended, not once: the DLL forgets a stop sent
+                    # in the moment before its mark starts, and the mark would run on with the door open.
                     try:
                         self.driver.stop_mark()
                     except Exception as e:  # noqa: BLE001
@@ -1337,10 +1343,17 @@ class Controller:
         def work():
             try:
                 before = self.driver.read_outputs()
-                self.driver.write_outputs(before | mask)
-                if ms > 0:
-                    time.sleep(ms / 1000.0)
-                    self.driver.write_outputs(self.driver.read_outputs() & ~mask)
+                try:
+                    self.driver.write_outputs(before | mask)
+                    if ms > 0:
+                        time.sleep(ms / 1000.0)
+                finally:
+                    if ms > 0:   # off again whatever happened: a relay left on keeps pushing the door
+                        try:
+                            now = self.driver.read_outputs()
+                        except DriverError:
+                            now = before
+                        self.driver.write_outputs(now & ~mask)
                 return self.driver.read_outputs()
             except DriverError as e:
                 if e.code in (-2, -3):  # not supported: no fault, the board is fine
@@ -2081,6 +2094,8 @@ class Controller:
             raise AgentError(422, "alignment must be a finite number")
         if abs(a["dx"]) > ALIGN_LIMIT_MM or abs(a["dy"]) > ALIGN_LIMIT_MM or abs(a["angle"]) > ALIGN_LIMIT_DEG:
             raise AgentError(422, "alignment beyond %.0f mm / %.0f degrees" % (ALIGN_LIMIT_MM, ALIGN_LIMIT_DEG))
+        if abs(a["cx"]) > PLACE_LIMIT_MM or abs(a["cy"]) > PLACE_LIMIT_MM:  # far off, one degree moves the layout metres
+            raise AgentError(422, "the turning point of the alignment is beyond %.0f mm" % PLACE_LIMIT_MM)
         return a
 
     def _place(self, job: "LoadedJob", sl: Dict) -> None:
@@ -2487,13 +2502,16 @@ class Controller:
             if self._mark_seq is not None and self._stop_seq != self._mark_seq:
                 raise AgentError(409, self.STOPPED_BEFORE_MARK)
 
-    def mark(self, attempt_id: str, entity: Optional[str] = None) -> Dict:
+    def mark(self, attempt_id: str, entity: Optional[str] = None, stop_seq: Optional[int] = None) -> Dict:
         """Mark the loaded job; with ENTITY only that named object (lmc1_MarkEntity), and the job then
         stays loaded, since the rest of the layout is not marked yet.
 
         A Stop that comes after this request and before the laser fires (while it waits for the
-        command lock, the door or the inputs) cancels it: nothing is marked."""
+        command lock, the door or the inputs) cancels it: nothing is marked. STOP_SEQ: status()'s count
+        of Stops when the portal began to prepare this mark; a Stop since then cancels it too."""
         seq = self._stop_seq  # read before waiting for the command lock
+        if stop_seq is not None and stop_seq != seq:
+            raise AgentError(409, self.STOPPED_BEFORE_MARK)
         with self._op():
             self._mark_seq = seq
             try:
@@ -2536,6 +2554,13 @@ class Controller:
                 raise AgentError(409, self._door_refusal())
         self._wait_for_input_condition(attempt_id)
         self._check_laser_ready()
+        if self.door_seen() or self._sig("door_open") is not None:
+            # Waiting and asking took time (seconds, with a start condition): the door may be open again.
+            self.inputs = self._dll(self.driver.read_inputs)
+            if self.door_open():
+                log.info("mark %s refused: %s just before the start (inputs %s: %s)", attempt_id, self._door_refusal(),
+                         format(self._inputs, "016b"), self._describe_inputs())
+                raise AgentError(409, self._door_refusal())
         log.info("mark %s of job %s (%d plate(s)%s) starts: inputs %s (%s)", attempt_id, job.job_id, len(job.slots),
                  ", only object %s" % entity if entity else "",
                  "none" if self._inputs is None else format(self._inputs, "016b"), self._describe_inputs())
@@ -2555,6 +2580,7 @@ class Controller:
             self.attempts[attempt_id] = attempt
             self._current_attempt = attempt
             self._stop_requested = False
+            self._no_more_plates = False
             self._live_door_open = False
             self._live_closed_at = None
             self._door_not_reopened = False
@@ -2575,11 +2601,23 @@ class Controller:
             try:
                 self._cycle_output(True, "before mark %s" % attempt_id)
                 for rec, sl in zip(attempt.slots, job.slots):
-                    if self._stop_requested or halted or fault is not None or cut is not None:
+                    if self._stop_requested or self._no_more_plates or halted or fault is not None or cut is not None:
                         rec["result"] = "not_fired"  # Stop or a fault ended the run before this plate
                         continue
                     rec["started_at"] = time.time()
                     try:
+                        if rec is not attempt.slots[0] and (self.door_seen() or self._sig("door_open") is not None):
+                            # The door was closed for the first plate. A machine that opens it when a mark
+                            # ends (door_opens_after_mark) has it open now: never fire the next plate then.
+                            self.inputs = self.driver.read_inputs()
+                            if self.door_open():
+                                cut = "before plate %s: %s" % (sl["key"], self._door_refusal())
+                        if cut is None and self._live_door_open:
+                            cut = "the door was opened before plate %s started" % sl["key"]
+                        if cut is not None:
+                            log.warning("mark %s: %s", attempt_id, cut)
+                            rec["result"], rec["finished_at"] = "not_fired", time.time()
+                            continue
                         if self.mark_input_condition is not None and rec is not attempt.slots[0]:
                             # The .ezd waits for its condition again before every plate: a door opened
                             # between plates would leave lmc1_Mark waiting until the mark timeout.
@@ -2595,6 +2633,11 @@ class Controller:
                             self._set_texts(job, job.texts_of(sl))
                         if job.transformed:
                             self._place(job, sl)
+                        if self._live_door_open:   # seen by the input watch while the plate was set up
+                            cut = "the door was opened before plate %s started" % sl["key"]
+                            log.warning("mark %s: %s", attempt_id, cut)
+                            rec["result"], rec["finished_at"] = "not_fired", time.time()
+                            continue
                         # True: the DLL says the mark was stopped (USERSTOP), whoever stopped it.
                         if entity:
                             dll_stopped = bool(self.driver.mark_entity(entity))
@@ -2813,7 +2856,7 @@ class Controller:
         if preparing and state == S.LOADED:
             log.info("stop: the mark in preparation is cancelled before it fires")
         if state == S.MARKING:
-            self._stop_requested = True
+            self._stop_requested = self._no_more_plates = True
             attempt = self._current_attempt
             # A test burn has no attempt: wait on its own event instead.
             done = attempt.done if attempt is not None else self._burn_done
@@ -2914,11 +2957,20 @@ class Controller:
             return self.driver.mark_check_lines
         raise AgentError(422, "test burn must be %s" % ", ".join(BURN_KINDS))
 
-    @_serialised
     def test_burn(self, kind: str, params: Optional[Dict] = None) -> Dict:
         """Fire a test pattern that needs no template: a line or point with a pen of what is loaded,
         crosses to measure the field, or the DLL's check pattern. Idle or Loaded (the job stays);
-        Stop ends it like a mark. Not logged as a mark: no part is marked."""
+        Stop ends it like a mark, also while it is still being prepared. Not logged as a mark: no part
+        is marked."""
+        seq = self._stop_seq  # as in mark()
+        with self._op():
+            self._mark_seq = seq
+            try:
+                return self._test_burn(kind, params)
+            finally:
+                self._mark_seq = None
+
+    def _test_burn(self, kind: str, params: Optional[Dict]) -> Dict:
         if self.test_mode:
             raise AgentError(409, self.TEST_MODE_REFUSAL)
         with self._lock:
@@ -2937,6 +2989,7 @@ class Controller:
         with self._lock:
             if self.state != before:
                 raise AgentError(409, "state changed to %s" % self.state)
+            self._not_stopped()
             self._current_attempt = None
             self._stop_requested = False
             self._live_door_open = False
@@ -2952,7 +3005,7 @@ class Controller:
         def work():
             # A Stop that came after the state went Marking but before the DLL started: the DLL
             # forgets a stop sent before the burn, so do not fire at all.
-            if self._stop_requested:
+            if self._stop_requested or self._live_door_open:
                 return not_fired
             try:
                 self._cycle_output(True, "before test burn %s" % kind)   # the button box: as for a mark
@@ -2990,7 +3043,7 @@ class Controller:
         self._set_state(back)
         if isinstance(out, DriverError):
             raise AgentError(501, str(out))
-        if out is not_fired:
+        if out is not_fired and not (door and not stopped):
             log.info("test burn %s stopped before it fired", kind)
             return {"kind": kind, "result": S.RESULT_STOPPED, "fired": False, **self.status()}
         if door and not stopped:

@@ -16,3 +16,5 @@ node_modules/
 vendor/ezcad/*.dll
 docs/sdk/
 samples/ezd/
+samples/camera/
+docs/field-reports/

@@ -137,6 +137,8 @@ def _write_json(path: str, data: Dict) -> None:
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())  # on disk before anything relies on it (power cut during a swap)
     os.replace(tmp, path)
 
 
@@ -378,6 +380,8 @@ def _write_journal(root: str, moves: List[Tuple[str, str]], helper_exe: Optional
         os.makedirs(d["update"], exist_ok=True)
         with open(d["recover"], "wb") as f:
             f.write(recover_script(helper_exe, root))
+            f.flush()
+            os.fsync(f.fileno())
     _write_json(d["journal"], dict(info or {}, pid=os.getpid(), at=time.time(), moves=[list(m) for m in moves]))
 
 

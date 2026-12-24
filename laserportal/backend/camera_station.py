@@ -140,6 +140,9 @@ NOT_STORED_IN_LOG = ("h", "points", "ref", "jpg", "objects", "view")   # too lon
 MOUNTS = ("housing", "head")
 MOVED_PX = 2.0             # the picture moved further than this since calibrating: the camera was moved (shown, allowed for)
 MOVED_MM = 0.3             # ... and further than this: 2 pixels of a fine picture are less than a mount gives
+NEAR_MM = 2.0             # aligning: readings of the frame this near to where it belongs are told against each other
+AGREE = 2.0               # ... and count together when they agree within this many times the tolerance
+PLATE_DOUBT = 0.04        # a plate seen this much larger or smaller than it is: its edges are asked as well
 PLATE_SCALE_MAX = 1.5      # a fixed camera sees a plate this much larger at most (a part top a third of the way up to it)
 SCALE_LIMITS = (0.5, 2.0)  # how much larger or smaller than calibrated a step may be seen, else it is not believed
 SCALE_LIMITS_HEAD = (0.85, 1.18)   # ... by a camera on the head: always about as far from the part (30 mm out of focus: 10%)
@@ -153,6 +156,7 @@ DETECTIONS = ("measure", "auto-align", "teach", "teach-check", "recognise")   # 
 KEPT_ANYWAY = ("teach", "teach-check")   # with "failures" too: what a part was taught from tells why it is not found later
 PICTURES_SENT_BYTES = 150 * 1024 * 1024   # of them in the zip to send, the newest first
 PICTURES_KEPT = 400        # files in the picture folder at most (the oldest go): about 60 actions
+PICTURES_KEPT_ALL = 2000   # ... with keep_pictures "all": a day of trying out, about 400 MB
 RED_PLACES = ((-1, 1), (1, 1), (1, -1), (-1, -1), (0, 1), (1, 0), (0, -1), (-1, 0))   # see _view_by_red
 RED_NEAR_MM = 1.5          # the red frame seen this near to where it is expected: the camera stands as last seen
 RED_ROOM_MM = 5.0          # less room than this to move the frame tells nothing about a turn
@@ -204,6 +208,8 @@ class CameraStation:
         self.tol_mm, self.tol_deg, self.max_steps = float(tol_mm), float(tol_deg), int(max_steps)
         self.focus_tol_mm = float(focus_tol_mm)
         self._busy = threading.Lock()
+        self._stops = 0                       # the portal's count of Stops when this action began ...
+        self._stop_seq: Optional[int] = None  # ... and the laser's (the Stop button at the machine counts there)
         self._cal_ready: Optional[Tuple[float, Optional[float]]] = None   # see calibrate_ready
         self.last: Optional[Dict] = None   # the last measurement, for the overlay of the live view
         self._seen: Optional[Tuple] = None   # see _remember
@@ -313,7 +319,7 @@ class CameraStation:
             if jid.startswith("B"):
                 jobs = self.portal.get_batch(int(jid[1:]))["jobs"]
                 jid = str(jobs[0]["id"]) if jobs else ""
-            pt = (self.portal.get_job(int(jid)).get("part_type") or "").strip() if jid else ""
+            pt = (self.portal.get_job(int(jid), next_ref=False).get("part_type") or "").strip() if jid else ""
         except (ValueError, PortalError):
             pt = ""
         return pt or self._only_part_type(t["name"])
@@ -457,7 +463,7 @@ class CameraStation:
                     "at", "by", "rms_mm", "max_mm", "mm_per_px", "size", "points_used", "template", "burnt", "printed")}},
                 "target_size": self.target_size(cal),
                 "field": [self.portal.field_width_mm, self.portal.field_height_mm],
-                "calibration_fits": fits,
+                "calibration_fits": fits and self._same_way_up(cal),
                 "tolerance": {"mm": self.tol_mm, "deg": self.tol_deg, "focus_mm": self.focus_tol_mm},
                 "focus": self._focus_brief(self.focus_calibration()),
                 "mock": self.camera.scene.demo_state() if self.is_mock else None,
@@ -481,6 +487,8 @@ class CameraStation:
             return st
         if st.get("state") not in (S.LOADED, S.PREVIEW) or not st.get("job"):
             raise PortalError(409, "camera: load a job first (the laser must be Loaded or showing the red light)")
+        if not marking:
+            self._not_stopped(st)
         slots = st["job"].get("slots") or []
         if not marking and (len(slots) != 1 or slots[0].get("dx") or slots[0].get("dy")):
             raise PortalError(409, "camera: works for one plate per run so far, this run has several")
@@ -489,7 +497,7 @@ class CameraStation:
     def _template(self, st: Dict) -> Dict:
         jid = str(st["job"]["job_id"])
         try:
-            tid = (self.portal.get_batch(int(jid[1:])) if jid.startswith("B") else self.portal.get_job(int(jid)))["template"]["id"]
+            tid = (self.portal.get_batch(int(jid[1:])) if jid.startswith("B") else self.portal.get_job(int(jid), next_ref=False))["template"]["id"]
         except (ValueError, PortalError):
             raise PortalError(409, "camera: the loaded job is not one of the portal's")
         with self.portal.db.connect() as conn:
@@ -499,6 +507,7 @@ class CameraStation:
         """Red light on (the frame of the whole layout) or off. Returns whether it was on before
         (for off; True for on)."""
         if on:
+            self._not_stopped(self._agent(self.portal.agent.status))
             # The frame of the whole layout, whatever the operator had the red light show.
             self._agent(self.portal.agent.preview_start, "frame", "")
             return True
@@ -511,7 +520,7 @@ class CameraStation:
     def _restore_red(self, before: Dict) -> None:
         """The red light as it was before a measurement (on with its mode and object, or off)."""
         try:
-            if before.get("state") == S.PREVIEW and not (before.get("preview") or {}).get("box"):
+            if before.get("state") == S.PREVIEW and not self._stopped() and not (before.get("preview") or {}).get("box"):
                 p = before.get("preview") or {}
                 self._agent(self.portal.agent.preview_start, p.get("mode") or "frame", p.get("entity") or "")
             else:
@@ -574,6 +583,7 @@ class CameraStation:
         polls = 0
         while True:
             st = self._agent(self.portal.agent.status)
+            self._not_stopped(st)
             polls += 1
             pv = st.get("preview") or {}
             if "drawing" not in pv:
@@ -676,6 +686,7 @@ class CameraStation:
                                                          "" if g.get("whole") else ", the most allowed")
 
     def _next_picture(self, stream):
+        self._not_stopped()
         t0 = time.monotonic()
         try:
             return next(stream)
@@ -687,6 +698,7 @@ class CameraStation:
                 self._act["capture_s"] += time.monotonic() - t0
 
     def _cam(self, n: int, skip: int = 2, held_s: float = 0.0) -> List:
+        self._not_stopped()
         t0 = time.monotonic()
         try:
             return self.camera.fresh(n, skip=skip, held_s=held_s)
@@ -705,6 +717,14 @@ class CameraStation:
             raise PortalError(503, "camera: OpenCV is not installed (%s)" % e)
         return vision
 
+    def _way_up(self) -> Dict:
+        return {"rotate": self.camera.rotate, "mirror": self.camera.mirror}
+
+    def _same_way_up(self, cal: Dict) -> bool:
+        """Whether the picture is turned and mirrored as when calibrated: its size does not tell a turn by 180
+        degrees. (Calibrations made before this was kept do not say.)"""
+        return cal.get("way_up") in (None, self._way_up())
+
     def _h(self, frame, fresh: bool = True):
         """Pixel of FRAME -> field mm: as calibrated, carried along with the camera's view (see _view)."""
         import numpy as np
@@ -712,10 +732,15 @@ class CameraStation:
         cal = self.calibration()
         if cal is None:
             raise PortalError(409, "camera: not calibrated yet (Station > Camera > Calibrate)")
+        if not self._same_way_up(cal):
+            raise PortalError(409, "camera: the picture is turned or mirrored otherwise than when calibrated: calibrate again")
         if list(cal["size"]) != [frame.shape[1], frame.shape[0]]:
             raise PortalError(409, "camera: the picture is %d x %d now but was %d x %d when calibrated: calibrate again"
                               % (frame.shape[1], frame.shape[0], cal["size"][0], cal["size"][1]))
         h = np.array(cal["h"], dtype=np.float64) @ np.linalg.inv(self._view(frame, cal, fresh))
+        trace = (self._act or {}).get("trace")
+        if trace and "off" in trace["latest"]:   # pixel -> mm as used for that picture: the camera's view moves
+            trace["h"][trace["latest"]["off"]] = h.tolist()
         if cal.get("sheet"):
             self._desk_h = (h,)   # the simulated laser stands still too, whatever the camera does
         return h
@@ -899,11 +924,35 @@ class CameraStation:
         return self.position
 
     def _exclusive(self):
+        """One action at a time (end it with release()). While it runs the laser is the camera's: the
+        portal refuses to mark, load or move the layout, because the alignment may be a temporary one.
+        Stop is always free and ends the action."""
         if not self._busy.acquire(blocking=False):
             log.info("camera: refused, another measurement is running (#%s %s)",
                      *((self._act["no"], self._act["name"]) if self._act else ("?", "?")))
             raise PortalError(409, "camera: another measurement is running")
-        return self._busy
+        try:
+            self._stops, self._stop_seq = self.portal.begin_measuring(), None
+        except BaseException:
+            self._busy.release()
+            raise
+        return self
+
+    def release(self) -> None:
+        self.portal.end_measuring()
+        self._busy.release()
+
+    def _stopped(self, st: Optional[Dict] = None) -> bool:
+        """Whether Stop was pressed since the action began: in the portal, or, as far as the laser's
+        state ST tells, at the machine."""
+        if st is not None and self._stop_seq is None:
+            self._stop_seq = st.get("stop_seq")
+        return self.portal.stop_count != self._stops or (st is not None and st.get("stop_seq") != self._stop_seq)
+
+    def _not_stopped(self, st: Optional[Dict] = None) -> None:
+        if self._busy.locked() and self._stopped(st):
+            self._stops = -1   # stays so: the red light is not switched on again when all is put back
+            raise PortalError(409, "camera: stopped")
 
     # -- logging: one numbered action, its timings and pictures ---------------------------
 
@@ -1012,6 +1061,11 @@ class CameraStation:
         while n in act["pictures"]:
             n, i = "%s-%d" % (name, i), i + 1
         act["pictures"][n] = img
+        # Which picture belongs to which, for running the analysis again elsewhere (tools/camera_replay.py).
+        trace = act.setdefault("trace", {"latest": {}, "h": {}, "empty": {}, "looks": []})
+        trace["latest"][name] = n
+        if name == "empty" and "off" in trace["latest"]:
+            trace["empty"][trace["latest"]["off"]] = n
 
     def _found(self, off, h, **mm) -> None:
         """What was made out in the picture OFF, for its copy with the lines drawn in ("found"): closed lines in
@@ -1075,6 +1129,9 @@ class CameraStation:
                 with open(os.path.join(self.picture_dir, "%s-%s.jpg" % (stem, n)), "wb") as f:
                     f.write(jpg.tobytes())
             info = {k: act[k] for k in ("no", "name", "at", "outcome", "message", "detail", "notes")}
+            from .. import __version__
+
+            info.update(version=__version__, replay=self._replay_info(act))
             info.update(mount=self.mount, camera=act["sent"], seconds=act["seconds"], shots=act["shots"], pictures=sorted(act["pictures"]), last=self.last,
                         tolerance={"mm": self.tol_mm, "deg": self.tol_deg, "focus_mm": self.focus_tol_mm})
             with open(os.path.join(self.picture_dir, stem + ".json"), "w", encoding="utf-8") as f:
@@ -1085,9 +1142,26 @@ class CameraStation:
             log.warning("camera #%d %s: pictures not kept: %s", act["no"], act["name"], e)
             return None
 
+    def _replay_info(self, act: Dict) -> Optional[Dict]:
+        """What running the analysis again on the kept pictures needs: the calibration, the taught part, the
+        template's sizes, and for every picture pixel -> mm as it was used. Never fails the action."""
+        try:
+            trace = act.get("trace") or {}
+            cal = self.calibration() or {}
+            name, t = act.get("template"), act.get("sizes")
+            target = (self.target(name) if name else None) or (self.part(act["part"]) if act.get("part") else None)
+            return {"field": [self.portal.field_width_mm, self.portal.field_height_mm], "fixed": self.fixed,
+                    "calibration": {k: cal.get(k) for k in ("h", "size", "at", "rms_mm", "max_mm", "mm_per_px", "sheet")},
+                    "template": t,
+                    "part": act.get("part"), "taught": None if not target else {k: v for k, v in target.items() if k != "jpg"},
+                    "h": trace.get("h") or {}, "empty": trace.get("empty") or {}, "looks": trace.get("looks") or []}
+        except Exception as e:  # noqa: BLE001
+            log.warning("camera #%d %s: what the replay needs not kept: %s", act["no"], act["name"], e)
+            return None
+
     def _prune(self) -> None:
         names = sorted(n for n in os.listdir(self.picture_dir) if n.endswith((".jpg", ".json")))
-        for n in names[:max(0, len(names) - PICTURES_KEPT)]:
+        for n in names[:max(0, len(names) - (PICTURES_KEPT_ALL if self.keep_pictures == "all" else PICTURES_KEPT))]:
             try:
                 os.remove(os.path.join(self.picture_dir, n))
             except OSError:
@@ -1252,6 +1326,7 @@ class CameraStation:
             box = layout((self.portal.field_width_mm, self.portal.field_height_mm))["box"]
         else:
             raise PortalError(422, "camera: which box: target or sheet")
+        self.portal._not_measuring()
         log.info("camera: red light on the %s box %s mm (%s)", which, box, _uname(user))
         st = self._agent(self.portal.agent.preview_box, [round(v, 3) for v in box])
         return {"box": box, "state": st.get("state")}
@@ -1310,7 +1385,7 @@ class CameraStation:
         # No reference picture yet: this one shows the sheet. The empty field gives it (_take_empty_body).
         cal = {"h": h.tolist(), "rms_mm": round(fit["rms_mm"], 3), "max_mm": round(fit["max_mm"], 3), "lens": lens,
                "mm_per_px": round(V.mm_per_px(h), 4), "size": [int(off.shape[1]), int(off.shape[0])],
-               "points_used": s["markers"], "template": None, "at": time.time(), "by": _uname(user),
+               "points_used": s["markers"], "template": None, "way_up": self._way_up(), "at": time.time(), "by": _uname(user),
                "printed": {"step": lay["step"], "markers": s["markers"], "turn": round(where["turn"], 3),
                            "shift": [round(v, 3) for v in where["shift"]], "scale": round(where["scale"], 4),
                            "half_off_mm": round(where["half_off_mm"], 3)}}
@@ -1341,7 +1416,7 @@ class CameraStation:
         # No reference picture yet: this one shows the sheet. The empty field gives it (_take_empty_body).
         cal = {"h": fit["h"], "rms_mm": round(fit["rms_mm"], 3), "max_mm": round(fit["max_mm"], 3), "sheet": True, "lens": lens,
                "mm_per_px": round(V.mm_per_px(np.array(fit["h"])), 4), "size": [int(off.shape[1]), int(off.shape[0])],
-               "points_used": s["markers"], "template": None, "at": time.time(), "by": _uname(user)}
+               "points_used": s["markers"], "template": None, "way_up": self._way_up(), "at": time.time(), "by": _uname(user)}
         self._put("calibration", cal, user, note="sheet, %d markers, rms %.2f mm" % (s["markers"], fit["rms_mm"]))
         self.last = None
         self.position = None
@@ -1388,7 +1463,7 @@ class CameraStation:
                 raise PortalError(409, "camera: STOP was pressed: no crosses were burnt")
             t0 = time.monotonic()
             try:
-                out = self.portal.test_burn("target", {"width": w, "height": h}, user or {})
+                out = self.portal.test_burn("target", {"width": w, "height": h}, user or {}, by_camera=True)
                 if out.get("result") != "done":
                     raise PortalError(409, "camera: the crosses were not burnt to the end (%s)" % (out.get("message") or out.get("result")))
                 time.sleep(CAL_BURNT_S)
@@ -1437,7 +1512,7 @@ class CameraStation:
         cal = {"h": fit["h"], "rms_mm": round(fit["rms_mm"], 3), "max_mm": round(fit["max_mm"], 3), "jpg": self._pack(before),
                "mm_per_px": round(V.mm_per_px(np.array(fit["h"])), 4), "size": [int(before.shape[1]), int(before.shape[0])],
                "points": [{"px": p, "mm": q, "err_mm": round(e, 3)} for p, q, e in zip(px, mm, fit["errors_mm"])],
-               "points_used": len(px), "missed": m["of"] - m["found"], "lens": lens, "template": None,
+               "points_used": len(px), "missed": m["of"] - m["found"], "lens": lens, "template": None, "way_up": self._way_up(),
                "burnt": {"width": w, "height": h, "nx": t["nx"], "ny": t["ny"]}, "at": time.time(), "by": _uname(user)}
         self._put("calibration", cal, user, note="%s x %s mm target, %d crosses, rms %.2f mm" % (_f(w, 0), _f(h, 0), len(px), fit["rms_mm"]))
         self._log("kept: 1 pixel = %s mm in the middle of the field; the picture before burning kept as the reference "
@@ -1474,6 +1549,8 @@ class CameraStation:
                                        "frame on it by hand and keep that position" % (pt, t["name"]))
             raise PortalError(409, "camera: template %s has no plate size (Templates, step 4) and no part was taught "
                                    "for it (Templates > Part and camera)" % t["name"])
+        if self._act is not None:
+            self._act["sizes"] = {k: t.get(k) for k in ("name", "plate_width_mm", "plate_height_mm")}
         off = self._off_frame()
         h = self._h(off)
         if self._red_due:
@@ -1679,6 +1756,24 @@ class CameraStation:
                     seen = []
                     plates = V.find_plates(off, h, size, field, scale=scale, seen=seen)
                     self._log_seen("by contrast", seen, plates)
+                # The patch says where the plate is, its four edges say it exactly: the patch has the shadow beside the
+                # plate in it, and which of the two was asked must not depend on how well the size entered fits.
+                seen, rough = [], plates
+                plates = [V.edges_at(off, h, size, p, seen) or p for p in rough]
+                if rough:
+                    self._log_seen("by its edges, near the patch", seen, [p for p in plates if "edges" in p])
+                if plates and "edges" in plates[0]:
+                    self._log("the edges put the plate %s mm and %s° from the middle of its patch",
+                              _f(math.hypot(plates[0]["cx"] - rough[0]["cx"], plates[0]["cy"] - rough[0]["cy"])),
+                              _f(abs((plates[0]["angle"] - rough[0]["angle"] + 90.0) % 180.0 - 90.0)))
+                elif plates and not self.fixed and plates[0]["error"] > PLATE_DOUBT:
+                    # Not clear there, and not quite its size: a shadow or glare across it may have cut a piece off, and its middle
+                    # would be wrong by half of that. Its edges tell, if they are seen there.
+                    seen, near = [], plates[0]
+                    fitted = [p for p in V.fit_plates(off, h, size, field, seen=seen)
+                              if math.hypot(p["cx"] - near["cx"], p["cy"] - near["cy"]) <= V.PLATE_SIZE_TOL * max(size)]
+                    self._log_seen("not quite its size: by its edges", seen, fitted)
+                    plates = fitted or plates
                 if not plates and empty is not None and not self.fixed:
                     # Bare metal on bare metal under the lamps: no whole patch, but its four edges. Only with the
                     # empty field: without it a gap between the table's slots can look like the plate.
@@ -1987,6 +2082,15 @@ class CameraStation:
                 "px": {"plate": V.to_px(h, pts).round(1).tolist(),
                        "outline": V.to_px(h, outline["corners"]).round(1).tolist(),
                        "target": V.to_px(h, want).round(1).tolist()}}
+        trace = (self._act or {}).get("trace")
+        if trace:
+            trace["looks"].append({
+                "pictures": {n: trace["latest"].get(n) for n in ("off", "on")}, "align": m["align"], "mode": m["mode"],
+                "frame_wanted": self._frame_wanted(st, look["t"]),
+                "frame": {**{n: r(outline[n]) for n in ("cx", "cy", "long", "short", "angle")},
+                          **{n: int(outline[n]) for n in ("fitted", "pixels", "peak") if n in outline}},
+                "part": seen, "belongs": {"dx": r(shown["dx"]), "dy": r(shown["dy"]), "angle": r(shown["angle"])},
+                "correction": m["correction"], "off_by": m["off"], "scale": m["scale"], "ok": ok})
         if self._act is not None:
             wanted = None if not look["shape"] else self._frame_wanted(st, look["t"])
             self._tell(frame_wanted=wanted, lit_px=outline["pixels"], measured={
@@ -2578,6 +2682,7 @@ class CameraStation:
             look = self._prepare_clear(st)
             self._lap("find the part")
             steps, moved, best = 0, None, None
+            near: List[Dict] = []   # where the readings near the part's place each put the frame (alignments)
             while True:
                 m = self._see_outline(st, look)
                 self._lap("measure the frame")
@@ -2596,7 +2701,32 @@ class CameraStation:
                     best = (far, m, {k: a.get(k, 0.0) for k in ("dx", "dy", "angle")}, dict(lines or {}))
                 if m["ok"]:
                     break
-                if steps >= self.max_steps:
+                # Drawing the frame takes long: every reading of it near its place counts, not only the last. The
+                # laser moves it exactly as told, so each reading says where the frame belongs, and their middle
+                # says it better than any one of them.
+                asked = self._asked(st, look, a, m["correction"])
+                rest, scattered = None, False
+                if far <= NEAR_MM:
+                    near.append(asked)
+                if len(near) >= 2:
+                    ways = [self._from_to(st, look, a, n) for n in near]
+                    rest = {k: sum(w[k] for w in ways) / len(ways) for k in ("dx", "dy", "angle")}
+                    apart = (max(math.hypot(u["dx"] - v["dx"], u["dy"] - v["dy"]) for u in ways for v in ways),
+                             max(abs(u["angle"] - v["angle"]) for u in ways for v in ways))
+                    agree = apart[0] <= AGREE * self.tol_mm and apart[1] <= AGREE * self.tol_deg
+                    left = (math.hypot(rest["dx"], rest["dy"]), abs(rest["angle"]))   # laser mm, as the corrections are
+                    self._log("%d readings near its place: %s mm / %s° apart (%s), their middle %s mm / %s° from here",
+                              len(near), _f(apart[0], 3), _f(apart[1], 3), "they agree" if agree else "they do NOT agree",
+                              _f(left[0], 3), _f(left[1], 3))
+                    if agree and left[0] <= self.tol_mm and left[1] <= self.tol_deg:
+                        m = dict(m, ok=True, off={"mm": round(left[0], 3), "deg": round(left[1], 3)}, readings=len(near),
+                                 correction={k: round(rest[k], 3) for k in ("dx", "dy", "angle")})
+                        self._log("WITHIN by the middle of %d readings: no further step, the frame is not drawn again", len(near))
+                        break
+                    scattered = not agree and len(near) >= 3
+                    if scattered:
+                        self._log("the readings of the frame scatter more than the tolerance allows to tell: no further step")
+                if steps >= self.max_steps or scattered:
                     if best[1] is not m:   # the last step went past it: the frame stays where it fitted best
                         _far, m, at, lines = best
                         self._log("the last step did not bring it nearer: back to the best one, off %s mm / %s°, alignment %s",
@@ -2605,13 +2735,9 @@ class CameraStation:
                         if (self._act or {}).get("found"):
                             self._act["found"]["lines"].update(lines)
                     break
-                new = {k: a.get(k, 0.0) + m["correction"][k] for k in ("dx", "dy", "angle")}
-                # The frame's middle goes where it belongs; the turn alone already moves it when the
-                # laser turns the layout about another point than that middle.
-                moved = ((m["outline"]["cx"], m["outline"]["cy"]), (m["correction"]["dx"], m["correction"]["dy"]))
-                tx, ty = self._turn_moves(st, look, a, m["correction"]["angle"])
-                new["dx"], new["dy"] = new["dx"] - tx, new["dy"] - ty
-                new["angle"] = (new["angle"] + 180.0) % 360.0 - 180.0
+                step = rest if rest is not None else m["correction"]
+                new = self._asked(st, look, a, step)
+                moved = ((m["outline"]["cx"], m["outline"]["cy"]), (step["dx"], step["dy"]))
                 self._log("step %d: alignment %s -> %s", steps + 1, {k: round(a.get(k, 0.0), 3) for k in ("dx", "dy", "angle")},
                           {k: round(v, 3) for k, v in new.items()})
                 # From where the frame was: a layout drawn beside the file's middle has a large dx or dy of its own.
@@ -2627,6 +2753,7 @@ class CameraStation:
                     raise PortalError(409, "camera: the part lies too far off (%.1f mm needed; the limit is %.0f mm): move "
                                            "the part" % (need, most))
                 self._stays_in_field(st, look, a, new)
+                self._not_stopped(self._agent(self.portal.agent.status))
                 st = self._agent(self.portal.agent.align, new)
                 self._lap("move the frame")
                 steps += 1
@@ -2657,6 +2784,21 @@ class CameraStation:
         if not m["ok"]:
             self._act["outcome"] = "not-converged"   # its pictures are kept like a refusal's
         return m
+
+    def _asked(self, st: Dict, look: Dict, a: Dict, c: Dict) -> Dict:
+        """The alignment that moves the frame's middle by C["dx"], C["dy"] and turns it by C["angle"] from the
+        alignment A: the turn alone already moves the middle when the laser turns the layout about another point."""
+        new = {k: a.get(k, 0.0) + c[k] for k in ("dx", "dy", "angle")}
+        tx, ty = self._turn_moves(st, look, a, c["angle"])
+        new["dx"], new["dy"] = new["dx"] - tx, new["dy"] - ty
+        new["angle"] = (new["angle"] + 180.0) % 360.0 - 180.0
+        return new
+
+    def _from_to(self, st: Dict, look: Dict, a: Dict, b: Dict) -> Dict:
+        """What _asked() was asked to get from the alignment A to B: how the frame's middle moves and turns."""
+        turn = ((b["angle"] - (a.get("angle") or 0.0)) + 180.0) % 360.0 - 180.0
+        tx, ty = self._turn_moves(st, look, a, turn)
+        return {"dx": b["dx"] - (a.get("dx") or 0.0) + tx, "dy": b["dy"] - (a.get("dy") or 0.0) + ty, "angle": turn}
 
     @staticmethod
     def _frame_off(m: Dict) -> float:

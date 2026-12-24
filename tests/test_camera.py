@@ -1284,6 +1284,7 @@ def test_the_zip_to_send_can_carry_the_pictures(fixed_env, tmp_path, monkeypatch
 def test_kept_pictures_are_limited(fixed_env, monkeypatch):
     import laserportal.backend.camera_station as CS
     monkeypatch.setattr(CS, "PICTURES_KEPT", 5)
+    monkeypatch.setattr(CS, "PICTURES_KEPT_ALL", 5)
     st = fixed_env["station"]
     st.keep_pictures = "all"
     c = login(fixed_env["client"])

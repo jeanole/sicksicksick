@@ -286,6 +286,10 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
     app.state.request_stop = None  # set by the launcher too: an update ends the portal, its helper takes over
     app.state.updater = None
 
+    @app.exception_handler(OverflowError)
+    def too_large(_r: Request, exc: OverflowError):   # a number SQLite cannot hold (an id above 64 bits)
+        return JSONResponse(status_code=422, content={"error": "a number is too large"})
+
     @app.exception_handler(PortalError)
     def portal_error(_r: Request, exc: PortalError):
         if exc.body is not None:
@@ -671,9 +675,18 @@ def create_app(portal: Portal, auth: Auth, station_hosts: List[str], secure_cook
         return {"ok": True}
 
     @app.post("/api/stop")
-    def stop(_u: Dict = Depends(current_user)):
-        # Stopping is always allowed, for anyone signed in, from anywhere.
-        return portal.stop()
+    async def stop(request: Request):
+        # Stopping is always allowed, for anyone signed in, from anywhere. In threads of its own: requests
+        # that wait for a slow order database use up the server's shared ones, and Stop must not queue
+        # behind them.
+        if getattr(app.state, "stop_limiter", None) is None:
+            app.state.stop_limiter = anyio.CapacityLimiter(8)
+
+        def work():
+            current_user(request)
+            return portal.stop()
+
+        return await anyio.to_thread.run_sync(work, limiter=app.state.stop_limiter)
 
     # -------------------------------------------------------------- history
 

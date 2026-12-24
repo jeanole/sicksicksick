@@ -50,8 +50,8 @@ def test_agent_error_after_it_took_the_mark_is_not_logged_as_not_fired(env, monk
     assert c.post("/api/jobs/%d/load" % job["id"]).status_code == 200
     real = env["portal"].agent.mark
 
-    def mark_then_500(attempt_id, *a):
-        real(attempt_id, *a)  # the agent has the attempt and fires
+    def mark_then_500(attempt_id, *a, **kw):
+        real(attempt_id, *a, **kw)  # the agent has the attempt and fires
         raise AgentRefused(500, {"error": "Internal Server Error"})
 
     monkeypatch.setattr(env["portal"].agent, "mark", mark_then_500)
@@ -67,7 +67,7 @@ def test_agent_error_before_it_took_the_mark_is_still_not_fired(env, monkeypatch
     job = _first_job(c)
     assert c.post("/api/jobs/%d/load" % job["id"]).status_code == 200
 
-    def refuse(attempt_id, *a):
+    def refuse(attempt_id, *a, **kw):
         raise AgentRefused(502, {"error": "laser driver error"})
 
     monkeypatch.setattr(env["portal"].agent, "mark", refuse)

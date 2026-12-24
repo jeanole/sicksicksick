@@ -203,6 +203,10 @@ def test_driver_without_stop_reports_it(ctl):
     ctl.driver.stop_mark = no_stop
     assert ctl.status()["stop_supported"] is False
     ctl.mark("a1")
+    end = time.time() + 3
+    while not ctl.attempts["a1"].slots[0]["started_at"] and time.time() < end:
+        time.sleep(0.005)
+    time.sleep(0.1)   # the plate is being marked (a Stop before that keeps it from starting)
     with pytest.raises(AgentError) as e:
         ctl.stop()
     assert e.value.status_code == 501 and "emergency stop" in e.value.message

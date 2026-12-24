@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import re
 import secrets
@@ -416,6 +417,30 @@ class AppConfig:
         cfg.check_values()
         return cfg
 
+    def _number(self, section: str, key: str, least: float, most: float, whole: bool = False) -> None:
+        v = self.v[section].get(key)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not least <= v <= most \
+                or (whole and v != int(v)):
+            raise ValueError("%s: %s.%s must be a %snumber from %g to %g, not %r"
+                             % (self.path, section, key, "whole " if whole else "", least, most, v))
+
+    def _check_laser_numbers(self) -> None:
+        """Inputs, levels and times of the laser. A bit the board does not have, or a level other than 0
+        or 1, never matches: the door would always count as closed."""
+        for k in ("door_input_bit", "start_input_bit", "door_close_output_bit", "cycle_output_bit"):
+            if self.v["laser"].get(k) is not None:
+                self._number("laser", k, 0, 15, whole=True)
+                if not isinstance(self.v["laser"][k], int):
+                    raise ValueError("%s: laser.%s must be a whole number" % (self.path, k))
+        for k in ("door_open_level", "start_active_level", "cycle_output_level"):
+            self._number("laser", k, 0, 1, whole=True)
+        self._number("laser", "door_close_pulse_ms", 0, 60000)
+        self._number("laser", "call_timeout_s", 1, 3600)
+        self._number("laser", "mark_timeout_s", 0, 86400)   # 0 = no limit
+        self._number("laser", "mark_input_wait_s", 0, 600)
+        for k in ("field_width_mm", "field_height_mm"):
+            self._number("laser", k, 1, 2000)
+
     def check_values(self) -> None:
         """Wrong value types and impossible ports, found now with the setting's name, instead of a
         traceback when the server starts (or an agent that crashes every few seconds)."""
@@ -427,6 +452,7 @@ class AppConfig:
             io_signals.parse_condition(agent.mark_input_condition)
         except ValueError as e:
             raise ValueError("%s: %s" % (self.path, e))
+        self._check_laser_numbers()
         cam = self.v["camera"]
         if cam["source"] not in ("off", "usb", "mock"):
             raise ValueError("%s: camera.source must be off, usb or mock, not %r" % (self.path, cam["source"]))
@@ -436,6 +462,9 @@ class AppConfig:
             raise ValueError("%s: camera.autofocus must be calibration or measurement, not %r" % (self.path, cam["autofocus"]))
         if cam["rotate"] not in (0, 90, 180, 270):
             raise ValueError("%s: camera.rotate must be 0, 90, 180 or 270, not %r" % (self.path, cam["rotate"]))
+        for k, least, most in (("settle_ms", 0, 10000), ("tolerance_mm", 0.01, 10), ("tolerance_deg", 0.01, 10),
+                               ("focus_tolerance_mm", 0.01, 20), ("width", 0, 10000), ("height", 0, 10000), ("fps", 0, 240)):
+            self._number("camera", k, least, most)
         # A list written as one text ("board_owner_processes": "SIC Laser PC.exe") would become a
         # list of single letters and match nothing (the guard against SIC Laser PC silently off).
         defaults = _strip_comments(DEFAULTS)

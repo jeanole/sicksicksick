@@ -28,12 +28,15 @@ def make_board_owner_check(process_names: List[str]) -> Callable[[], Optional[st
         # With a time limit: a hanging tasklist (WMI) must not hold connect for ever. A failure is
         # raised (OSError), not taken as "not running": the caller decides.
         try:
-            out = oscmd.run(["tasklist", "/FO", "CSV", "/NH"], timeout=OWNER_CHECK_TIMEOUT,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or ""
+            res = oscmd.run(["tasklist", "/FO", "CSV", "/NH"], timeout=OWNER_CHECK_TIMEOUT,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired:
             raise OSError("tasklist did not answer within %.0f s" % OWNER_CHECK_TIMEOUT)
-        for row in csv.reader(io.StringIO(out)):
-            if row and row[0].lower() in wanted:
+        rows = [row for row in csv.reader(io.StringIO(res.stdout or "")) if len(row) > 1]
+        if res.returncode != 0 or not rows:  # some program always runs: an empty list is a failed question
+            raise OSError("tasklist failed (code %s): it is not known whether SIC Laser PC is running" % res.returncode)
+        for row in rows:
+            if row[0].lower() in wanted:
                 return row[0]
         return None
 

@@ -157,6 +157,11 @@ class Portal:
         # connected again: the operator then sees why the laser went offline.
         self.released: Optional[Dict] = None
         self._load_lock = threading.Lock()
+        # Stop presses so far: a mark or a camera measurement begun before one does not go on after it.
+        self.stop_count = 0
+        self._stop_count_lock = threading.Lock()
+        # The camera is measuring: the alignment on the laser is a temporary one (begin_measuring).
+        self.camera_measuring = False
         # Fonts SIC Laser PC's DLL knows ([{"name", "kinds"}]), read on every connect; None = not
         # known (laser not connected since the portal started, or the DLL cannot list them).
         self.fonts: Optional[List[Dict]] = None
@@ -1061,8 +1066,11 @@ class Portal:
                 continue
             try:
                 v = float(v) if k.endswith("_mm") else int(v)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 raise PortalError(422, "%s must be a number" % k)
+            self._finite(k, v)
+            if v > 10000:
+                raise PortalError(422, "%s is beyond %d" % (k, 10000))
             if v < 0 or (v == 0 and k != "gap_mm"):
                 raise PortalError(422, "%s must be greater than 0" % k)
             vals[k] = v
@@ -1098,6 +1106,10 @@ class Portal:
                     vals[col] = float(align[k])
                 except (TypeError, ValueError):
                     raise PortalError(422, "%s must be a number" % k)
+                self._finite(k, vals[col])   # infinity in the database breaks every page with templates
+                limit = 45.0 if k == "angle" else 50.0 if k in ("dx", "dy") else 1000.0   # as the agent's
+                if abs(vals[col]) > limit:
+                    raise PortalError(422, "%s is beyond %g" % (k, limit))
         with self.db.connect() as conn:
             old = self._template(conn, template_id)
             if vals:
@@ -1109,7 +1121,37 @@ class Portal:
 
     def align(self, values: Dict) -> Dict:
         """Nudge the alignment of the job loaded on the station (red light shows it)."""
-        return self._agent(self.agent.align, values)
+        for k, v in values.items():
+            self._finite(k, v)
+        with self._load_lock:
+            self._not_measuring()
+            return self._agent(self.agent.align, values)
+
+    @staticmethod
+    def _finite(what: str, v) -> None:
+        if isinstance(v, float) and not math.isfinite(v):
+            raise PortalError(422, "%s must be a finite number" % what)
+
+    # -- the camera measures: it moves the layout and switches the red light meanwhile
+
+    def begin_measuring(self) -> int:
+        """The camera takes the laser for a measurement; returns the count of Stops so far. Under the
+        load lock: a mark being fired or a job being loaded is finished first."""
+        with self._load_lock:
+            self.camera_measuring = True
+            return self.stop_count
+
+    def end_measuring(self) -> None:
+        self.camera_measuring = False
+
+    def _not_measuring(self) -> None:
+        """Refuses what would fire with, or change, the camera's temporary alignment."""
+        if self.camera_measuring:
+            raise PortalError(409, "the camera is measuring: wait until it is done, or press Stop")
+
+    def _count_stop(self) -> None:
+        with self._stop_count_lock:
+            self.stop_count += 1
 
     def save_pen_limits(self, template_id: int, limits: Dict, user: Optional[Dict] = None) -> Dict:
         """The ranges in which the station may change this template's pen settings for a run:
@@ -1168,6 +1210,7 @@ class Portal:
         """Change pen settings of the job loaded on the station for this run, within the template's
         ranges; settings left out go back to the template's. The red light is switched off first."""
         with self._load_lock:  # the loaded job must not change under this check
+            self._not_measuring()
             st = self._agent(self.agent.status)
             if st["state"] not in (S.LOADED, S.PREVIEW):
                 raise PortalError(409, "load a job on the station first")
@@ -1643,7 +1686,9 @@ class Portal:
             ).lastrowid
         return self.get_job(job_id)
 
-    def get_job(self, job_id: int) -> Dict:
+    def get_job(self, job_id: int, next_ref: bool = True) -> Dict:
+        """NEXT_REF False: without the order's next position, which asks the order source (seconds each
+        time while the company database is slow or down)."""
         with self.db.connect() as conn:
             job = _row(conn.execute("SELECT * FROM job WHERE id = ?", (job_id,)).fetchone())
             if job is None:
@@ -1666,7 +1711,7 @@ class Portal:
             job["marking"] = bool(conn.execute(
                 "SELECT 1 FROM mark_log s LEFT JOIN mark_log r ON r.attempt_id = s.attempt_id AND r.entry = 'result' "
                 "WHERE s.job_id = ? AND s.entry = 'started' AND r.id IS NULL", (job_id,)).fetchone())
-        job["next_ref"] = self._next_ref(job)
+        job["next_ref"] = self._next_ref(job) if next_ref else None
         return job
 
     def _next_ref(self, job: Dict) -> Optional[str]:
@@ -1782,12 +1827,13 @@ class Portal:
         return sorted(k for k in set(loaded) | set(now) if str(loaded.get(k, "")) != str(now.get(k, "")))
 
     def load_job(self, job_id: int, user: Optional[Dict] = None, force: bool = False) -> Dict:
-        job = self._refresh_values(self.get_job(job_id))
+        job = self._refresh_values(self.get_job(job_id, next_ref=False))
         if job["status"] in ("Cancelled", "Unknown"):
             raise PortalError(409, "job is %s" % job["status"])
         if job["template"]["changed_on_disk"]:
             raise PortalError(409, "template file changed outside the portal")
         with self._load_lock:  # two people pressing Laden at once: one after the other
+            self._not_measuring()
             self._take_over(str(job_id), user, force)
             specs = [s.to_dict() for s in self._specs(job["fields"])]
             slots = [{"key": str(job_id), "values": job["values"], "dx": 0.0, "dy": 0.0}]
@@ -1825,9 +1871,11 @@ class Portal:
 
     def preview_start(self, mode: Optional[str] = None, entity: Optional[str] = None) -> Dict:
         """Red light on; while on, switch its mode or the one object shown ("" = the whole layout)."""
-        if mode is None and entity is None:
-            return self._agent(self.agent.preview_start)
-        return self._agent(self.agent.preview_start, mode, entity)
+        with self._load_lock:
+            self._not_measuring()
+            if mode is None and entity is None:
+                return self._agent(self.agent.preview_start)
+            return self._agent(self.agent.preview_start, mode, entity)
 
     def set_pens_off(self, pens: List[int], user: Optional[Dict] = None) -> Dict:
         """Switch pens off for the run loaded on the station: their objects are not marked. The mark
@@ -1835,6 +1883,7 @@ class Portal:
         if not isinstance(pens, list):
             raise PortalError(422, "pens must be a list of pen numbers")
         with self._load_lock:
+            self._not_measuring()
             st = self._agent(self.agent.status)
             if st["state"] not in (S.LOADED, S.PREVIEW):
                 raise PortalError(409, "load a job on the station first")
@@ -1852,11 +1901,14 @@ class Portal:
         self.fonts = self._agent(self.agent.fonts).get("fonts") or []
         return self.fonts
 
-    def test_burn(self, kind: str, params: Dict, user: Dict) -> Dict:
+    def test_burn(self, kind: str, params: Dict, user: Dict, by_camera: bool = False) -> Dict:
         """A test pattern without a template (Station, admins): logged in the change log, not the mark
-        log, since no part is marked."""
+        log, since no part is marked. BY_CAMERA: the crosses of the camera's own calibration, which has the
+        laser to itself then."""
         if not isinstance(params, dict):
             raise PortalError(422, "params must be an object")
+        if not by_camera:
+            self._not_measuring()
         st = self._agent(self.agent.status)
         if st["state"] == S.PREVIEW:
             self._agent(self.agent.preview_stop)
@@ -1872,9 +1924,14 @@ class Portal:
         return out
 
     def preview_stop(self) -> Dict:
+        if self.camera_measuring:
+            self._count_stop()   # red light off means off: the camera must not switch it on again
         return self._agent(self.agent.preview_stop)
 
     def stop(self) -> Dict:
+        """Counted before the agent is asked: a mark this portal is still preparing (waiting for the order
+        source or the database) is unknown to the agent and must not be sent after this."""
+        self._count_stop()
         return self._agent(self.agent.stop)
 
     @staticmethod
@@ -1893,11 +1950,13 @@ class Portal:
         the job's status (the rest of the plate is not marked) and the job stays loaded."""
         remark_reason = (remark_reason or "").strip() or None
         entity = (entity or "").strip() or None
-        job = self.get_job(job_id)
+        stops = self.stop_count
+        job = self.get_job(job_id, next_ref=False)
         self._check_markable(job, remark_reason)
         # Under the load lock: someone else's Laden (with take-over) must not swap the loaded job
         # between this check and the agent firing, or the result would be logged on the wrong job.
         with self._load_lock:
+            self._not_measuring()
             st = self._agent(self.agent.status)
             if st["state"] != S.LOADED or not st.get("job") or st["job"]["job_id"] != str(job_id):
                 raise PortalError(409, "load this job on the station first")
@@ -1906,13 +1965,14 @@ class Portal:
             if stale:
                 raise PortalError(409, "values_changed", body={
                     "error": "values_changed", "fields": stale, "refs": [job["source_ref"]]})
-            out = self._fire(st, {str(job_id): job}, user, remark_reason, entity=entity)
+            out = self._fire(st, {str(job_id): job}, user, remark_reason, entity=entity, stops=stops)
         out["job_id"] = job_id
         return out
 
     def _fire(self, st: Dict, jobs: Dict[str, Dict], user: Dict, remark_reason: Optional[str],
-              entity: Optional[str] = None) -> Dict:
-        """Log a 'started' entry for every plate loaded on the agent, then fire the run.
+              entity: Optional[str] = None, stops: Optional[int] = None) -> Dict:
+        """Log a 'started' entry for every plate loaded on the agent, then fire the run. STOPS:
+        stop_count when the mark was asked for; a Stop since then and nothing is fired.
 
         jobs: job by slot key. The values logged are the exact strings the agent holds.
         """
@@ -1943,11 +2003,16 @@ class Portal:
             with self._watch_lock:
                 self._watching.discard(attempt_id)
             raise
+        # The agent's own count of Stops (and presses of the machine's Stop button) from before all this:
+        # it refuses when there was one since, also in the moment between the check here and its own.
+        kw = {"stop_seq": st["stop_seq"]} if st.get("stop_seq") is not None else {}
         try:
+            if stops is not None and self.stop_count != stops:
+                raise AgentRefused(409, {"error": "stopped before the mark started: nothing was marked"})
             if entity:
-                self.agent.mark(attempt_id, entity)
+                self.agent.mark(attempt_id, entity, **kw)
             else:
-                self.agent.mark(attempt_id)
+                self.agent.mark(attempt_id, **kw)
         except AgentRefused as e:
             if e.status_code >= 500 and self._agent_has_attempt(attempt_id):
                 # An error inside the agent after it took the attempt: the laser may have fired.
@@ -1956,11 +2021,14 @@ class Portal:
                 raise PortalError(503, "agent error; the attempt is open until its result is known",
                                   e.body.get("error", ""))
             # The agent refused before firing (door open, wrong state): close every plate's attempt.
-            for i in range(len(slots)):
-                self._record_result("%s.%d" % (attempt_id, i), S.RESULT_FAILED, 0, None, None,
-                                    note="not fired: %s" % e.body.get("error", ""), set_job_status=False)
-            with self._watch_lock:
-                self._watching.discard(attempt_id)
+            try:
+                for i in range(len(slots)):
+                    self._record_not_fired("%s.%d" % (attempt_id, i), "not fired: %s" % e.body.get("error", ""))
+            finally:
+                # Whatever happens: an id left here is skipped by recover() for ever, and the position
+                # stays "being marked".
+                with self._watch_lock:
+                    self._watching.discard(attempt_id)
             raise PortalError(409, e.body.get("error", "agent refused"), e.body.get("detail"))
         except AgentUnavailable as e:
             # It may or may not have fired: the watcher or recovery settles it.
@@ -1972,6 +2040,18 @@ class Portal:
             raise
         self._watch(attempt_id, reserved=True)
         return {"attempt_id": attempt_id, "plates": len(slots)}
+
+    def _record_not_fired(self, plate_attempt_id: str, note: str) -> None:
+        """Tried again while the database is locked: unrecorded, the job would end as Unknown although
+        it is known that nothing fired."""
+        for left in (2, 1, 0):
+            try:
+                self._record_result(plate_attempt_id, S.RESULT_FAILED, 0, None, None, note=note, set_job_status=False)
+                return
+            except sqlite3.OperationalError:
+                if not left:
+                    raise
+                log.warning("result of %s not written yet, trying again", plate_attempt_id)
 
     def _agent_has_attempt(self, attempt_id: str) -> bool:
         """After an error answer to Mark: whether the agent took the attempt all the same. Only its
@@ -2019,6 +2099,9 @@ class Portal:
             rec = self.source.get(job["source_ref"], conn=conn)
             if rec is None:
                 continue
+            if self.source.is_open(job["source_ref"], conn=conn) is False \
+                    and not self._ref_state(job["source_ref"], conn)["marked"]:
+                raise PortalError(409, "position %s was set aside in the office: reopen it first" % job["source_ref"])
             now, loaded = self.fill_values(job["fields"], rec.values), sl.get("values") or {}
             diff = [k for k in set(loaded) | set(now) if str(loaded.get(k, "")) != str(now.get(k, ""))]
             if diff:
@@ -2582,7 +2665,7 @@ class Portal:
                   "plate": {"w": t.get("plate_width_mm"), "h": t.get("plate_height_mm")}}
         jobs, last = [], None
         for jid in ids:
-            j = self.get_job(jid)
+            j = self.get_job(jid, next_ref=False)
             for a in j["attempts"][:1]:  # the newest first
                 if last is None or a["started_at"] > last["started_at"]:
                     last = a
@@ -2602,7 +2685,7 @@ class Portal:
         b = self.get_batch(batch_id)
         changed = False
         for j in b["jobs"]:
-            full = self.get_job(j["id"])
+            full = self.get_job(j["id"], next_ref=False)
             changed = self._refresh_values(full) is not full or changed  # a new dict: the values changed
         if changed:
             b = self.get_batch(batch_id)  # with the positions' current values
@@ -2616,6 +2699,7 @@ class Portal:
             raise PortalError(409, "every plate of this run is marked or cancelled")
         key = "B%d" % batch_id
         with self._load_lock:
+            self._not_measuring()
             self._take_over(key, user, force)
             specs = [s.to_dict() for s in self._specs(b["fields"])]
             slots = [{"key": str(j["id"]), "values": j["values"], "dx": j["dx"], "dy": j["dy"]} for j in todo]
@@ -2628,24 +2712,33 @@ class Portal:
 
     def mark_batch(self, batch_id: int, user: Dict, remark_reason: Optional[str] = None) -> Dict:
         remark_reason = (remark_reason or "").strip() or None
+        stops = self.stop_count
         with self._load_lock:  # see mark()
+            self._not_measuring()
             st = self._agent(self.agent.status)
             if st["state"] != S.LOADED or not st.get("job") or st["job"]["job_id"] != "B%d" % batch_id:
                 raise PortalError(409, "load this run on the station first")
             jobs, stale = {}, []
             for sl in st["job"]["slots"]:
-                job = self.get_job(int(sl["key"]))
+                job = self.get_job(int(sl["key"]), next_ref=False)
                 self._check_markable(job, remark_reason)
                 if self._stale(sl.get("values") or {}, job):  # see mark()
                     stale.append(job["source_ref"] or "#%d" % job["id"])
                 jobs[sl["key"]] = job
             if stale:
                 raise PortalError(409, "values_changed", body={"error": "values_changed", "refs": stale})
-            out = self._fire(st, jobs, user, remark_reason)
+            out = self._fire(st, jobs, user, remark_reason, stops=stops)
         out["batch_id"] = batch_id
         return out
 
     # ================================================================ results, watcher, recovery
+
+    @staticmethod
+    def _status_after(conn, job_id: int, result: str) -> str:
+        """A job's status after a whole-plate RESULT: Marked stays Marked once a mark was logged."""
+        done = conn.execute("SELECT 1 FROM mark_log WHERE job_id = ? AND entry = 'result' AND result = ?"
+                            " AND entity IS NULL", (job_id, S.RESULT_MARKED)).fetchone()
+        return "Marked" if done else JOB_STATUS_FOR_RESULT[result]
 
     def _record_result(self, attempt_id: str, result: str, duration_ms: Optional[int], error_code: Optional[int],
                        error: Optional[str], note: Optional[str] = None, set_job_status: bool = True) -> bool:
@@ -2672,9 +2765,9 @@ class Portal:
             set_job_status = set_job_status and not s["entity"]
             if set_job_status:
                 # A failed or stopped result never revives a job someone cancelled meanwhile; a mark
-                # is a fact and always shows.
+                # is a fact and always shows: marking the part again and failing does not undo it.
                 conn.execute("UPDATE job SET status = ? WHERE id = ? AND (status != 'Cancelled' OR ? = 'Marked')",
-                             (JOB_STATUS_FOR_RESULT[result], s["job_id"], JOB_STATUS_FOR_RESULT[result]))
+                             (self._status_after(conn, s["job_id"], result), s["job_id"], JOB_STATUS_FOR_RESULT[result]))
             ref = conn.execute("SELECT source_ref FROM job WHERE id = ?", (s["job_id"],)).fetchone()["source_ref"]
             if set_job_status and result == S.RESULT_MARKED and ref:
                 self._clear_once(conn, ref, None, "marked (job #%d)" % s["job_id"])
@@ -2891,7 +2984,7 @@ class Portal:
         # back to what its last whole-plate mark says (Marked, else Open), not to this object's result.
         whole = not open_ or any(not r["entity"] for r in open_)
         with self.db.connect() as conn:
-            status = JOB_STATUS_FOR_RESULT[result]
+            status = self._status_after(conn, job_id, result)
             if not whole:
                 done = conn.execute("SELECT 1 FROM mark_log WHERE job_id = ? AND entry = 'result' AND result = ?"
                                     " AND entity IS NULL", (job_id, S.RESULT_MARKED)).fetchone()
@@ -3072,14 +3165,9 @@ class Portal:
         order_no = str(order_no or "").strip()
         if not order_no:
             raise PortalError(422, "missing order_no")
-        if not replace:
-            there = []
-            for p in positions:
-                ref = LocalSource.make_ref(order_no, str(p.get("position", "") or "").strip())
-                if ref not in there and src.get(ref) is not None:
-                    there.append(ref)
-            if there:
-                raise PortalError(409, "positions_exist", body={"error": "positions_exist", "refs": there})
+        for p in positions:
+            if not isinstance(p, dict) or not isinstance(p.get("values") or {}, dict):
+                raise PortalError(422, "a position must be {\"position\": ..., \"values\": {...}}")
         part_type = str(part_type or "").strip()
         changes: Dict = {}
         if template_name is not None:
@@ -3090,13 +3178,24 @@ class Portal:
             changes["laser_date"] = laser_date
         if part_type:
             changes["part_type"] = part_type
-        new_order = not src.order_records(order_no)
-        if new_order:
-            # Status only for a new order: the form always sends one, and adding positions to an
-            # existing order must not set it back (e.g. "In Arbeit" to "In Prüfung", out of the queue).
-            # someone releases it to "Bereit zum Lasern"; without the status every order is ready
-            changes["status"] = status or ("review" if ORDER_STATUS_ON else "ready")
         with self.db.connect() as conn:
+            # Before the checks: two people adding the same position at once come one after the other, and
+            # the second is told it exists instead of replacing the first one's values.
+            self._hold(conn)
+            if not replace:
+                there = []
+                for p in positions:
+                    ref = LocalSource.make_ref(order_no, str(p.get("position", "") or "").strip())
+                    if ref not in there and src.get(ref, conn=conn) is not None:
+                        there.append(ref)
+                if there:
+                    raise PortalError(409, "positions_exist", body={"error": "positions_exist", "refs": there})
+            new_order = not conn.execute("SELECT 1 FROM source_item WHERE order_no = ? LIMIT 1", (order_no,)).fetchone()
+            if new_order:
+                # Status only for a new order: the form always sends one, and adding positions to an
+                # existing order must not set it back (e.g. "In Arbeit" to "In Prüfung", out of the queue).
+                # someone releases it to "Bereit zum Lasern"; without the status every order is ready
+                changes["status"] = status or ("review" if ORDER_STATUS_ON else "ready")
             if changes:
                 self._set_plan_fields(conn, order_no, changes, user)
             saved = []
@@ -3198,7 +3297,10 @@ class Portal:
             if not (records or conn.execute("SELECT 1 FROM order_plan WHERE order_no = ?", (order_no,)).fetchone()
                     or conn.execute("SELECT 1 FROM queue_item WHERE order_no = ?", (order_no,)).fetchone()):
                 raise PortalError(404, "no order %r" % order_no)
+            self._hold(conn)
             diff = self._set_plan_fields(conn, order_no, changes, user)
+            if diff.get("template_name"):
+                self._drop_jobs_of_other_templates(conn, order_no, diff["template_name"], user)
             skipped: List[str] = []
             if "part_type" in diff and getattr(self.source, "writable", False):
                 part = diff["part_type"] or ""
@@ -3216,6 +3318,20 @@ class Portal:
                                  (part, time.time(), ref))
                     log_change(conn, _uname(user), "order", ref, "part_type", old, part, note="part of the order")
         return {"ok": True, "skipped": skipped} if skipped else {"ok": True}
+
+    def _drop_jobs_of_other_templates(self, conn, order_no: str, name: str, user: Optional[Dict]) -> None:
+        """The order's template is NAME now: jobs opened (perhaps loaded) with another one are cancelled,
+        as when a single position's template changes, so the laser cannot mark with the old one. Not the
+        positions with a template of their own, nor one that is being marked or has no result yet."""
+        for r in conn.execute("SELECT DISTINCT j.source_ref AS ref FROM job j LEFT JOIN queue_item q ON q.ref = j.source_ref "
+                              "WHERE j.order_no = ? AND j.source_ref IS NOT NULL AND j.status IN ('Open', 'Failed') "
+                              "AND q.template_name IS NULL AND q.once_template_name IS NULL", (order_no,)).fetchall():
+            if self._ref_state(r["ref"], conn)["busy"]:
+                continue
+            ids = self._cancel_jobs(conn, "source_ref = ? AND status IN ('Open', 'Failed') "
+                                    "AND template_id NOT IN (SELECT id FROM template WHERE name = ?)", (r["ref"], name))
+            if ids:
+                log_change(conn, _uname(user), "order", r["ref"], "cancel_jobs", None, ids, note="template %s instead" % name)
 
     def _set_item_template(self, conn, ref: str, name: Optional[str], user: Optional[Dict],
                            note: Optional[str] = None) -> List[str]:

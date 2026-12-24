@@ -99,6 +99,39 @@ Releases: `python packaging/make_public.py <checkout of sicksicksick>` writes th
 EzCad2 DLL, no vendor manuals); commit, push, publish a release `v<version>` there and its CI
 attaches the zip. The first version with the updater (0.8.0) is installed by hand.
 
+## Reliability review: door, Stop, records (0.8.48)
+
+**Laser**
+
+- **The door is checked before every plate of a run**, right before the laser starts and after waiting for
+  inputs. With `laser.door_opens_after_mark` a run of several plates therefore ends after the first one:
+  the others are logged as not marked.
+- Stop also cancels a Mark the portal is still preparing, the preparation of a test burn, and every further
+  plate even where the DLL cannot stop the current one. A stop for the door is repeated until it holds.
+- The door output is switched off after an error during its pulse. A failed `tasklist` is no longer taken
+  for "SIC Laser PC is closed".
+- **Settings with an impossible laser or camera number** (input bit 20, level 2, a time of 0) refuse to
+  start and name the setting. Before, such a bit silently switched the door check off.
+
+**Portal**
+
+- A second mark that fails or is stopped leaves the position *Marked*. A position set aside is not marked.
+- Giving an order another template cancels its open jobs with the old one.
+- Two people adding the same position at once: the second is told so. Numbers that cannot be (NaN,
+  infinite, far too large) are answered with an error, not a crash.
+- Stop has its own threads: a slow order source or database does not hold it up.
+
+**Camera** (tried on drawn pictures only)
+
+- **While the camera measures**, Mark, Load, alignment and laser settings are refused: the alignment may be a
+  temporary one then. **Stop**, on the screen or at the machine, ends the measurement: red light off,
+  alignment as before.
+- The camera's exposure or a lamp drifting between two pictures no longer pulls the red-light frame.
+- A plate seen not quite its size (a hard shadow across it) is measured again by its edges; in the drawn
+  picture its middle was 2.8 mm off and reported as fine. Only for `camera.mount: "head"`.
+- Turning or mirroring the picture in the settings asks for a new calibration.
+- One focus dot alone away from focus height is *unclear*, no longer *in focus*.
+
 ## Hidden terminal and defensive autostart (0.8.15)
 
 **The terminal is hidden while the portal runs.** Once the tray icon is there and the port is the
@@ -557,6 +590,14 @@ column's movement (*Richtige Richtung: weiter so* / *Falsche Richtung*). `head`:
 designed first (below); the empty field is per template and at focus height, no check for a moved
 camera, the focus direction from one picture. Design, limits, where to fix
 the camera and what is still open: [`docs/superpowers/specs/2026-12-05-camera-design.md`](docs/superpowers/specs/2026-12-05-camera-design.md).
+Idea for later: [fixed markers round the part](docs/ideas/edge-markers/README.md), with a sheet to print.
+
+**Trying a change of the recognition on kept pictures:** `python tools/camera_replay.py SET.json` runs the part
+search (and the reading of the red frame) again on pictures described in a small JSON file, and prints for each
+whether the part is found, where, and how long it took; for pictures of one unmoved part, how far apart it is found.
+`--save before.json` before a change and `--against before.json` after it tell what is lost, new, moved or slower
+(exit code 1 when a part is no longer found). The file's head says how the JSON is written. It runs the functions of
+`vision.py` in the station's order, not the station: no laser, no steps of the layout.
 **The camera is optional**: with `camera.source: "off"` (the default) the portal shows none of this.
 Tested against a drawn camera picture (`sickshitserver.exe demo` shows it) and with a real camera and real
 parts at a desk, the laser simulated; not on the machine.
@@ -769,6 +810,13 @@ afterwards:
   *Diagnosebilder* (`GET /api/camera/pictures`).
   With `failures`, teaching and teach-check are kept as well. The picture named `found` has the part (green),
   the red frame and where it belongs (dashed yellow) drawn in.
+  The `.json` also holds what running the analysis again elsewhere needs (calibration, taught part, sizes, every
+  reading of the frame): `python tools/camera_replay.py <that .json>`, its pictures beside it. For trying out on the
+  machine set `all`: the newest 2000 files are then kept (about 400 MB).
+- **A plate is measured by its four edges** near where a patch of about its size was seen; the patch, with the shadow
+  beside the plate in it, only says where to look. Teach plates again that were taught before this.
+- **The red frame is drawn as seldom as possible:** readings of it near its place count together. When two agree and
+  their middle is within the tolerance it is done; when three scatter too much, no further step is tried.
 
 | Rule | Where |
 | --- | --- |

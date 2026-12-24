@@ -272,6 +272,21 @@ RED_HEADROOM_MIN = 64     # a bright surface has little room left to get redder:
 LIGHT_CHANGED_SHARE = 0.2  # more of the picture than this brighter: the room light changed, not the red light
 
 
+LIGHT_GAIN = (0.7, 1.4)   # the whole picture darker or brighter by a factor in here: the camera's own exposure, or a lamp ...
+LIGHT_SAME = 0.02         # ... and by less than this: nothing to allow for
+
+
+def light_gain(on: np.ndarray, off: np.ndarray) -> float:
+    """How much brighter the whole of ON is than OFF (1 = the same, or too different to be the exposure). Read
+    from the green channel, which the red light hardly touches."""
+    a, b = on[::4, ::4, 1].astype(np.float32), off[::4, ::4, 1].astype(np.float32)
+    ok = (b >= 12) & (b <= 235) & (a <= 250)
+    if ok.sum() < 200:
+        return 1.0
+    g = float(np.median(a[ok] / b[ok]))
+    return g if LIGHT_GAIN[0] <= g <= LIGHT_GAIN[1] and abs(g - 1.0) > LIGHT_SAME else 1.0
+
+
 def red_rise(on_frames: Sequence[np.ndarray], off_frame: np.ndarray) -> np.ndarray:
     """How much redder each pixel is with the red light on, 0..255.
 
@@ -279,7 +294,8 @@ def red_rise(on_frames: Sequence[np.ndarray], off_frame: np.ndarray) -> np.ndarr
     hold only part of it: the brightest value over several frames is taken. A saturated spot looks
     white, so the red channel alone is compared (it rises for red and for white). On a bright part
     (bare steel) the red channel is nearly full already and can rise only a little: the rise is
-    counted as a share of the room that was left.
+    counted as a share of the room that was left. Each picture is first brought to the brightness of the one
+    without red light (light_gain): else a bright part counts as lit when the exposure drifts.
     """
     off = cv2.GaussianBlur(off_frame[:, :, 2], (3, 3), 0).astype(np.float32)
     room = np.maximum(255.0 - off, RED_HEADROOM_MIN)
@@ -287,7 +303,7 @@ def red_rise(on_frames: Sequence[np.ndarray], off_frame: np.ndarray) -> np.ndarr
     for f in on_frames:
         if f.shape != off_frame.shape:
             raise VisionError("size", "the frames differ in size")
-        d = cv2.GaussianBlur(f[:, :, 2], (3, 3), 0).astype(np.float32) - off
+        d = cv2.GaussianBlur(f[:, :, 2], (3, 3), 0).astype(np.float32) / light_gain(f, off_frame) - off
         best = d if best is None else np.maximum(best, d)
     if best is None:
         raise VisionError("no_frames", "no camera frames")
@@ -304,6 +320,7 @@ class RedGathering:
     """
 
     def __init__(self, off_frame: np.ndarray):
+        self.off_frame = off_frame
         self.off = cv2.GaussianBlur(off_frame[:, :, 2], (3, 3), 0).astype(np.float32)
         self.scale = 255.0 / np.maximum(255.0 - self.off, RED_HEADROOM_MIN)
         self.best: Optional[np.ndarray] = None
@@ -312,7 +329,7 @@ class RedGathering:
     def add(self, frame: np.ndarray) -> Tuple[int, float]:
         if frame.shape[:2] != self.off.shape:
             raise VisionError("size", "the frames differ in size")
-        d = cv2.GaussianBlur(frame[:, :, 2], (3, 3), 0).astype(np.float32) - self.off
+        d = cv2.GaussianBlur(frame[:, :, 2], (3, 3), 0).astype(np.float32) / light_gain(frame, self.off_frame) - self.off
         own = int(np.count_nonzero(d * self.scale >= RED_MIN_LEVEL))
         self.best = d if self.best is None else np.maximum(self.best, d)
         lit = int(np.count_nonzero(self.best * self.scale >= RED_MIN_LEVEL))
@@ -617,6 +634,8 @@ EDGE_ALIKE = 0.85         # another rectangle this nearly as clear counts as wel
 EDGE_EMPTY = 0.6          # standing out this much as clearly in the empty field, it is no plate
 EDGE_LOOKS = 10           # so many places of the first look are looked at closely
 EDGE_ON_IT = 0.25         # a plate covers what differs from the empty field with at least this share of itself
+EDGE_ROUGH_MM = 2.0       # where a plate is roughly known its edges are looked for this much further than its patch can be off
+EDGE_ROUGH_TURNS = (-6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0)   # ... and turned by this much
 EDGE_NEAR_MM = 1.5        # each side is then measured this far around where the search put it
 
 
@@ -629,7 +648,7 @@ def _step(im: np.ndarray, k: float, cap: float = EDGE_CAP) -> np.ndarray:
 
 def fit_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], field: Tuple[float, float],
                empty: Optional[np.ndarray] = None, seen: Optional[List[Dict]] = None,
-               about: Optional[np.ndarray] = None) -> List[Dict]:
+               about: Optional[np.ndarray] = None, turns: Optional[Sequence[float]] = None) -> List[Dict]:
     """Plates by their four edges: bare metal on bare metal is in places as light as what it lies on, and
     lamps draw bright bands over both, so find_plates() sees no whole patch. The size is known: rectangles
     of that size whose four sides stand out are it. The same entries as find_plates() gives, clearest first.
@@ -637,7 +656,8 @@ def fit_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], fie
     EMPTY: the field without the part: a rectangle that stands out there as well is the table's or a
     jig's. Without it a gap between slots can look like a plate. SEEN: a list for the best places' numbers, taken or not.
     ABOUT: outline (mm) of what differs from the empty field, be it only some of the plate or more than it: only
-    a rectangle that lies on it for a good part is the plate."""
+    a rectangle that lies on it for a good part is the plate. TURNS: only these directions of the plate's x
+    axis are looked at (degrees), when it is known roughly how it lies (see edges_at)."""
     pw, ph = float(plate[0]), float(plate[1])
     if pw <= 0 or ph <= 0:
         raise VisionError("no_plate_size", "the template has no plate size")
@@ -702,10 +722,10 @@ def fit_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], fie
         return int((own & it).sum()) >= EDGE_ON_IT * int(own.sum())
 
     places = []
-    for a in range(-45, 45, 2):
+    for a in range(-45, 45, 2) if turns is None else turns:
         e = [cv2.dilate(x, np.ones((1, 3), np.uint8)) for x in edges(small, a)]   # wider: the size is not exact yet
         ok = turned(inside, k, n, a, outside=cv2.BORDER_CONSTANT) > 0.5
-        for way in (0,) if square else (0, 90):   # the plate the other way round in the same turn
+        for way in (0,) if square or turns is not None else (0, 90):   # the plate the other way round in the same turn
             w, hh = (pw, ph) if way == 0 else (ph, pw)
             us, um = pair(sides(e[0], hh, k), int(round(w * k / 2)), 1)
             vs, vm = pair(sides(e[1], w, k).T, int(round(hh * k / 2)), 0)
@@ -777,6 +797,29 @@ def fit_plates(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], fie
                         "square": square, "corners": corners, "scale": math.sqrt(w * hh / (pw * ph)),
                         "error": max(abs(w / pw - 1), abs(hh / ph - 1)), "edges": round(mean, 3)})
     return out
+
+
+def edges_at(frame: np.ndarray, h: np.ndarray, plate: Tuple[float, float], rough: Dict,
+             seen: Optional[List[Dict]] = None) -> Optional[Dict]:
+    """The plate measured by its four edges where it was roughly seen, or None when they are not clear there.
+    ROUGH: "cx", "cy" (mm), "angle" of its x axis, and "scale" if it looks larger than PLATE there. What was seen as a
+    patch has the shadow and the glare beside the plate in it, or lacks what mirrors the lamps: good enough to
+    know where to look, not to say where the plate lies."""
+    s = float(rough.get("scale") or 1.0)
+    size = (float(plate[0]) * s, float(plate[1]) * s)
+    x, y = float(rough["cx"]), float(rough["cy"])
+    reach = PLATE_SIZE_TOL / 2 * max(size) + EDGE_ROUGH_MM   # a patch too long by the most allowed, all at one end
+    here = np.array([[1.0, 0.0, -x], [0.0, 1.0, -y], [0.0, 0.0, 1.0]]) @ np.asarray(h, dtype=np.float64)
+    told: List[Dict] = []
+    found = fit_plates(frame, here, size, (2 * reach, 2 * reach), seen=told,
+                       turns=[float(rough["angle"]) + d for d in EDGE_ROUGH_TURNS])
+    if seen is not None:
+        seen.extend(dict(q, cx=round(q["cx"] + x, 2), cy=round(q["cy"] + y, 2)) for q in told)
+    if not found:
+        return None
+    p = found[0]
+    p.update(cx=p["cx"] + x, cy=p["cy"] + y, corners=[[u + x, v + y] for u, v in p["corners"]], scale=p["scale"] * s)
+    return p
 
 
 def _measured_sides(turned, k: float, m: int, x: float, y: float, a: float, w: float, hh: float) -> Tuple[float, ...]:
@@ -1541,12 +1584,18 @@ def whole_plate(part: Optional[Dict], frame: np.ndarray, empty: np.ndarray, h: n
     None: too much of the picture differs to tell a part from it. None: no such plate is seen.
     "plate": its sides (mm along its x and y)."""
     pw, ph = float(plate[0]), float(plate[1])
+    found: List[Dict] = []
+    whole = False
     if part is not None and not part["clipped"]:
         r = _rect(np.asarray(part["contour"]))
-        if max(abs(r["long"] / max(pw, ph) - 1), abs(r["short"] / min(pw, ph) - 1)) <= PLATE_WHOLE \
-                and part["area_mm2"] >= PLATE_WHOLE_FILL * r["long"] * r["short"]:
-            return dict(part, plate=[pw, ph])
-    found = fit_plates(frame, h, plate, field, empty=empty, seen=seen, about=None if part is None else part["contour"])
+        far = max(abs(r["long"] / max(pw, ph) - 1), abs(r["short"] / min(pw, ph) - 1))
+        whole = far <= PLATE_WHOLE and part["area_mm2"] >= PLATE_WHOLE_FILL * r["long"] * r["short"]
+        if far <= PLATE_SIZE_TOL:   # the outline says where the plate is, its edges say it exactly
+            near = edges_at(frame, h, plate, {"cx": r["cx"], "cy": r["cy"], "angle": r["angle"] - (0.0 if pw >= ph else 90.0)}, seen)
+            found = [near] if near and near["edges"] >= PLATE_SIDES else []
+    if not found and whole:
+        return dict(part, plate=[pw, ph])
+    found = found or fit_plates(frame, h, plate, field, empty=empty, seen=seen, about=None if part is None else part["contour"])
     if not found or found[0]["edges"] < PLATE_SIDES:
         return None
     p = found[0]
@@ -1982,10 +2031,15 @@ def focus_height(dots: Sequence[Dict], cal: Dict) -> Dict:
     # camera looks at an angle (the middle then wanders with height).
     mid = (ka + kb) / 2
     n = float(mid @ mid)
+    # One dot is only "they meet" where both would still run into one: further off, the other one is
+    # hidden or outside the picture, and what is left says nothing about the height.
+    size = 2.0 * math.sqrt(max(float(dots[0].get("pixels") or 0.0), 0.0) / math.pi)
     if n < 0.25:   # under half a pixel per mm: no telling from the middle
+        if float(np.linalg.norm(pts[0])) > max(6.0, size):
+            return {"mm": None, "sure": False, "apart_mm": None, "fit_px": float(np.linalg.norm(pts[0])), "dots": 1}
         return {"mm": 0.0, "sure": False, "apart_mm": None, "fit_px": float(np.linalg.norm(pts[0])), "dots": 1}
     hmm = float(pts[0] @ mid) / n
     res = float(np.linalg.norm(pts[0] - hmm * mid))
-    if res > 6.0:
+    if res > 6.0 or (size > 0 and abs(hmm) * split > 1.5 * size + 4.0):
         return {"mm": None, "sure": False, "apart_mm": None, "fit_px": res, "dots": 1}
     return {"mm": hmm, "sure": True, "apart_mm": None, "fit_px": res, "dots": 1}

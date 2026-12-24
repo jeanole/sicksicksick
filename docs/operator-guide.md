@@ -46,7 +46,8 @@ darauf; danach bleibt das Rotlicht an, im Bild ist das Teil grün umrandet, der 
 **Fertig** und dann **Markieren**; sonst mit den Pfeilen nachstellen. **Nur messen** zeigt nur, wie weit
 der Rahmen daneben liegt. Soll der Rahmen nicht mittig auf dem Teil sitzen: ein Teil von Hand
 ausrichten, dann **Lage auf dem Teil merken** (gilt für die Vorlage). Die Kamera ändert nur die Lage, nicht
-die Höhe. Geht bisher nur mit einem Teil je Lauf.
+die Höhe. Geht bisher nur mit einem Teil je Lauf. Solange sie misst, sind
+**Markieren** und **Laden** gesperrt; **STOPP** bricht die Messung ab, die Ausrichtung bleibt wie vorher.
 
 **Schneller, ohne das Fenster:** Ist der Auftrag geladen, steht über *Markieren* das Bild **Platzierung auf
 dem Teil**: das Layout mit seinen Werten (blau) dort, wo der Laser markiert. Grün gestrichelt ist, wo das Teil
@@ -148,6 +149,7 @@ das Objekt. **Stifte wählen …** lässt für diesen Lauf alle Objekte eines St
 4. **Rotlicht an** fährt jeden Platz nacheinander ab. Dann **Markieren**.
 5. Danach zeigt die Seite **Nächster Lauf →**, wenn es einen gibt. **STOPP** beendet den Lauf:
    noch nicht markierte Schilder bleiben offen und werden beim nächsten **Laden** wieder angeboten.
+   Dasselbe gilt, wenn die Tür zwischen zwei Schildern aufgeht: das nächste wird nicht mehr markiert.
 
 ## Aufträge erfassen
 
@@ -429,7 +431,8 @@ turns the layout onto it; the red light then stays on, and the picture outlines 
 the frame in red. If it is right, **Done** and then **Mark**; otherwise adjust with the arrows.
 **Measure only** just tells how far the frame is off. If the frame should not sit in the middle of
 the part: align one part by hand, then **Remember position on the part** (kept for the template). The
-camera changes the position only, not the height. One part per run for now.
+camera changes the position only, not the height. One part per run for now. While it measures, **Mark** and
+**Load** are blocked; **STOP** ends the measurement and leaves the alignment as it was.
 
 **Quicker, without the window:** once the job is loaded, the picture **Placement on the part** above *Mark*
 shows the layout with its values (blue) where the laser will mark. The dashed green line is where the part
@@ -526,6 +529,7 @@ and so does history.
 4. **Red light on** traces each place in turn. Then **Mark**.
 5. Then the page shows **Next run →** if there is one. **STOP** ends the run: unmarked plates stay open and are
    offered again on the next **Load**.
+   The same when the door opens between two plates: the next one is not marked.
 
 ## Entering orders
 

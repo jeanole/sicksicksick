@@ -52,6 +52,7 @@ class AlignModel(BaseModel):
 class MarkModel(BaseModel):
     attempt_id: str
     entity: Optional[str] = None  # only this named object; the job stays loaded
+    stop_seq: Optional[int] = None  # /status "stop_seq" when this mark was asked for: a Stop since cancels it
 
 
 class PensModel(BaseModel):
@@ -255,7 +256,7 @@ def create_app(controller: Controller, api_key: str) -> FastAPI:
 
     @app.post("/mark", dependencies=auth)
     def mark(body: MarkModel):
-        return c.mark(body.attempt_id, body.entity)
+        return c.mark(body.attempt_id, body.entity, body.stop_seq)
 
     @app.post("/stop", dependencies=auth)
     def stop():
